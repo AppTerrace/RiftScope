@@ -257,7 +257,9 @@ export interface Project {
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
   /** The edition of the OWASP Top 10 its reports count findings by. */
-  owasp_top10?: "2021" | "2025";
+  /** The edition of the OWASP Top 10 its reports count by: one of those
+   *  installed (GET /system/standards). */
+  owasp_top10?: string;
   window_open: boolean;
   created_at: string;
   /** The version of its authorization record in force: none on a draft and
@@ -1250,6 +1252,28 @@ export interface FindingMapping {
   /** For a Top 10 category that is not what the other edition would lead a
    *  reader to expect: why. Absent or "" otherwise. */
   note?: string;
+}
+
+/** One standards file this installation reads (GET /system/standards). */
+export interface InstalledStandard {
+  id: string;
+  version: string;
+  /** weakness_list, controls, requirements, catalogue, techniques, crosswalk… */
+  kind: string;
+  title: string;
+  source: string;
+  published_at: string;
+  /** ISO date: the day the file was read from its source. */
+  retrieved: string;
+  file: string;
+  sha256: string;
+  /** A table of this product's own, not a publisher's list. */
+  ours: boolean;
+}
+
+export interface InstalledStandards {
+  standards: InstalledStandard[];
+  top10: { editions: string[]; new_projects_count_by: string; a_project_that_chose_nothing: string };
 }
 
 /** One standard, in one version, that a stored report used. */

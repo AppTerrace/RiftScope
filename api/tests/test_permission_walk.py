@@ -44,6 +44,7 @@ SIGNED_IN_ONLY = {
     # What the installation is: version, editions, names of frameworks.
     "GET /system/about": "version and engines, no project data",
     "GET /system/compliance-frameworks": "the catalog of framework names",
+    "GET /system/standards": "the standards files installed: names, versions, digests",
     "GET /system/entitlements": "what the license allows (staff only, in its own dependency)",
 }
 

@@ -240,6 +240,42 @@ def compliance_frameworks(_: CurrentUser) -> list[dict]:
     ]
 
 
+@router.get("/standards")
+def installed_standards(_: CurrentUser) -> dict:
+    """Every standards file this installation reads (app/standards): which
+    standard and version it is, what kind of thing it holds, where and when
+    it was read, and the file's digest — the same a report's list of
+    standards prints. And which editions of the Top 10 a project can count
+    by. Names and versions only: nothing of a project."""
+    from app import standards_registry as registry
+    from app import top10
+
+    return {
+        "standards": [
+            {
+                "id": read.id,
+                "version": read.version,
+                "kind": read.kind,
+                "title": read.title,
+                "source": read.source,
+                "published_at": read.published_at,
+                "retrieved": read.retrieved,
+                "file": read.file,
+                "sha256": read.sha256,
+                # A table of this product's own (a crosswalk, its choices),
+                # not a publisher's list.
+                "ours": read.kind == registry.CROSSWALK,
+            }
+            for read in sorted(registry.everything(), key=lambda s: (s.title.lower(), s.version))
+        ],
+        "top10": {
+            "editions": list(top10.editions()),
+            "new_projects_count_by": top10.new_project_edition(),
+            "a_project_that_chose_nothing": top10.LEGACY_EDITION,
+        },
+    }
+
+
 @router.get("/scan-engines")
 def get_scan_engines(_: Operator, db: DbSession) -> dict:
     """Which optional scan engines can actually run here (binary + content)."""

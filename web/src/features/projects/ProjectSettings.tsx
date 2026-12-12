@@ -24,7 +24,7 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dayDate, dayTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { ComplianceFramework, Project } from "@/lib/types";
+import type { ComplianceFramework, InstalledStandards, Project } from "@/lib/types";
 import type { AiLevel, AiStatus } from "@/lib/types_ext";
 import { permits, techniqueOf, type Technique } from "./authorization";
 import { AmendProvider, useAmend } from "./amend";
@@ -774,11 +774,20 @@ function DesignToModelSwitch({ project: e }: { project: Project }) {
  *  banks"): the list is shown when the count beside it is pointed at. */
 const plainName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 
-type Top10Edition = NonNullable<Project["owasp_top10"]>;
-const TOP10_EDITIONS: { value: Top10Edition; label: string }[] = [
-  { value: "2021", label: "2021" },
-  { value: "2025", label: "2025" },
-];
+type Top10Edition = string;
+/** Until the installation has answered: the two editions it has always had. */
+const TOP10_EDITIONS: Top10Edition[] = ["2021", "2025"];
+
+/** The editions of the Top 10 this installation holds: one that was added
+ *  as a file is offered like the two before it. */
+function useTop10Editions() {
+  const installed = useQuery({
+    queryKey: ["standards"],
+    queryFn: () => api.get<InstalledStandards>("/system/standards"),
+    staleTime: 5 * 60_000,
+  });
+  return installed.data?.top10.editions ?? TOP10_EDITIONS;
+}
 
 /** Which compliance frameworks the project is held to: what a finding of it
  *  may be mapped to, and what its reports list. A bank is not a payment
@@ -786,6 +795,7 @@ const TOP10_EDITIONS: { value: Top10Edition; label: string }[] = [
 function CompliancePanel({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const catalog = useFrameworks();
+  const editions = useTop10Editions();
   const chosen = new Set(e.compliance_frameworks);
 
   const choose = useMutation({
@@ -828,15 +838,15 @@ function CompliancePanel({ project: e }: { project: Project }) {
           <span className="inline-flex items-center gap-1.5 text-sm text-fg">
             OWASP Top 10
             <InfoTip label="About the OWASP Top 10 edition">
-              A report's table of findings by category is of this edition. A finding shows its category of both
-              editions whichever is chosen: 2021 as it was filed, 2025 from its weakness (CWE).
+              A report's table of findings by category is of this edition. A finding shows its category of every
+              installed edition whichever is chosen: 2021 as it was filed, a later one from its weakness (CWE).
             </InfoTip>
           </span>
           <Segmented<Top10Edition>
             label="OWASP Top 10 edition"
             value={e.owasp_top10 ?? "2021"}
             onChange={(year) => year !== (e.owasp_top10 ?? "2021") && edition.mutate(year)}
-            options={TOP10_EDITIONS}
+            options={editions.map((year) => ({ value: year, label: year }))}
           />
         </div>
         <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">

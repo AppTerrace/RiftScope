@@ -1000,6 +1000,24 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
   });
 });
 
+describe("ProjectDetailPage · an edition of the Top 10 that was added as a file", () => {
+  it("is offered like the two before it", async () => {
+    const { sent } = serve(project(), {
+      extra: (_method, path) =>
+        path === "/system/standards"
+          ? {
+              standards: [],
+              top10: { editions: ["2021", "2025", "2029"], new_projects_count_by: "2025", a_project_that_chose_nothing: "2021" },
+            }
+          : undefined,
+    });
+    renderPage(["projects:read", "projects:manage"], "settings");
+    await userEvent.click(await screen.findByRole("radio", { name: "2029" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { owasp_top10: "2029" } });
+  });
+});
+
 describe("ProjectDetailPage · the Rules of Engagement", () => {
   it("shows on the overview what is on file and what is missing, and signs under Settings", async () => {
     serve(project({ roe_signed_on: null }));

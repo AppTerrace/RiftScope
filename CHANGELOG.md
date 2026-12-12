@@ -7,6 +7,12 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **About shows the standards the installation reads.** Every standards
+  file is listed with its version, the day it was read from its source and
+  the start of its digest (`GET /api/system/standards` gives the whole
+  list to any signed-in user). They are the file names and digests a
+  report's list of standards prints. The project settings page now offers
+  every OWASP Top 10 edition that is installed, not two by name.
 - **The OWASP Top 10 table in a report says how far each category was
   tested.** A row with no finding used to look the same whether the
   category was tested and found sound or never looked at. Each row now
