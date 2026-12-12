@@ -547,12 +547,17 @@ const isTlsProbe = (r: ScanRequest) => r.method.startsWith("TLS");
  *  without an HTTP status. One that was accepted logs status 0; a refused one
  *  says "closed", and one with no answer says why. */
 const isTcpProbe = (r: ScanRequest) => r.method === "TCP";
+/** An SSH server's algorithm lists, read for the cryptographic inventory: logged
+ *  as tcp://host:port, status 0 when they were read; one that was not read says
+ *  why, which is an answer, not an error. */
+const isSshRead = (r: ScanRequest) => r.method === "SSH";
 const tcpClosed = (r: ScanRequest) => r.status === null && r.reasons[0] === "closed";
 
 function statusText(r: ScanRequest): string | number {
   if (!r.allowed) return "blocked";
   if (isTlsProbe(r)) return r.status === null ? "refused" : "ok";
   if (isTcpProbe(r)) return r.status !== null ? "open" : tcpClosed(r) ? "closed" : "—";
+  if (isSshRead(r)) return r.status !== null ? "read" : "not read";
   return r.status ?? "error";
 }
 
@@ -561,6 +566,7 @@ function statusTone(r: ScanRequest): string {
   if (isTlsProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
   // A closed or silent port is what a port scan mostly finds: an answer, not an error.
   if (isTcpProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
+  if (isSshRead(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
   if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
   if (r.status >= 400) return "text-fg-subtle";
   if (r.status >= 300) return "text-fg-muted";
@@ -654,12 +660,14 @@ export function RequestLog({
                     <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
                     <span className="text-fg-subtle">{r.method} </span>
                     {/* A connection attempt has a host and a port, no path. */}
-                    {isTcpProbe(r) ? u.host : readable(u.pathname + u.search)}
+                    {isTcpProbe(r) || isSshRead(r) ? u.host : readable(u.pathname + u.search)}
                     {r.reasons.length > 0 && !tcpClosed(r) && (
                       <span
                         className={cn(
                           "block",
-                          (isTlsProbe(r) || isTcpProbe(r)) && r.allowed ? "text-fg-subtle" : "text-danger",
+                          (isTlsProbe(r) || isTcpProbe(r) || isSshRead(r)) && r.allowed
+                            ? "text-fg-subtle"
+                            : "text-danger",
                         )}
                       >
                         {r.reasons.join("; ")}

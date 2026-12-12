@@ -235,6 +235,14 @@ describe("scan detail · a network range's scan", () => {
     tcp(2, 80, { status: null, reasons: ["closed"] }),
     tcp(3, 443, { status: null, reasons: ["no answer"] }),
     tcp(4, 445, { allowed: false, status: null, reasons: ["10.0.0.5 is outside the authorized scope"] }),
+    // The algorithm lists of the SSH servers found, for the cryptographic inventory.
+    tcp(5, 2022, { check: "network_services", method: "SSH", status: 0, reasons: [] }),
+    tcp(6, 2222, {
+      check: "network_services",
+      method: "SSH",
+      status: null,
+      reasons: ["the server lists its algorithms only after the client's identification line, and a port scan sends nothing"],
+    }),
   ];
   const RANGE_SCAN = {
     ...SCAN,
@@ -293,6 +301,20 @@ describe("scan detail · a network range's scan", () => {
     const blocked = await row(445);
     expect(within(blocked).getByText("blocked")).toHaveClass("text-danger");
     expect(within(blocked).getByText(/outside the authorized scope/)).toHaveClass("text-danger");
+  });
+
+  it("logs an SSH server's algorithm lists by its host and port, read or not, not as a failed request", async () => {
+    const dialog = within(await open());
+    const row = async (port: number) => (await dialog.findByTitle(`tcp://10.0.0.5:${port}`)).parentElement!;
+
+    const read = await row(2022);
+    expect(read).toHaveTextContent("SSH 10.0.0.5:2022");
+    expect(within(read).getByText("read")).toHaveClass("text-fg");
+    // A server that waits for the client's line: said why, in no colour of an error.
+    const waits = await row(2222);
+    expect(within(waits).getByText("not read")).toHaveClass("text-fg-muted");
+    expect(within(waits).getByText(/identification line/)).toHaveClass("text-fg-subtle");
+    expect(waits).not.toHaveTextContent("error");
   });
 
   it("lists its findings at a host, a port or the range, as written, each a link to its page", async () => {

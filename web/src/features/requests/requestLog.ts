@@ -141,7 +141,8 @@ export function runName(scan: Pick<RequestScan, "pentest_id" | "round" | "profil
 }
 
 /** What is shown of an address: the path and query for a request, the host
- *  and port for a connection attempt. A row some engines write has no scheme. */
+ *  and port for a connection attempt or an SSH server's algorithm lists. A row
+ *  some engines write has no scheme. */
 export function shownAddress(row: Pick<RequestRow, "url" | "method">): string {
   let parsed: URL;
   try {
@@ -150,7 +151,7 @@ export function shownAddress(row: Pick<RequestRow, "url" | "method">): string {
     return row.url;
   }
   if (!parsed.host) return row.url;
-  if (row.method === "TCP" || row.method.startsWith("TLS")) return parsed.host;
+  if (row.method === "TCP" || row.method === "SSH" || row.method.startsWith("TLS")) return parsed.host;
   const rest = parsed.pathname + parsed.search;
   try {
     return decodeURIComponent(rest);
@@ -162,6 +163,8 @@ export function shownAddress(row: Pick<RequestRow, "url" | "method">): string {
 /** The status cell: the HTTP status, or what stands in for one. */
 export function statusWords(row: Pick<RequestRow, "allowed" | "status" | "method">): string {
   if (!row.allowed) return "Refused";
+  // An SSH server's algorithm lists, read for the cryptographic inventory, or not.
+  if (row.method === "SSH") return row.status === null ? "not read" : "read";
   if (row.status === null) return "—";
   if (row.status === 0 && row.method === "TCP") return "open";
   if (row.status === 0 && row.method.startsWith("TLS")) return "ok";
@@ -171,7 +174,8 @@ export function statusWords(row: Pick<RequestRow, "allowed" | "status" | "method
 export function statusTone(row: Pick<RequestRow, "allowed" | "status" | "method">): string {
   if (!row.allowed) return "text-danger";
   // A closed port or a refused legacy handshake is an answer, not an error.
-  if (row.method === "TCP" || row.method.startsWith("TLS")) return row.status === null ? "text-fg-muted" : "text-fg";
+  if (row.method === "TCP" || row.method === "SSH" || row.method.startsWith("TLS"))
+    return row.status === null ? "text-fg-muted" : "text-fg";
   if (row.status === null || row.status >= 500) return "text-danger";
   if (row.status >= 400) return "text-fg-subtle";
   if (row.status >= 300) return "text-fg-muted";

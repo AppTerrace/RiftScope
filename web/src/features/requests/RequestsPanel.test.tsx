@@ -7,7 +7,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiError, renderApp, stubApi } from "@/test/harness";
 import { RequestsPanel } from "./RequestsPanel";
-import { filterParams, REQUEST_DEFAULTS, shownAddress, statusWords, type RequestLogPage, type RequestRow } from "./requestLog";
+import {
+  filterParams,
+  REQUEST_DEFAULTS,
+  shownAddress,
+  statusTone,
+  statusWords,
+  type RequestLogPage,
+  type RequestRow,
+} from "./requestLog";
 
 class NoopResizeObserver {
   observe() {}
@@ -304,6 +312,8 @@ describe("the words of a request", () => {
   it("shows a path for a request and a host for a connection", () => {
     expect(shownAddress({ url: "https://shop.example/a%20b?q=1", method: "GET" })).toBe("/a b?q=1");
     expect(shownAddress({ url: "tcp://10.0.0.5:22", method: "TCP" })).toBe("10.0.0.5:22");
+    // An SSH server's algorithm lists, read for the cryptographic inventory.
+    expect(shownAddress({ url: "tcp://10.0.0.5:22", method: "SSH" })).toBe("10.0.0.5:22");
     // A row some engines write has no scheme: shown as it is.
     expect(shownAddress({ url: "shop.example:443", method: "CONNECT" })).toBe("shop.example:443");
   });
@@ -312,6 +322,11 @@ describe("the words of a request", () => {
     expect(statusWords({ allowed: false, status: null, method: "GET" })).toBe("Refused");
     expect(statusWords({ allowed: true, status: 0, method: "TCP" })).toBe("open");
     expect(statusWords({ allowed: true, status: 0, method: "TLSv1.0" })).toBe("ok");
+    expect(statusWords({ allowed: true, status: 0, method: "SSH" })).toBe("read");
+    // A server that waits for the client's line was not read: an answer, not an error.
+    expect(statusWords({ allowed: true, status: null, method: "SSH" })).toBe("not read");
+    expect(statusTone({ allowed: true, status: null, method: "SSH" })).toBe("text-fg-muted");
+    expect(statusTone({ allowed: false, status: null, method: "SSH" })).toBe("text-danger");
     expect(statusWords({ allowed: true, status: null, method: "GET" })).toBe("—");
     expect(statusWords({ allowed: true, status: 404, method: "GET" })).toBe("404");
   });
