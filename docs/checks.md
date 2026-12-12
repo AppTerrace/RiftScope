@@ -62,7 +62,7 @@ Impact class: `reads`. The base address over the other scheme.
 
 ## `tls_certificate`
 
-Impact class: `reads`. TLS handshakes, one for each protocol version.
+Impact class: `reads`. TLS handshakes, one for each protocol version; and to a server that speaks TLS 1.3 two ClientHellos that name key-exchange groups and offer a key share for none, to read which group it picks: no handshake is completed.
 
 | Check | v | What it reports | CWE | CVSS | WSTG | Top 10:2025 | API Top 10 | ATT&CK | Impact | References |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -263,7 +263,7 @@ Impact class: `probes`. A connection attempt to each address of a range; where t
 
 ## `network_services`
 
-Impact class: `probes`; with both keys `destructive`. A connection attempt to each listed TCP port of a host; where the plan says so, a greeting to each port that accepts and one query to each listed UDP port; with both keys, in a plan that says so, a short fixed list of default credentials at the services found.
+Impact class: `probes`; with both keys `destructive`. A connection attempt to each listed TCP port of a host; where the plan says so, a greeting to each port that accepts and one query to each listed UDP port; to a service that announces itself as SSH one more connection, on which the algorithm lists it sends unasked are read (the scanner's SSH identification line is sent on it only where the installation is set to: RS_SCAN_SSH_IDENTIFICATION); with both keys, in a plan that says so, a short fixed list of default credentials at the services found.
 
 | Check | v | What it reports | CWE | CVSS | WSTG | Top 10:2025 | API Top 10 | ATT&CK | Impact | References |
 |---|---|---|---|---|---|---|---|---|---|---|

@@ -32,7 +32,7 @@ Nothing in this file says that RiftScope meets a standard. It says which edition
 | OWASP ASVS | 5.0.0, 30 May 2025 (4.0.3 kept for stored mappings) | `owasp_asvs_5.0.0.json`, `owasp_asvs_5_5.0.0.json`, `owasp_asvs_4.0.3.json` | github.com/OWASP/ASVS (tags) | None announced | 2026-12-11 |
 | OWASP MASVS | 2.1 | `owasp_masvs_2.1.json` | mas.owasp.org/MASVS | Not read at the audit: it was outside the task's list | 2026-11-13 |
 | NIST SSDF | SP 800-218, v1.1, 3 February 2022 | none: `docs/security/` is written against it | csrc.nist.gov/pubs/sp/800/218/final | Rev. 1 (SSDF v1.2) is an initial public draft of 17 December 2025, not final | 2026-12-11 |
-| NIST IR 8547 | Final, 27 October 2026 | none yet (roadmap P2-2) | csrc.nist.gov/pubs/ir/8547/final | Its dates: quantum-vulnerable public-key cryptography deprecated after 2030 and disallowed after 2035 | 2026-12-11 |
+| NIST IR 8547 | Final, 27 October 2026 | `nist_ir_8547_2026.json` (read through the product's own `riftscope_crypto_names.json`, which names the edition it was written for) | csrc.nist.gov/pubs/ir/8547/final | Its dates: quantum-vulnerable public-key cryptography deprecated after 2030 and disallowed after 2035. A new edition is read only once the table of names is written for it | 2026-12-12 |
 | FIPS 203, 204, 205 | Final, 13 August 2024 | none yet (roadmap P2-1) | csrc.nist.gov | FIPS 206 (FN-DSA) and an HQC standard are not yet published as drafts | 2026-12-11 |
 | CycloneDX | 1.7 (ECMA-424, second edition) | none: `tools/sbom.py` writes it | cyclonedx.org, ecma-international.org | 2.0 announced, not released | 2026-12-11 |
 | SARIF | 2.1.0 (OASIS Standard) | none: `api/app/sarif.py` writes it, held to the schema by `api/tests/test_sarif_schema.py` | docs.oasis-open.org | 2.2 is a committee specification draft; its public review closed 18 November 2026 | 2026-12-11 |
@@ -65,6 +65,7 @@ The rule of the programme: **data and configuration change, the engine does not.
 | A new CVSS version | Not data today: a scoring module per version, held to the publisher's examples | Matrix rows SC1 to SC4 |
 | A feed's format or model | The Update Server's reader and the product's reader are changed together; a finding already stored keeps what it was rated with | Both readers are code |
 | A report or export format (SARIF, CycloneDX) | A new schema file and a new writer version beside the old; the old is kept as `docs/deprecation-policy.md` says | The writer is code |
+| A new edition of the table of test sources or of the CWE list, where delivered check entries name a case or a weakness | Each process holds the entries of the Nuclei release in use to the standards it reads, again whenever those change; a release whose entries no longer hold describes nothing (logged) and its results are filed under `nuclei.template` until the vendor publishes entries that hold | none |
 | A law or a regulator's rule | Read in the regulator's own text, by a person; where its meaning is a legal question, the file's note says so and the owner's counsel is asked | none |
 
 After any of these: the row above gets its new edition and day, the matrix's section 2 and the rows that cite the standard are updated, `CHANGELOG.md` says what a user will see, and the review is recorded in section 5.
@@ -92,7 +93,7 @@ Dates already known that fall inside the schedule:
 
 - **16 January 2027:** the reported effective day of Indonesia's PP 33/2026. Unverified; to be read on an official source at the first review.
 - **11 December 2027:** the EU Cyber Resilience Act applies in full. Not applicable while the product is not sold in the EU.
-- **After 2030 and after 2035:** NIST IR 8547's dates for quantum-vulnerable public-key cryptography. Outside the schedule; the product's own signatures and what it reports about targets are roadmap P2-1 and P2-2.
+- **After 2030 and after 2035:** NIST IR 8547's dates for quantum-vulnerable public-key cryptography. Outside the schedule. The product's own signatures can carry ML-DSA-65 beside Ed25519 (ADR 0030); what targets were seen to use is in the technical report's cryptographic inventory (ADR 0026).
 
 ## 5. Reviews done
 

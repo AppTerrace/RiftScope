@@ -365,7 +365,9 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
               <InfoTip label="About Include network services (port scan)">
                 For each listed TCP port of this target&apos;s host a connection is opened and what the service says
                 first is read. A service that says nothing is sent a short greeting to learn what it is, and a short
-                list of UDP services is sent one query each; neither carries a credential. No login is tried, unless
+                list of UDP services is sent one query each; neither carries a credential. A service that announces
+                itself as SSH is connected to once more, to read the algorithms it offers for the report&apos;s
+                cryptographic inventory. No login is tried, unless
                 destructive checks are on as well: then a short fixed list of default credentials is tried at FTP,
                 Telnet, Redis, PostgreSQL and SNMP. Reports the open ports, services that should not be reachable
                 (Telnet, FTP, databases, remote desktop, container control ports), services that ask for no login and

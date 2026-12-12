@@ -392,10 +392,11 @@ def test_the_installations_setting_decides_whether_the_line_is_sent(monkeypatch)
 
 
 def test_a_plan_says_what_is_sent_where_the_line_is_sent(monkeypatch) -> None:
-    """A port scan's plan tells the person who approves it that nothing is
-    sent; an installation that sends the identification line has its plans
-    say so instead. Either way it says that an SSH service is connected to
-    once more, and that the estimate does not count it."""
+    """A port scan's plan tells the person who approves it what a connection
+    sends (``planner._TCP_NOTE``: greetings to a port that names nothing,
+    and no credential); an installation that sends the identification line
+    has its plans say so as well. Either way it says that an SSH service is
+    connected to once more, and that the estimate does not count it."""
     from app.scanning import planner
 
     # The one more connection an SSH service is given is said either way,
@@ -405,17 +406,16 @@ def test_a_plan_says_what_is_sent_where_the_line_is_sent(monkeypatch) -> None:
         "the algorithms it offers for the report's cryptographic inventory: at most "
         f"{ssh_algorithms.MAX_SERVICES} a scan, not in the estimate."
     )
-    assert planner._tcp_note() == (
-        "Each connection is opened, listened to briefly and closed: nothing is sent and no "
-        f"login is tried. {more}"
-    )
+    assert planner._tcp_note() == f"{planner._TCP_NOTE} {more}"
+    assert "identification line" not in planner._tcp_note()
     monkeypatch.setenv("RS_SCAN_SSH_IDENTIFICATION", "true")
     get_settings.cache_clear()
     try:
         note = planner._tcp_note()
-        assert "nothing is sent and" not in note
-        assert "the scanner's identification line (RS_SCAN_SSH_IDENTIFICATION)" in note
-        assert note.endswith(f"no login is tried. {more}")
+        assert note == (
+            f"{planner._TCP_NOTE} A service that announces itself as SSH and waits is sent "
+            f"the scanner's identification line (RS_SCAN_SSH_IDENTIFICATION). {more}"
+        )
     finally:
         monkeypatch.delenv("RS_SCAN_SSH_IDENTIFICATION")
         get_settings.cache_clear()

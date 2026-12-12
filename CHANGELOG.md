@@ -8,6 +8,36 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **Cryptographic inventory (NIST IR 8547).** The technical report has a new
+  appendix that lists, per target, the public-key algorithms the scans and
+  app analyses saw, and what NIST IR 8547 says of each: quantum-vulnerable
+  with "deprecated after 2030, disallowed after 2035", post-quantum, hybrid,
+  or not in its tables and why. It covers the key-exchange group a TLS 1.3
+  server picks (asked with two ClientHellos that complete no handshake,
+  hybrid ML-KEM groups first), the kind of key exchange of a TLS 1.2 cipher
+  suite, each certificate's key and signature algorithm, the alg of a
+  session's signed tokens, the methods and host-key algorithms an SSH server
+  offers, and an Android app's signing key and certificate signature. It is
+  an inventory for migration planning, not a vulnerability rating: it files
+  no finding and changes no figure. An SSH server that sends its lists only
+  after the client's identification line (OpenSSH) is read only where the new
+  setting `RS_SCAN_SSH_IDENTIFICATION` is on. The JSON export is unchanged
+  (schema 1.2).
+- **Checks delivered with the Nuclei templates.** A release of the Nuclei
+  templates can now carry check entries for its own templates. A finding from
+  a template an entry describes is filed under that check, with its own id
+  and version, its OWASP WSTG test case, its CWE and its references, instead
+  of the general `nuclei.template` check. Entries are checked when the release
+  is imported, online or from an offline bundle; a release with an entry that
+  does not pass is refused whole, with the reason, and the release in use
+  stays in use. An entry can never replace a check RiftScope ships, and
+  entries are in use only with their release: when it is withdrawn they go
+  with it, and findings already filed keep the check they were filed under.
+  Templates you upload or mount yourself are not affected. No release with
+  entries has been published yet; the rules are in `docs/plugin-contract.md`.
+  Back up `packages/checks-filed-under/` in the offline data directory with
+  your other offline data: a filed finding's check is read from it once the
+  release is gone.
 - **Network testing goes deeper.** A port scan now checks 103 common TCP
   ports (was 69). A service that accepts a connection but says nothing gets a
   short greeting (an HTTP request line, a Redis PING, a PostgreSQL TLS
@@ -893,6 +923,14 @@ built before versions were released is in `README.md`, *Build phases*.
   out (`docs/deprecation-policy.md`, `api/app/deprecations.yaml`).
 
 ### Changed
+- **An engine that hands back a malformed result fails on its own.** Every
+  result from Nuclei and ZAP is checked against the engine contract before it
+  is used. A result that breaks the contract is reported as that engine
+  failing and nothing from it is filed; the rest of the scan goes on.
+- **A license the vendor's server signs anew is installed once.** With a
+  second signing key of ML-DSA-65, whose signatures differ each time, an
+  update check no longer installs the same license again; a license that
+  differs in anything else is installed as before.
 - **The hosted AI mode is called `hosted`, and model names are data.** The
   mode a hosted model runs under carried its provider's name. It is now
   `hosted`: on Admin → AI settings ("Hosted model"), in the API and in

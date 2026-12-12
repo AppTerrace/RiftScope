@@ -1030,7 +1030,9 @@ function RangePanel() {
             <p>
               A scan finds the hosts in it, then asks each host found on a list of TCP ports and a short list of UDP
               services: a connection is opened and what the service says first is read, and a service that says
-              nothing is sent a short greeting to learn what it is. No login is tried, unless the scan was asked
+              nothing is sent a short greeting to learn what it is. A service that announces itself as SSH is
+              connected to once more, to read the algorithms it offers for the report&apos;s cryptographic inventory.
+              No login is tried, unless the scan was asked
               through the API with the destructive authorization: then a short fixed list of default credentials is
               tried at the services found, and the plan says so before it is approved.
             </p>
