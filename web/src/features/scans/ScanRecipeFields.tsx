@@ -95,8 +95,9 @@ export function ScanRecipeFields({
         <div className="flex items-center gap-1.5 text-xs text-fg-muted">
           Host discovery, then the network services of each host found.
           <InfoTip label="About scanning a range">
-            Each run finds the hosts in the range, then asks each host found on these TCP ports. Nothing is
-            sent and no login is tried. Quick leaves out the lists of hosts and open ports.
+            Each run finds the hosts in the range, then asks each host found on these TCP ports and a short list of
+            UDP services. A service that says nothing first is sent a short greeting to learn what it is. No login
+            is tried. Quick leaves out the lists of hosts and open ports.
           </InfoTip>
         </div>
         <PortsField

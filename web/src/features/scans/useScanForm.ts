@@ -183,7 +183,9 @@ export function useScanForm(target: Target, { attack = false, enabled = true }: 
   /** What POST /targets/{id}/scans (and its preview) is asked. */
   const body = (): Record<string, unknown> =>
     range
-      ? // Only these matter for a range; the plan is the same whatever else is said.
+      ? // Only these are asked for a range here. (Through the API a range may also be
+        // asked with the destructive authorization, which adds default credentials at
+        // its services; this form does not offer it.)
         { profile, ports: ports.trim(), ...rateBody }
       : {
           profile,

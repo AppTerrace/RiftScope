@@ -739,20 +739,43 @@ approved scan, a schedule) is checked again when it starts.
     ports that accept a connection, the services that should not be reachable
     from where the scanner sits (Telnet, rsh and FTP; databases, caches and
     queues; remote desktop and management; container and cluster control
-    ports) and the known-vulnerable versions a service announces, through the
-    same CVE feed as the web banner check.
+    ports), the services that ask for no login, a short list of UDP services
+    that answer, and the known-vulnerable versions a service announces,
+    through the same CVE feed as the web banner check.
   - **Network ranges and host discovery**: a target can be a range
     (`10.0.0.0/24`, IPv4, up to 1,024 addresses). Its scan finds the hosts in
     it, then lists the services of each. A range is verified by a signed
     authorization letter only, and nothing of a web scan (crawl, login,
-    engines, Focus, destructive) applies to it.
-  - **What it does to a port**: a TCP connection is opened, what the service
-    says first is read for a moment, and it is closed. Nothing is sent: no
-    probe, no login attempt. A service that speaks first (SSH, FTP, SMTP,
-    MySQL, VNC, Telnet) is named by its own words; a silent one by the port it
-    is on, and the finding says which. A host is "there" if it accepts or
-    refuses a connection on one of six ports; one that drops everything is
-    not found, and ICMP is not used.
+    engines, Focus) applies to it.
+  - **What it does to a port**: a TCP connection is opened and what the
+    service says first is read. A service that speaks first (SSH, FTP, SMTP,
+    MySQL, VNC, Telnet) is named by its own words. One that says nothing is
+    sent a short greeting, at most three per port
+    (`api/app/scanning/netprobe.py`: an HTTP request line, a Redis `PING`, a
+    PostgreSQL TLS question and the like), and is named by its answer; one
+    that answers none, or answers only in plain HTTP on a port that usually
+    carries one service in particular, is named by the port it is on, and the
+    finding says which. Nine UDP
+    services (DNS, RPC portmapper, NTP, NetBIOS name service, SNMP, IPMI,
+    SSDP, mDNS, memcached) are sent one query each. No greeting or query
+    carries a credential or writes anything. A host is "there" if it accepts
+    or refuses a connection on one of six ports, answers a query on UDP 53,
+    123 or 161, or answers an ICMP echo; the echo is sent only where the
+    scanner's host lets the process open an ICMP socket, and the run says so
+    where it may not. ARP is not used.
+  - **Default credentials at network services**: only in a scan that carries
+    both keys of the destructive authorization as well (for a network range,
+    asked through the API: the range's scan form does not offer it). A short
+    fixed list (`api/app/scanning/netcreds.py`) is tried at FTP, Telnet,
+    Redis, PostgreSQL and the SNMP community string: at most three sign-ins
+    per service, and after one is accepted one more with a password made up on
+    the spot (a service that takes any password is not reported as having a
+    default one); at most two wrong passwords per account; it stops at the
+    first one accepted and as soon as a service says it counts attempts. A
+    finding names the account and masks the password. SSH, MySQL, SMB and
+    remote desktop are not tried, passwords are not cracked offline, and a
+    network service is not exploited beyond that one sign-in: the report says
+    these are for a person to test.
   - **Authorization**: two keys, like destructive testing. The project must
     carry **Allow port scans** (its Rules of Engagement authorize scanning the
     hosts' ports), and the scan must ask. Internal addresses also need

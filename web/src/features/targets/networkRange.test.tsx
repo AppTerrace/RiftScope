@@ -189,6 +189,12 @@ describe("a network range's target page", () => {
         /there is no login, function catalog, Focus scan, crawl or\s+external engine for it/,
       ),
     ).toBeInTheDocument();
+    // What its scan sends, and the one case in which it tries a login.
+    expect(
+      within(screen.getByRole("dialog", { name: "About How it is tested" })).getByText(
+        /No login is tried, unless the scan was asked\s+through the API with the destructive authorization/,
+      ),
+    ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     // A range keeps no coverage; its runs and settings are tabs of their own.
     expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();

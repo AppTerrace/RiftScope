@@ -264,8 +264,10 @@ describe("New scan settings · a network range", () => {
     await userEvent.click(dialog.getByRole("button", { name: "About scanning a range" }));
     const how = within(screen.getByRole("dialog", { name: "About scanning a range" }));
     expect(how.getByText(/ports 22, 80, 135, 443, 445 and 3389/)).toBeInTheDocument();
-    expect(how.getByText(/ICMP is\s+not used/)).toBeInTheDocument();
-    expect(how.getByText(/Nothing is sent and no login is tried/)).toBeInTheDocument();
+    expect(how.getByText(/one ICMP echo where the scanner's host permits it/)).toBeInTheDocument();
+    expect(how.getByText(/ARP is\s+not used/)).toBeInTheDocument();
+    expect(how.getByText(/sent a short greeting to learn what it is/)).toBeInTheDocument();
+    expect(how.getByText(/No login is tried/)).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "About scanning a range" })).not.toBeInTheDocument();
 

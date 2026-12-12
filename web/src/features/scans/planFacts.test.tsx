@@ -40,6 +40,22 @@ describe("planFacts", () => {
     expect(f.limits).toEqual(["Up to 2,560 connection attempts"]);
   });
 
+  it("says what a plan that asks the services sends, and the default credentials of one that may", () => {
+    const asked = { test_classes: ["host_discovery", "network_services"], ports: [22, 80], udp_ports: [53, 161], service_probes: true };
+    expect(planFacts(asked, false).methods).toBe("TCP connections, service greetings and UDP queries");
+    expect(planFacts({ ...asked, icmp_discovery: true }, false).methods).toBe(
+      "TCP connections, service greetings, UDP queries and ICMP echo",
+    );
+    expect(planFacts({ ...asked, network_logins: true }, true).methods).toBe(
+      "TCP connections, service greetings and UDP queries; default credentials at network services",
+    );
+    // Beside web checks, after the HTTP methods.
+    expect(
+      planFacts({ test_classes: ["security_headers", "network_services"], ports: [22], udp_ports: [53], service_probes: true }, false)
+        .methods,
+    ).toBe("GET, HEAD and OPTIONS, and TCP connections, service greetings and UDP queries");
+  });
+
   it("gives the estimate of web checks under their budget, and the budget when it binds", () => {
     expect(planFacts({ test_classes: ["security_headers"], estimated_requests: 612, max_requests: 5000 }, false)).toMatchObject({
       methods: "GET, HEAD and OPTIONS only",

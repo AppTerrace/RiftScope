@@ -363,10 +363,13 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
             <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
               <EthernetPort className="size-3.5 text-fg-muted" /> Include network services (port scan)
               <InfoTip label="About Include network services (port scan)">
-                For each listed TCP port of this target&apos;s host a connection is opened, what the service says first
-                is read for a moment, and it is closed. Nothing is sent and no login is tried. Reports the open ports,
-                services that should not be reachable (Telnet, FTP, databases, remote desktop, container control ports)
-                and known-vulnerable versions a service announces.
+                For each listed TCP port of this target&apos;s host a connection is opened and what the service says
+                first is read. A service that says nothing is sent a short greeting to learn what it is, and a short
+                list of UDP services is sent one query each; neither carries a credential. No login is tried, unless
+                destructive checks are on as well: then a short fixed list of default credentials is tried at FTP,
+                Telnet, Redis, PostgreSQL and SNMP. Reports the open ports, services that should not be reachable
+                (Telnet, FTP, databases, remote desktop, container control ports), services that ask for no login and
+                known-vulnerable versions a service announces.
               </InfoTip>
             </span>
             {f.portScanRefused && <NotAllowed what="A port scan is" projectId={t.project_id} pic={pic} sample={t.is_sample} className="mt-1.5" />}
@@ -469,13 +472,15 @@ function RangeScanForm({ form: f, children }: { form: ScanForm; children?: React
         <InfoTip label="About scanning a range">
           <p>
             <span className="font-medium text-fg">Host discovery.</span> Each address of the range is asked for a TCP
-            connection on ports 22, 80, 135, 443, 445 and 3389. An address that accepts or refuses any of them is taken
-            as a host. A host that drops them all is not found; ICMP is not used.
+            connection on ports 22, 80, 135, 443, 445 and 3389, sent one query on UDP ports 53, 123 and 161, and sent
+            one ICMP echo where the scanner&apos;s host permits it. An address that answers any of them is taken as a
+            host. A host that drops them all is not found; ARP is not used.
           </p>
           <p>
             <span className="font-medium text-fg">Network services.</span> Each host found is then asked on the ports
-            chosen below: a connection is opened, what the service says first is read for a moment, and it is closed.
-            Nothing is sent and no login is tried.
+            chosen below: a connection is opened and what the service says first is read. A service that says nothing
+            is sent a short greeting to learn what it is, and a short list of UDP services is sent one query each.
+            No login is tried.
           </p>
         </InfoTip>
       </div>
@@ -504,7 +509,7 @@ function RangeScanForm({ form: f, children }: { form: ScanForm; children?: React
       {children}
 
       <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
-        Non-destructive · TCP connections only · nothing is sent · scope-enforced · waits for approval
+        Non-destructive · connections, greetings and UDP queries · no login tried · scope-enforced · waits for approval
       </p>
     </div>
   );
@@ -586,11 +591,12 @@ function DestructiveOptIn({ form: f, pic }: { form: ScanForm; pic?: string }) {
             <InfoTip label="About Include destructive checks">
               Attacks run on top of the baseline: SQL and command injection on the target&apos;s parameters and forms,
               default passwords on its login, script files sent to its upload forms (they stay on the target), and
-              Nuclei templates that post or are marked intrusive. A Focus scan also attacks its approved functions as
-              an API&apos;s — a mobile app&apos;s backend: injection in the placeholders of a path, default passwords on a
-              sign-in function, and who is answered (without the session, for another account&apos;s object numbers,
-              with a forged token). Still scope-, window- and kill-switch-enforced, and a reviewer must approve the
-              plan.
+              Nuclei templates that post or are marked intrusive. With a port scan included, a short fixed list of
+              default credentials is also tried at the network services found (FTP, Telnet, Redis, PostgreSQL, SNMP).
+              A Focus scan also attacks its approved functions as an API&apos;s — a mobile app&apos;s backend: injection
+              in the placeholders of a path, default passwords on a sign-in function, and who is answered (without the
+              session, for another account&apos;s object numbers, with a forged token). Still scope-, window- and
+              kill-switch-enforced, and a reviewer must approve the plan.
             </InfoTip>
           </span>
           <span className="mt-1 block text-xs text-fg-muted">

@@ -870,6 +870,16 @@ export interface ScanPlan {
   crawl_max_depth?: number;
   /** The TCP ports a port scan asks (absent on a plan without one). */
   ports?: number[];
+  /** The UDP services a port scan sends one query each (absent on a plan made
+   *  before it did, which opens TCP connections and sends nothing). */
+  udp_ports?: number[];
+  /** A service that says nothing first is sent a short greeting to learn what it is. */
+  service_probes?: boolean;
+  /** Host discovery also sends an ICMP echo, where the scanner's host permits it. */
+  icmp_discovery?: boolean;
+  /** Default credentials are tried at the network services found (both keys
+   *  of the destructive authorization). */
+  network_logins?: boolean;
   /** Approved input tests: the forms and the tests of their fields; those
    *  the plan cannot run, and why (absent on a plan without any). */
   input_tests?: {
