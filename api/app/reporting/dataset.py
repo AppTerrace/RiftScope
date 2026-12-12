@@ -453,10 +453,16 @@ def _stats(findings: list[dict]) -> dict:
 
 def _owasp_label(row: dict, lang: str, edition: str) -> str:
     """A finding's OWASP categories in one line: of the edition the report
-    counts by first, then of the other, then of the API list. One filed under
+    counts by first, then of the other, then of the API list and of a list for
+    AI applications. One filed under
     another list (an app's, under the Mobile Top 10) is shown as written."""
     filed = row["owasp"]
-    order = (edition, *(e for e in top10.editions() if e != edition), *top10.api_lists())
+    order = (
+        edition,
+        *(e for e in top10.editions() if e != edition),
+        *top10.api_lists(),
+        *top10.ai_lists(),
+    )
     said = [top10.label(filed[key], lang) for key in order if filed.get(key)]
     return " · ".join(said) or row["owasp_category"]
 

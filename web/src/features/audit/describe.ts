@@ -24,7 +24,7 @@ const num = (v: unknown): number => (typeof v === "number" ? v : 0);
 /** "owasp_top10 2025 A05:2025" as a person reads it, each of a list of them. */
 const filedUnder = (v: unknown): string =>
   (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
-    .map((x) => x.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 "))
+    .map((x) => x.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 ").replace(/^owasp_llm_top10 /, "LLM Top 10 "))
     .join(", ") || "nothing";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);

@@ -6,6 +6,7 @@ import { howFiled } from "./filed";
 const LIST: Record<string, string> = {
   owasp_top10: "OWASP Top 10",
   owasp_api_top10: "OWASP API Security Top 10",
+  owasp_llm_top10: "OWASP Top 10 for LLM Applications",
   mitre_attack: "MITRE ATT&CK",
 };
 

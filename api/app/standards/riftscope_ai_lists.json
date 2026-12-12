@@ -1,0 +1,56 @@
+{
+ "id": "riftscope_ai_lists",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Weaknesses to the entries of the lists for AI applications (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-12",
+ "written_for": {
+  "owasp_llm_top10": "2026",
+  "owasp_agentic_top10": "2026",
+  "owasp_aitg": "1.0"
+ },
+ "note": "None of this is OWASP's own table: neither list cites a CWE on any entry's page, and the testing guide's tests are not weaknesses. 'by_weakness' holds the entries a finding is filed under by its weakness, each with what the choice rests on; a finding so filed carries the origin 'ours', never 'cwe'. 'no_weakness' says, for everything else, why nothing is filed there by weakness. A list or an edition that has no part here is filed under by nothing.",
+ "by_weakness": {
+  "owasp_llm_top10/2026": {
+   "1427": {
+    "entry": "LLM01:2026",
+    "why": "CWE-1427 is 'Improper Neutralization of Input Used for LLM Prompting' (CWE 5.0). The entry's page begins: 'A prompt-injection vulnerability occurs when input to a large language model (LLM) [...] alters the model’s behavior in ways the application developer did not intend.' The weakness is that one thing and no other entry's."
+   }
+  }
+ },
+ "no_weakness": {
+  "owasp_llm_top10/2026": {
+   "entries": [
+    "LLM02:2026",
+    "LLM03:2026",
+    "LLM04:2026",
+    "LLM05:2026",
+    "LLM06:2026",
+    "LLM07:2026",
+    "LLM08:2026",
+    "LLM09:2026",
+    "LLM10:2026"
+   ],
+   "why": "No weakness of the CWE list that may be used to classify a vulnerability is one of these entries and no other's. CWE-1426 (Improper Validation of Generative AI Output) is near LLM10:2026, but the CWE list marks it 'Discouraged' for classifying, and the entry is about what is done with the output downstream. A weakness such as CWE-200 or CWE-400 on an AI feature may be LLM02:2026 or LLM06:2026, and on anything else is neither: the weakness alone does not say. A check that tests an entry has to declare it (roadmap P1-8)."
+  },
+  "owasp_agentic_top10/2026": {
+   "entries": [
+    "ASI01",
+    "ASI02",
+    "ASI03",
+    "ASI04",
+    "ASI05",
+    "ASI06",
+    "ASI07",
+    "ASI08",
+    "ASI09",
+    "ASI10"
+   ],
+   "why": "An entry of this list is about what an agent was made to do. A weakness number does not say that an agent acted: the prompt-injection check observes a word in an answer, not an agent's goal or tool call. A check that observes an agent has to declare the entry (roadmap P1-8)."
+  },
+  "owasp_aitg/1.0": {
+   "why": "The guide's tests are things a tester does, not weaknesses: a finding is not filed under a test by its weakness. Which probe carries out which test belongs in the table of test sources, once there are probes for an AI target (roadmap P1-8)."
+  }
+ }
+}

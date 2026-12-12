@@ -61,6 +61,10 @@ from app import standards_registry as registry
 # The lists, as the registry names them (app/standards_registry.py).
 TOP10, API_TOP10 = "owasp_top10", "owasp_api_top10"
 CHOICES = "riftscope_top10_choices"
+# The list for applications built on a language model, and the table of ours
+# that says which weakness is which of its entries: the list cites none.
+LLM_TOP10 = "owasp_llm_top10"
+AI_CHOICES = "riftscope_ai_lists"
 
 Y2021, Y2025 = "2021", "2025"
 API_2023 = "api_2023"
@@ -90,7 +94,14 @@ def lists() -> dict[str, tuple[str, str]]:
     the standard and version a mapping names (app/mappings.py)."""
     out = {edition: (TOP10, edition) for edition in editions()}
     out.update({f"api_{version}": (API_TOP10, version) for version in registry.versions(API_TOP10)})
+    out.update({f"llm_{version}": (LLM_TOP10, version) for version in registry.versions(LLM_TOP10)})
     return out
+
+
+def ai_lists() -> tuple[str, ...]:
+    """The lists for AI applications a finding can be filed under, each by
+    the key it is shown with (``llm_2026``), oldest first."""
+    return tuple(f"llm_{version}" for version in registry.versions(LLM_TOP10))
 
 
 def standard(which: str) -> registry.Standard:
@@ -170,6 +181,30 @@ def api_ours(which: str = API_2023) -> dict[int, str]:
 def api_left_out(which: str = API_2023) -> frozenset[int]:
     left = _chosen("api", which).get("left_out") or {}
     return frozenset(int(cwe) for cwe in left.get("cwes") or [])
+
+
+@registry.cached
+def ai_ours(which: str) -> dict[int, str]:
+    """The entries of a list for AI applications a weakness is filed under,
+    by our own table (``riftscope_ai_lists``, its newest version): weakness
+    number → entry. An edition the table has no part for is filed under by
+    nothing."""
+    found = registry.versions(AI_CHOICES)
+    if not found:
+        return {}
+    table = registry.get(AI_CHOICES, found[-1])
+    section = (table.document.get("by_weakness") or {}).get("/".join(lists()[which])) or {}
+    entries = categories(which)
+    out: dict[int, str] = {}
+    for cwe, row in section.items():
+        entry = row.get("entry") if isinstance(row, dict) else None
+        if entry not in entries or not str(cwe).isdigit() or not str(row.get("why") or "").strip():
+            raise registry.RegistryError(
+                f"{table.file}: CWE-{cwe} is filed under {entry!r}, which is no entry of "
+                f"{standard(which).title}, or says no reason"
+            )
+        out[int(cwe)] = str(entry)
+    return out
 
 
 @registry.cached
@@ -397,6 +432,12 @@ def derived(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, tu
             if filed:
                 ours = number in api_ours(which)
                 out[which] = (filed, OURS if ours else BY_CWE, weakness)
+    # A list for AI applications cites no weakness: an entry of one is a
+    # finding's only by our own table, whatever the target.
+    for which in ai_lists():
+        entry = ai_ours(which).get(number) if number is not None else None
+        if entry:
+            out[which] = (entry, OURS, weakness)
     return out
 
 

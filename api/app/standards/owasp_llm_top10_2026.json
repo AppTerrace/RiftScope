@@ -1,0 +1,62 @@
+{
+  "id": "owasp_llm_top10",
+  "version": "2026",
+  "kind": "weakness_list",
+  "standard": "OWASP Top 10 for LLM Applications 2026",
+  "source": "https://genai.owasp.org/top-10-for-llm-applications-2026/",
+  "retrieved": "2026-12-12",
+  "license": "CC BY-SA 4.0 (OWASP Gen AI Security Project)",
+  "note": "Per entry: its identifier and name as its own page is headed, and that page's address. The list's page is headed '2026 Top 10 Critical Security Risks for LLM Applications'. No entry's page cites a CWE (each was read for one on the day above), so 'cwes' is empty throughout: nothing is filed under an entry by weakness on the list's own word. The entries are renumbered from the 2025 list, so a 2025 identifier is not the 2026 entry of the same number. No description or other text of the list is carried.",
+  "categories": {
+    "LLM01:2026": {
+      "name": "Prompt Injection",
+      "page": "https://genai.owasp.org/llm2026/llm012026-prompt-injection/",
+      "cwes": []
+    },
+    "LLM02:2026": {
+      "name": "Sensitive Information Disclosure",
+      "page": "https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/",
+      "cwes": []
+    },
+    "LLM03:2026": {
+      "name": "Excessive Agency",
+      "page": "https://genai.owasp.org/llm2026/llm032026-excessive-agency/",
+      "cwes": []
+    },
+    "LLM04:2026": {
+      "name": "Supply Chain",
+      "page": "https://genai.owasp.org/llm2026/llm042026-supply-chain/",
+      "cwes": []
+    },
+    "LLM05:2026": {
+      "name": "Data and Model Poisoning",
+      "page": "https://genai.owasp.org/llm2026/llm052026-data-and-model-poisoning/",
+      "cwes": []
+    },
+    "LLM06:2026": {
+      "name": "Unbounded Consumption",
+      "page": "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/",
+      "cwes": []
+    },
+    "LLM07:2026": {
+      "name": "Misinformation",
+      "page": "https://genai.owasp.org/llm2026/llm072026-misinformation/",
+      "cwes": []
+    },
+    "LLM08:2026": {
+      "name": "Hidden Context Exposure",
+      "page": "https://genai.owasp.org/llm2026/llm082026-hidden-context-exposure/",
+      "cwes": []
+    },
+    "LLM09:2026": {
+      "name": "Vector and Embedding Weaknesses",
+      "page": "https://genai.owasp.org/llm2026/llm092026-vector-and-embedding-weaknesses/",
+      "cwes": []
+    },
+    "LLM10:2026": {
+      "name": "Improper Output Handling",
+      "page": "https://genai.owasp.org/llm2026/llm102026-improper-output-handling/",
+      "cwes": []
+    }
+  }
+}

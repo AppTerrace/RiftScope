@@ -11,8 +11,14 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 /** "owasp_top10 2025 A05:2025" as a person reads it. */
 const said = (rows: string[]) =>
-  rows.map((row) => row.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 ")).join(", ") ||
-  "nothing";
+  rows
+    .map((row) =>
+      row
+        .replace(/^owasp_top10 /, "Top 10 ")
+        .replace(/^owasp_api_top10 /, "API Top 10 ")
+        .replace(/^owasp_llm_top10 /, "LLM Top 10 "),
+    )
+    .join(", ") || "nothing";
 
 /** A release can ship a changed mapping table. Findings keep the mapping
  *  they were filed under, so nothing moves by itself: this row appears only

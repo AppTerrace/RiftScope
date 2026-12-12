@@ -7,6 +7,19 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A finding of prompt injection is filed under LLM01:2026.** The OWASP
+  Top 10 for LLM Applications 2026, the OWASP Top 10 for Agentic
+  Applications 2026 and the tests of the OWASP AI Testing Guide v1.0 are
+  installed as data (About lists them). None of them names a weakness, so
+  RiftScope's own table says which weakness is which entry: one today,
+  CWE-1427 under LLM01:2026 Prompt Injection, and for every other entry
+  why none is. A new finding with that weakness now carries the entry
+  beside its Top 10 categories, marked as RiftScope's choice, in the
+  finding's "Mapped to" tip, the report and the exports. Findings already
+  stored get it when someone who releases reports files the project's
+  findings again. Nothing else is tested or mapped against these lists
+  yet: RiftScope has one probe of an AI feature
+  (`docs/adr/0021-standards-registry.md`, part 12).
 - **The test cases of the coverage section are data.** The 97 cases of
   the OWASP Web Security Testing Guide v4.2 are now read from a file
   written from the guide's own checklist and table of contents, and which

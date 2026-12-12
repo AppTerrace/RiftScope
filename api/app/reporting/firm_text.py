@@ -313,6 +313,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
         "ditentukan saat laporan dibuat, tidak disimpan.",
     },
+    "std.note.owasp_llm_top10": {
+        "en": "The list names no weakness for its entries. A finding is filed under an entry "
+        "by this product's own table, and its mapping says so.",
+        "id": "Daftar ini tidak menyebut kelemahan untuk entrinya. Temuan dicatat pada suatu "
+        "entri berdasarkan tabel produk ini sendiri, dan pemetaannya menyatakan hal itu.",
+    },
+    "std.note.riftscope_ai_lists": {
+        "en": "Not OWASP's table: the lists for AI applications cite no weakness, so which "
+        "weakness is filed under which entry is this product's own choice, each with its "
+        "reason.",
+        "id": "Bukan tabel OWASP: daftar untuk aplikasi AI tidak menyebut kelemahan, sehingga "
+        "kelemahan mana yang dicatat pada entri mana adalah pilihan produk ini sendiri, "
+        "masing-masing dengan alasannya.",
+    },
     "std.note.riftscope_test_sources": {
         "en": "Not a standard's table: this product's own reading of which of its checks "
         "test which case, and how far. In the coverage section, tested means by those "

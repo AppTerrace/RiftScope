@@ -359,6 +359,9 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
         if m["standard"] == ATTACK:
             # A technique is an identifier few read: its name goes with it.
             m["title"] = _technique(m["version"], m["item"])["name"]
+        elif m["standard"] == top10.LLM_TOP10:
+            # A list few know by its numbers, renumbered between editions.
+            m["title"] = top10.name(m["item"])
     # Where the editions of the Top 10 do not say the same, why.
     notes = top10_notes(out, finding.cwe, stored=finding.owasp_category)
     for m in out:
@@ -544,7 +547,9 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
     used = {standard for standard, _version in entries}
     if used & {TOP10, API_TOP10}:
         out += [made for made in [_ours(top10.CHOICES)] if made]
-    if used - {TOP10, API_TOP10}:
+    if top10.LLM_TOP10 in used:
+        out += [made for made in [_ours(top10.AI_CHOICES)] if made]
+    if used - {TOP10, API_TOP10, top10.LLM_TOP10}:
         out += [made for made in [_ours(compliance.CLASSES)] if made]
     if ATTACK in used:
         out += [made for made in [_ours(attack.CROSSWALK)] if made]
