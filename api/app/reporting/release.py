@@ -1,7 +1,7 @@
 """Draft, release and versions of a report.
 
 A generated report is a draft. Releasing it is a person's act, recorded with
-who and when; until then every download of a PDF or Word report carries
+who and when; until then every download of a PDF, HTML or Word report carries
 "Draft" on each page, and the client's side (a client viewer, or anybody
 pinned to a client's organization who does not generate reports) neither sees
 nor downloads it. A released report is what it was when it was generated:

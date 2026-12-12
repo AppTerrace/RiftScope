@@ -23,6 +23,7 @@ from app.reporting.textsafe import scrub
 
 _CONTENT_TYPE = {
     ReportFormat.PDF: "application/pdf",
+    ReportFormat.HTML: "text/html; charset=utf-8",
     ReportFormat.DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ReportFormat.SARIF: "application/sarif+json",
     ReportFormat.JSON: "application/json",
@@ -33,6 +34,7 @@ _CONTENT_TYPE = {
 }
 _EXT = {
     ReportFormat.PDF: "pdf",
+    ReportFormat.HTML: "html",
     ReportFormat.DOCX: "docx",
     ReportFormat.SARIF: "sarif",
     ReportFormat.JSON: "json",
@@ -144,6 +146,19 @@ def draft_html(html: str, text: str) -> str:
     return html[:at] + mark + html[at:] if at != -1 else html + mark
 
 
+def screen_html(html: str) -> str:
+    """The HTML export is the document the PDF is printed from. Printed, it is
+    the same pages; on a screen it is read as one column the width of a page.
+    The rules are for screens only, so what a browser prints is unchanged."""
+    rules = (
+        "<style>@media screen{html{background:#d6d6db}"
+        "body{max-width:210mm;margin:24px auto;background:var(--paper);"
+        "box-shadow:0 2px 18px rgba(0,0,0,.25);overflow-x:hidden}}</style>"
+    )
+    at = html.rfind("</head>")
+    return html[:at] + rules + html[at:] if at != -1 else html + rules
+
+
 def draft_docx(body: bytes, text: str) -> bytes:
     """The same for a Word report: the words at the head of every page."""
     return watermark_docx(body, text, size=14)
@@ -163,11 +178,11 @@ def generate(
     replaces: Report | None = None,
 ) -> Rendered:
     """``targets`` narrows the report to those targets; ``None`` is the whole project.
-    ``watermark`` marks every page of a PDF or Word report (Community edition and
-    trial licenses); data exports are never marked.
+    ``watermark`` marks every page of a PDF, HTML or Word report (Community
+    edition and trial licenses); data exports are never marked.
 
     ``version`` is which issue of its deliverable this is and ``replaces`` the
-    one before it: the document says both. A PDF or Word report is rendered
+    one before it: the document says both. A PDF, HTML or Word report is rendered
     twice from the same content — as it will stand once released, and with
     "Draft" on every page, which is what is handed out until then."""
     if fmt not in REPORT_FORMATS[kind]:
@@ -240,12 +255,19 @@ def generate(
         if watermark:
             body = watermark_docx(body, watermark)
         draft_body = draft_docx(body, t(lang.value, "draft.header"))
-    elif fmt == ReportFormat.PDF:
+    elif fmt in (ReportFormat.PDF, ReportFormat.HTML):
         html = html_r.render_html(data, kind.value, lang.value, delta_result, base_meta)
         if watermark:
             html = watermark_html(html, watermark)
-        body = html_to_pdf(html)
-        draft_body = html_to_pdf(draft_html(html, draft_text))
+        if fmt == ReportFormat.PDF:
+            body = html_to_pdf(html)
+            draft_body = html_to_pdf(draft_html(html, draft_text))
+        else:
+            # The same document, handed over as it is: one file with its
+            # fonts and pictures inside, no script, and a policy in its head
+            # that lets a browser load nothing else (html.DOCUMENT_CSP).
+            body = screen_html(html).encode("utf-8")
+            draft_body = screen_html(draft_html(html, draft_text)).encode("utf-8")
     else:  # pragma: no cover - guarded above
         raise ReportFormatError(fmt.value)
 

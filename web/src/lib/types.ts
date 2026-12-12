@@ -1254,7 +1254,7 @@ export interface FindingRemediation {
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
-export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
+export type ReportFormat = "pdf" | "html" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
 export type ReportLang = "en" | "id";
 
 /** One mapping a finding was issued under: the standard, its version, the

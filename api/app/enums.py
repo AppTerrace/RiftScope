@@ -292,6 +292,8 @@ class ReportKind(StrEnum):
 
 class ReportFormat(StrEnum):
     PDF = "pdf"
+    # The document the PDF is printed from, as one file a browser opens.
+    HTML = "html"
     DOCX = "docx"
     SARIF = "sarif"
     JSON = "json"
@@ -309,17 +311,23 @@ class ReportLang(StrEnum):
 
 # Which output formats each report kind supports.
 REPORT_FORMATS: dict[ReportKind, tuple[ReportFormat, ...]] = {
-    ReportKind.EXECUTIVE: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),
+    ReportKind.EXECUTIVE: (
+        ReportFormat.PDF,
+        ReportFormat.HTML,
+        ReportFormat.DOCX,
+        ReportFormat.JSON,
+    ),
     ReportKind.TECHNICAL: (
         ReportFormat.PDF,
+        ReportFormat.HTML,
         ReportFormat.DOCX,
         ReportFormat.SARIF,
         ReportFormat.JSON,
         ReportFormat.SYSREPTOR,
     ),
     ReportKind.TRACKER: (ReportFormat.CSV, ReportFormat.XLSX, ReportFormat.JIRA, ReportFormat.JSON),
-    ReportKind.DELTA: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),
-    ReportKind.CLOSURE: (ReportFormat.PDF, ReportFormat.DOCX),
+    ReportKind.DELTA: (ReportFormat.PDF, ReportFormat.HTML, ReportFormat.DOCX, ReportFormat.JSON),
+    ReportKind.CLOSURE: (ReportFormat.PDF, ReportFormat.HTML, ReportFormat.DOCX),
 }
 
 

@@ -150,7 +150,8 @@ function GenerateReport({
   const targets = targetsQ.data ?? [];
   // Community and trial licenses mark PDF and Word reports; data exports never.
   const ent = useEntitlements();
-  const watermark = format === "pdf" || format === "docx" ? (ent.data?.watermark ?? null) : null;
+  const paged = format === "pdf" || format === "html" || format === "docx";
+  const watermark = paged ? (ent.data?.watermark ?? null) : null;
   // Targets can be deleted under a selection; only the ones still there count.
   const chosen = picked === null ? targets : targets.filter((t) => picked.has(t.id));
   const allTargets = picked === null || chosen.length === targets.length;

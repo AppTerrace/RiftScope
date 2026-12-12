@@ -69,7 +69,7 @@ The Word report was written after the PDF and had fallen behind it. A reader who
 
 ### What part 4 does not do
 
-- **HTML is still not a format a person can export.** The HTML is made on the way to the PDF. Storing it as an export of its own needs a new value in the database's list of report formats, which is a schema migration the owner approves first. Row D5a stays partial for this.
+- **HTML was not a format a person could export when this part was written.** It is now: see part 7.
 - A finding that has no 3.x rating gets none: a 4.0 vector cannot be turned into a 3.1 one. Whether a rating is 3.0 or 3.1 is read from its vector, not stored; that field comes with the scoring work (roadmap P1-3, also a migration). Row D4b stays partial for this.
 - The tracker export (CSV, XLSX) carries the CVSS 4.0 score and no vector.
 - The Word report was checked by its text in tests. Nobody looked at it in Word.
@@ -108,3 +108,19 @@ Part 4 labelled an engine's rating "3.x" and read 3.0 or 3.1 from the vector eac
 - A finding that names several CVEs keeps the highest EPSS score and not which CVE it is of. The reports and exports name the CVE only while the feed in use still gives it that score.
 - The Jira file, the SysReptor file and what is sent to an issue tracker are unchanged. SysReptor is still handed the other rating's vector where it starts with `CVSS:`, whatever 3.x version that is.
 - Nobody looked at the PDF, the Word report or the workbook by eye for this part; they were checked by their text and cells in tests.
+
+## Part 7. The HTML report is an export of its own (D5a)
+
+Owner requirement D asks for PDF and HTML for people. The HTML existed only as the step before the PDF. The owner approved the migration on 12 December 2026.
+
+- **One more value, nothing else stored differently.** Migration 0094 adds `html` to the database's list of report formats. An executive, technical, delta or closure report (every kind that comes as a PDF) can be generated as HTML. It is stored, versioned, released and downloaded as the other formats are, with a SHA-256 of the file and of its draft.
+- **It is the document the PDF is printed from.** One renderer makes both (`api/app/reporting/html.py`). The export differs from what the PDF's browser is handed by one style block that applies on screens only: the document is shown as a column the width of an A4 page. Printed from a browser, the pages are the PDF's.
+- **One file, and it runs nothing.** Fonts, the logo and evidence pictures are inside the file. It holds no script and no link, and carries in its head the same content policy the PDF renderer relies on (`DOCUMENT_CSP`: nothing is loaded but styles, fonts and pictures that are in the file). The download is sent as an attachment with `X-Content-Type-Options: nosniff`, and with that policy again as a header together with `sandbox`, so a browser that showed the file from the application's address instead of saving it would give it no script and none of the application's origin.
+- **Draft and license marks as on the PDF.** Until the report is released, the download is the rendition with "Draft" across it. A Community or trial license's mark is on both renditions.
+
+### What part 7 does not do
+
+- **No page breaks on a screen.** A browser shows the document as one long column; where the PDF starts a new page the HTML simply continues. Page numbers and the running footer exist only when it is printed.
+- **The draft mark and a license's mark are part of the file's markup.** Somebody who edits the file can take them out, as they could from a Word report. What was handed out is known by its SHA-256, which the download's audit entry records.
+- **The downgrade of migration 0094 deletes nothing.** PostgreSQL cannot drop a value from an enum, and the version before this one cannot read a report stored as HTML, so the downgrade stops while such a report exists. That refusal was read, not run against a stored report.
+- **Viewed once, by us.** A technical draft and an executive report made from test data were opened in Chromium on this machine with the network off: no error, no request. Other browsers, a phone-width screen and a screen reader were not tried.

@@ -14,12 +14,13 @@ from sqlalchemy.orm import undefer
 from app import audit, evidence_integrity, practice, report_identity
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
-from app.enums import ReportKind
+from app.enums import ReportFormat, ReportKind
 from app.models import Project, Report, Target, User
 from app.rbac import Permission, has_permission
 from app.reporting import audit_pack, export_schema, freshness, manifest
 from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
+from app.reporting.html import DOCUMENT_CSP
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
 from app.scoping import get_project_or_404, visible_projects
@@ -545,7 +546,7 @@ def _draft_name(filename: str) -> str:
 def download_report(
     report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
 ) -> Response:
-    """The report's file. Until it is released, a PDF or Word report is handed
+    """The report's file. Until it is released, a PDF, HTML or Word report is handed
     out with "Draft" on every page and in its name. Each download is written
     to the audit log: who took which version, and whether it was a draft."""
     report = _get_report(db, user, report_id, with_data=True)
@@ -580,6 +581,12 @@ def download_report(
         "Content-Disposition": f'attachment; filename="{filename}"',
         "X-Content-Type-Options": "nosniff",
     }
+    if report.format == ReportFormat.HTML:
+        # The document carries this policy in its own head, for wherever it
+        # is opened later. Here it is said once more, with ``sandbox``: a
+        # browser that showed the file from this address instead of saving
+        # it would give it no script, no form and none of this site's origin.
+        headers["Content-Security-Policy"] = f"sandbox; {DOCUMENT_CSP}"
     if digest:
         # RFC 9530: the digest of the representation, for whoever receives it.
         encoded = base64.b64encode(bytes.fromhex(digest)).decode("ascii")

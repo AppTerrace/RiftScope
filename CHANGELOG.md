@@ -8,6 +8,14 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **Reports can be generated as HTML.** An executive, technical, delta or
+  closure report can now be generated as one HTML file, beside PDF and Word.
+  It is the same document the PDF is printed from, with its fonts and
+  pictures inside the file, and it opens in any browser without loading or
+  running anything. Until the report is released the download says "Draft",
+  as the PDF does. This adds a database migration (0094); once an HTML report
+  is stored, going back to the version before this one requires removing it
+  first.
 - **The client's signed acceptance of a risk can be kept with the finding.**
   When attaching a file to a finding you can now say that it is the
   client's signed acceptance of the risk (a PDF, or a picture of the
