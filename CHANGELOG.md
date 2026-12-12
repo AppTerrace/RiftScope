@@ -8,6 +8,21 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **AI applications can be tested as such.** A target can now be declared
+  an AI application in its scan settings (a switch on the settings panel, or
+  the API; the change is on the audit log). In a scan that holds both keys of
+  the destructive authorization, the functions marked as taking a prompt are
+  then asked six further things besides the prompt canary, each with a fixed
+  text and judged by a rule in code, never by a model: an instruction in a
+  document stored through the target's own function, one account's data
+  handed to another, a tool call taken from a document, the feature's hidden
+  instructions, limits on the length of what it reads and writes, and its
+  answer written into the page unescaped. What the probes store is removed
+  where the target offers an approved way to delete it, and the scan says
+  where it stays. The plan says what will be sent, or why nothing is.
+  Findings are filed under the OWASP Top 10 for LLM Applications 2026, the
+  Top 10 for Agentic Applications 2026 (ASI01) and the AI Testing Guide's
+  test identifiers, by the check that filed them.
 - **Reports can be generated as HTML.** An executive, technical, delta or
   closure report can now be generated as one HTML file, beside PDF and Word.
   It is the same document the PDF is printed from, with its fonts and

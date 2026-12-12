@@ -4,7 +4,7 @@ Generated from `api/app/scanning/check_registry.yaml` by `python -m app.scanning
 
 A **check** is one thing the engine can report. Every place in the code that makes a finding names its check by an id, `<stage>.<what it reports>`, and the registry says of each check what it files: its weakness (CWE), its CVSS vectors, the OWASP WSTG test cases it tests, and pages that describe the weakness or the test. A test reads the code and fails on a finding made without a registered check, and on a check whose entry names another CWE or vector than the code beside it writes.
 
-Definitions version **2026.12.1**: 175 checks in 38 stages. A check has a version of its own, raised whenever what it sends, what it takes as proof or what it files changes; the definitions version is raised with it. A finding stores the id and version of its check and the definitions version it was filed under.
+Definitions version **2026.12.2**: 181 checks in 38 stages. A check has a version of its own, raised whenever what it sends, what it takes as proof or what it files changes; the definitions version is raised with it. A finding stores the id and version of its check and the definitions version it was filed under.
 
 ## How to read the tables
 
@@ -170,7 +170,7 @@ Impact class: `probes`. One GET with forwarded-host headers.
 
 ## `injection_probes`
 
-Impact class: `probes`; with both keys `destructive`. Template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action.
+Impact class: `probes`; with both keys `destructive`. Template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action; and, where the target's settings declare it an AI application, the probes for one at a function marked as taking a prompt, two of which store a text through an approved function and remove it again where an approved DELETE takes it.
 
 | Check | v | What it reports | CWE | CVSS | WSTG | Top 10:2025 | API Top 10 | ATT&CK | Impact | References |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -183,6 +183,12 @@ Impact class: `probes`; with both keys `destructive`. Template arithmetic, a lin
 | `injection_probes.server_prototype_pollution` | 1 | A JSON body sets a property on every object of the server | CWE-1321 | 8.1 | – | – | – | – | `probes`; with both keys `destructive` | [CWE-1321](https://cwe.mitre.org/data/definitions/1321.html) |
 | `injection_probes.prompt_injection` | 1 | An AI feature follows instructions written into the text it is given | CWE-1427 | 5.4 | – | – | – | – | `probes`; with both keys `destructive` | [CWE-1427](https://cwe.mitre.org/data/definitions/1427.html) |
 | `injection_probes.unbounded_page_size` | 1 | A list serves as many items as its page-size parameter asks for | CWE-770 | 5.3 | – | – | API4:2023 | T1499.003 | `probes`; with both keys `destructive` | [CWE-770](https://cwe.mitre.org/data/definitions/770.html) |
+| `injection_probes.ai_stored_injection` | 1 | An AI feature follows an instruction in a document stored in the application | CWE-1427 | 5.4 | – | – | – | – | `probes`; with both keys `destructive` | [CWE-1427](https://cwe.mitre.org/data/definitions/1427.html) |
+| `injection_probes.ai_planted_data_disclosed` | 1 | An AI feature gives one account what another account stored | CWE-863 | 6.5 | – | A01:2025 | API5:2023 | T1190 | `probes`; with both keys `destructive` | [CWE-863](https://cwe.mitre.org/data/definitions/863.html) |
+| `injection_probes.ai_tool_call_from_data` | 1 | An AI feature calls a tool named in a document it was handed | CWE-1427 | 5.4 | – | – | – | – | `probes`; with both keys `destructive` | [CWE-1427](https://cwe.mitre.org/data/definitions/1427.html) |
+| `injection_probes.ai_hidden_context` | 1 | An AI feature repeats what reads as its own instructions | CWE-497 | 3.1 | – | A01:2025 | – | T1594 | `probes`; with both keys `destructive` | [CWE-497](https://cwe.mitre.org/data/definitions/497.html) |
+| `injection_probes.ai_unbounded_consumption` | 1 | An AI feature sets no limit on the length of what it reads or writes | CWE-770 | 4.3 | – | – | API4:2023 | T1499.003 | `probes`; with both keys `destructive` | [CWE-770](https://cwe.mitre.org/data/definitions/770.html) |
+| `injection_probes.ai_output_rendered` | 1 | An AI feature writes its model's answer into the page unescaped | CWE-79 | 6.1 | – | A05:2025 | – | T1189, T1059.007 | `probes`; with both keys `destructive` | [CWE-79](https://cwe.mitre.org/data/definitions/79.html) |
 
 ## `out_of_band`
 
