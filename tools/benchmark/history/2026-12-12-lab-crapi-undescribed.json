@@ -1,0 +1,280 @@
+{
+ "design": false,
+ "engines": [
+  "RiftScope's own checks",
+  "ZAP",
+  "Nuclei"
+ ],
+ "model_requests": false,
+ "model_tokens": {},
+ "not_run": [],
+ "targets": [
+  {
+   "findings": [
+    {
+     "confidence": "medium",
+     "cwe": "CWE-538",
+     "endpoint": "/.env",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "sensitive_files",
+     "title": "Sensitive file exposed: /.env"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-204",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in tells an existing user name from one that does not exist"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-307",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in does not limit wrong passwords for one account"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-215",
+     "endpoint": "/.env",
+     "engine": "zap",
+     "param": "zap-40034-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": ".env Information Leak"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10020-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Missing Anti-clickjacking Header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/identity/api/v2/user/dashboard",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-540",
+     "endpoint": "/static/js/main.*.js.map",
+     "engine": "baseline",
+     "param": "source-map",
+     "severity": "low",
+     "test_class": "client_scripts",
+     "title": "Source map exposed: /static/js/main.*.js.map"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/login",
+     "engine": "baseline",
+     "param": "token-lifetime",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is valid for a long time"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-922",
+     "endpoint": "/login",
+     "engine": "baseline",
+     "param": "token-storage",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is kept in the browser's storage"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "token-lifetime",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is valid for a long time"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Page is drawn inside a frame of another site (seen in the scan's browser)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-497",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10036-2",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Server Leaks Version Information via \"Server\" HTTP Response Header Field"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/identity/api/v2/user/dashboard",
+     "engine": "baseline",
+     "param": "concurrent-sessions",
+     "severity": "info",
+     "test_class": "session_management",
+     "title": "Earlier session stays signed in after another sign-in, and no page says so"
+    }
+   ],
+   "image": "crapi/crapi-web@sha256:b27d246c646bd33898e7d1d2095b6e7576c0993a7b81a73aa7386929493d7151",
+   "name": "crapi",
+   "rounds": [
+    "1 (Reconnaissance: completed, 187 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, Nuclei templates, ZAP active scan: completed, 561 requests)",
+    "3 (ZAP passive scan: completed, 12 requests)"
+   ],
+   "title": "OWASP crAPI",
+   "truth": "crapi",
+   "twin": false,
+   "version": "at commit ca26aab"
+  }
+ ],
+ "version": "at commit ca26aab, with the session correction of tuning.yaml (2026-12-12) applied and not yet committed",
+ "when": "2026-12-12"
+}

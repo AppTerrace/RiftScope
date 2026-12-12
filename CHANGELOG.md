@@ -1736,6 +1736,17 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A scan no longer gives up its session over a refusal that was the
+  request's own.** A scan with the destructive authorization sends requests
+  with a body. Where the target answered one as to someone logged out — a
+  token the request itself carried was turned away, a sign-in form refused
+  what a test typed into it — the scan signed in again each time and, after
+  five such sign-ins, called the session lost and sent nothing more as that
+  account for the rest of the scan. It now asks the target's logged-in check
+  first, where the target has one: if the check passes, the session was not
+  lost, nobody is signed in again and the scan goes on. A session that is
+  really dropped is signed in to again as before. Found on OWASP crAPI in
+  the benchmark; set a logged-in check on a target to get the benefit.
 - **A record's id is no longer taken for a card or a telephone number.**
   An id is a UUID, and about one in two thousand has sixteen digits in a
   row (hyphens included) or the shape of a telephone number. On its way to

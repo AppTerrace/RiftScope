@@ -73,20 +73,48 @@ class Api:
         return self.call("PATCH", path, **kw)
 
 
+def choose_password(base: str, email: str, given: str, chosen: str) -> None:
+    """Sign in with the password that was made for an account and choose its
+    own, as RiftScope asks of every account before anything else
+    (api/app/routers/auth.py, ``change_password``). An account that already
+    signs in with ``chosen`` is left as it is."""
+    with httpx.Client(
+        base_url=base.rstrip("/"),
+        headers={"X-RiftScope-CSRF": "1"},
+        timeout=60.0,
+        trust_env=False,
+    ) as http:
+        r = http.post("/api/auth/login", json={"email": email, "password": chosen})
+        if r.status_code == 200 and not r.json().get("must_change_password"):
+            return
+        r = http.post("/api/auth/login", json={"email": email, "password": given})
+        if r.status_code != 200:
+            raise Refused(f"first sign-in as {email}: {r.status_code} {r.text[:200]}")
+        r = http.post(
+            "/api/auth/password", json={"current_password": given, "new_password": chosen}
+        )
+        if r.status_code != 204:
+            raise Refused(f"choosing a password for {email}: {r.status_code} {r.text[:200]}")
+
+
 def reviewer(admin: Api, password: str) -> Api:
     """A second person, who approves what the first uploaded: the letter that
-    verifies a target is not approved by whoever sent it."""
+    verifies a target is not approved by whoever sent it. The administrator
+    makes the account with a password of the administrator's; the reviewer
+    signs in with it once and chooses their own."""
+    given = f"{password}-given"
     r = admin.http.post(
         "/api/users",
         json={
             "email": REVIEWER_EMAIL,
             "name": "Benchmark reviewer",
             "role": "Lead",
-            "password": password,
+            "password": given,
         },
     )
     if r.status_code not in (201, 409):
         raise Refused(f"creating the reviewer: {r.status_code} {r.text[:200]}")
+    choose_password(admin.base, REVIEWER_EMAIL, given, password)
     return Api(admin.base, REVIEWER_EMAIL, password)
 
 
@@ -287,3 +315,11 @@ def findings(api: Api, target_id: str) -> list[dict[str, Any]]:
     """Every finding of the target, each as the API shows it in full."""
     rows = api.get(f"/api/targets/{target_id}/findings")
     return [api.get(f"/api/findings/{row['id']}") for row in rows]
+
+
+if __name__ == "__main__":  # stack.sh: the administrator's first sign-in
+    import sys
+
+    if len(sys.argv) != 6 or sys.argv[1] != "choose-password":
+        sys.exit("usage: riftscope.py choose-password BASE EMAIL GIVEN CHOSEN")
+    choose_password(*sys.argv[2:6])

@@ -32,7 +32,12 @@ password=${RS_ADMIN_PASSWORD:-Benchmark-admin-2026}
 
 export RS_DATABASE_URL="postgresql+psycopg://riftscope:riftscope@localhost:5432/$db"
 export RS_SECRET_KEY="${RS_SECRET_KEY:-benchmark-secret-key-not-for-production-0123456789}"
-export RS_ADMIN_PASSWORD="$password"
+# RiftScope makes the first administrator with the password of
+# RS_ADMIN_PASSWORD and has them choose their own at the first sign-in. The
+# stack does that sign-in: "$first" is what the account is made with, and
+# "$password" what the benchmark signs in with from then on.
+first="${password}-first"
+export RS_ADMIN_PASSWORD="$first"
 export RS_TRUST_DEV_VENDOR_KEY=true
 export RS_PUBLIC_URL="http://127.0.0.1:$port"
 export RS_OFFLINE_DATA_DIR="$run/offline-data"
@@ -65,6 +70,8 @@ start)
         [ "$i" -lt 60 ] || { echo "the API did not come up: see $run/api.log" >&2; exit 1; }
         sleep 1
     done
+    uv run python "$here/riftscope.py" choose-password "http://127.0.0.1:$port" \
+        "${RS_ADMIN_EMAIL:-admin@riftscope.local}" "$first" "$password"
     uv run python "$here/license.py" "http://127.0.0.1:$port" "$password"
     echo "RiftScope for the benchmark: http://127.0.0.1:$port (log: $run/api.log)"
     echo "  python tools/benchmark/run.py --api http://127.0.0.1:$port --password '$password' --start"

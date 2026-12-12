@@ -37,6 +37,17 @@ Two rates are worked out from those counts (``Score.rates``):
   It is given over all findings and over the established ones, which are
   what a report carries.
 
+An answer key may be a table of test cases instead of a list written by
+hand (``cases``, for a test suite such as OWASP Benchmark): each case is a
+place that has one weakness, or a place made to look as if it had it. A case
+that has it is a weakness like any other. A finding of the case's class at a
+case that does not have it is a false report, by the key's own word and with
+no person in between; such a case is no known weakness and is in none of the
+counts of them. ``by_group`` gives, per category of such a key, the two rates
+the suite itself scores a tool by — the share of the cases with a weakness
+that were found, and the share of the cases without one that were reported —
+and their difference.
+
 A rate with nothing to divide by is ``None``, not 0 and not 1: an application
 with no known weakness has no recall. ``baseline.json`` may hold a floor for
 each rate of a target (``floors``); a run below one is worse, whatever the
@@ -45,7 +56,11 @@ baseline's own counts were.
 
 from __future__ import annotations
 
+import csv
 import fnmatch
+import functools
+import hashlib
+import io
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -63,6 +78,11 @@ VERDICTS = (TRUE, FALSE)
 
 class BadKey(ValueError):
     """An answer key or a judgement file that does not say what it must."""
+
+
+class NotFetched(BadKey):
+    """An answer key made of test cases whose table is not at hand: it is
+    read from the application's own image and not kept in this repository."""
 
 
 @dataclass(frozen=True)
@@ -85,17 +105,32 @@ class Weakness:
     in_twin: bool = False
     source: str = ""
     note: str = ""
+    # A test case made to look as if it had the weakness, which the answer
+    # key says it does not have: a finding of its class there is a false
+    # report. It is no known weakness and is counted in none of them.
+    absent: bool = False
+    # The category of a test case, in a key that is a table of them.
+    group: str = ""
 
     def holds(self, finding: dict[str, Any]) -> bool:
         if _cwe(finding) not in self.cwes:
             return False
-        if self.endpoint and not re.search(self.endpoint, _path(finding)):
+        if self.endpoint and not _pattern(self.endpoint).search(_path(finding)):
             return False
-        if self.says and not re.search(self.says, str(finding.get("title") or ""), re.IGNORECASE):
+        if self.says and not _pattern(self.says, re.IGNORECASE).search(
+            str(finding.get("title") or "")
+        ):
             return False
         return not self.param or bool(
-            re.fullmatch(self.param, str(finding.get("param") or ""), re.IGNORECASE)
+            _pattern(self.param, re.IGNORECASE).fullmatch(str(finding.get("param") or ""))
         )
+
+
+@functools.cache
+def _pattern(text: str, flags: int = 0) -> re.Pattern[str]:
+    """A pattern of an answer key, compiled once: a key that is a table of
+    test cases has thousands, more than ``re`` keeps."""
+    return re.compile(text, flags)
 
 
 @dataclass(frozen=True)
@@ -131,9 +166,16 @@ class Score:
     unlisted: list[tuple[dict[str, Any], Judgement]] = field(default_factory=list)
     false: list[tuple[dict[str, Any], str]] = field(default_factory=list)
     unjudged: list[dict[str, Any]] = field(default_factory=list)
+    # Test case that does not have its weakness -> the findings that reported
+    # it there (each of them is also in ``false``).
+    clean_reported: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
     def in_reach(self, weaknesses: list[Weakness]) -> list[Weakness]:
-        return [w for w in weaknesses if w.reach == SCAN and (w.in_twin or not self.twin)]
+        return [
+            w
+            for w in weaknesses
+            if w.reach == SCAN and not w.absent and (w.in_twin or not self.twin)
+        ]
 
     def rate(self, weaknesses: list[Weakness]) -> tuple[int, int]:
         """(found, of) among the weaknesses a scan can be expected to reach."""
@@ -168,7 +210,8 @@ class Score:
         """Every weakness this application is known to have: in reach of a
         scan or not, with the ``left`` challenges its answer key leaves to a
         person without matching them (a twin has none of those)."""
-        return sum(1 for w in weaknesses if w.in_twin or not self.twin) + (0 if self.twin else left)
+        there = sum(1 for w in weaknesses if not w.absent and (w.in_twin or not self.twin))
+        return there + (0 if self.twin else left)
 
     def rates(self, weaknesses: list[Weakness], left: int = 0) -> dict[str, float | None]:
         """Recall and precision, as the module's docstring defines them."""
@@ -226,12 +269,130 @@ def _path(finding: dict[str, Any]) -> str:
     return str(finding.get("endpoint") or "")
 
 
-def weaknesses_of(doc: Any) -> list[Weakness]:
-    """The weaknesses of an answer key as it is written down."""
-    if not isinstance(doc, dict) or not isinstance(doc.get("weaknesses"), list):
-        raise BadKey("an answer key is a mapping with a list of weaknesses")
+def case_table(doc: Any) -> dict[str, Any] | None:
+    """What an answer key says of its table of test cases (``cases``), held
+    to what it must say; ``None`` for a key that has no such table.
+
+    ``file`` is the table's name, ``in_image`` where the application's image
+    keeps it, ``sha256`` the digest of the table the categories were written
+    for, and ``categories`` what each category of the table is: its ``title``,
+    the classes a finding of it may name (``cwe``), whether a scan can be
+    expected to reach it (``reach``) and, where it cannot, ``why``."""
+    cases = doc.get("cases") if isinstance(doc, dict) else None
+    if cases is None:
+        return None
+    if not isinstance(cases, dict) or not isinstance(cases.get("categories"), dict):
+        raise BadKey("a table of cases names its file, its digest and its categories")
+    for key in ("file", "in_image"):
+        if not str(cases.get(key) or "").strip():
+            raise BadKey(f"a table of cases says its {key}")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(cases.get("sha256") or "")):
+        raise BadKey("a table of cases is pinned by its SHA-256 digest")
+    for name, group in cases["categories"].items():
+        if not isinstance(group, dict) or not str(group.get("title") or "").strip():
+            raise BadKey(f"category {name}: give it a title")
+        cwes = [str(c).strip().upper() for c in group.get("cwe") or ()]
+        if not cwes or not all(re.fullmatch(r"CWE-\d+", c) for c in cwes):
+            raise BadKey(f"category {name}: name its class as CWE-<number>")
+        reach = str(group.get("reach") or SCAN)
+        if reach not in REACHES:
+            raise BadKey(f"category {name}: reach is one of {', '.join(REACHES)}")
+        if reach == PERSON and not str(group.get("why") or "").strip():
+            raise BadKey(f"category {name}: say why a scan cannot be expected to reach it")
+    return cases
+
+
+def cases_of(doc: Any, table: bytes) -> list[Weakness]:
+    """The test cases of an answer key's table, each as a weakness: one the
+    application has, or (``absent``) one it was made to look as if it had.
+
+    A line of the table is ``name,category,true|false,cwe``; a line that
+    starts with ``#`` is a comment. The table is the one the key was written
+    for or it is refused: a later table's cases are not scored by an earlier
+    table's categories."""
+    cases = case_table(doc)
+    if cases is None:
+        return []
+    if hashlib.sha256(table).hexdigest() != cases["sha256"]:
+        raise BadKey(f"{cases['file']} is not the table this answer key was written for")
     out: list[Weakness] = []
     seen: set[str] = set()
+    for row in csv.reader(io.StringIO(table.decode("utf-8"))):
+        if not row or row[0].lstrip().startswith("#"):
+            continue
+        if len(row) < 4 or row[2].strip().lower() not in ("true", "false"):
+            raise BadKey(f"{cases['file']}: not a case: {','.join(row)[:80]!r}")
+        name, category, real, number = (cell.strip() for cell in row[:4])
+        group = cases["categories"].get(category)
+        if group is None:
+            raise BadKey(f"{cases['file']}: {name} is of a category the key does not name")
+        cwes = tuple(str(c).strip().upper() for c in group["cwe"])
+        if f"CWE-{number}" not in cwes:
+            raise BadKey(f"{name}: its class CWE-{number} is not among its category's")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in seen:
+            raise BadKey(f"{cases['file']}: a case needs a name of its own: {name!r}")
+        seen.add(name)
+        out.append(
+            Weakness(
+                id=name,
+                title=f"{group['title']} ({name})",
+                cwes=cwes,
+                reach=str(group.get("reach") or SCAN),
+                # The case's name as a whole word of the address: test 12 is
+                # not test 123.
+                endpoint=rf"/{re.escape(name)}(?![A-Za-z0-9])",
+                source=str(doc.get("source") or cases["file"]),
+                note=str(group.get("why") or ""),
+                absent=real.lower() == "false",
+                group=category,
+            )
+        )
+    return out
+
+
+def by_group(s: Score, weaknesses: list[Weakness]) -> dict[str, dict[str, Any]]:
+    """Per category of a key that is a table of cases: the cases that have
+    the weakness and how many were found, the cases that do not and how many
+    were reported, and the two rates and their difference."""
+    out: dict[str, dict[str, Any]] = {}
+    for w in weaknesses:
+        if not w.group:
+            continue
+        row = out.setdefault(
+            w.group,
+            {"title": w.title.rsplit(" (", 1)[0], "cwe": w.cwes[0], "reach": w.reach,
+             "with": 0, "found": 0, "without": 0, "reported": 0},
+        )  # fmt: skip
+        if w.absent:
+            row["without"] += 1
+            row["reported"] += bool(s.clean_reported.get(w.id))
+        else:
+            row["with"] += 1
+            row["found"] += w.id in s.found
+    for row in out.values():
+        row["found_rate"] = ratio(row["found"], row["with"])
+        row["reported_rate"] = ratio(row["reported"], row["without"])
+        row["score"] = (
+            None
+            if row["found_rate"] is None or row["reported_rate"] is None
+            else round(row["found_rate"] - row["reported_rate"], 4)
+        )
+    return out
+
+
+def weaknesses_of(doc: Any, table: bytes | None = None) -> list[Weakness]:
+    """The weaknesses of an answer key as it is written down — and, for a key
+    with a table of test cases, the cases of ``table``. Such a key without
+    its table is not scored by the hand-written part alone (``NotFetched``)."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("weaknesses"), list):
+        raise BadKey("an answer key is a mapping with a list of weaknesses")
+    if case_table(doc) is not None and table is None:
+        raise NotFetched(
+            f"the answer key of {doc.get('target')} is a table of cases "
+            f"({doc['cases']['file']}) that is read from the application's image"
+        )
+    out: list[Weakness] = cases_of(doc, table) if table is not None else []
+    seen: set[str] = {w.id for w in out}
     for raw in doc["weaknesses"]:
         if not isinstance(raw, dict):
             raise BadKey("each weakness is a mapping")
@@ -307,13 +468,26 @@ def score(
     """Where each weakness and each finding stands. On a twin, a finding of a
     weakness the twin does not have is a false report."""
     out = Score(target, twin=twin)
+    # A finding is held only against the weaknesses that name its class.
+    of_class: dict[str, list[Weakness]] = {}
+    for w in weaknesses:
+        for cwe in w.cwes:
+            of_class.setdefault(cwe, []).append(w)
     for finding in findings:
-        hit = [w for w in weaknesses if w.holds(finding)]
-        gone = [w for w in hit if twin and not w.in_twin]
-        here = [w for w in hit if w not in gone]
+        hit = [w for w in of_class.get(_cwe(finding), ()) if w.holds(finding)]
+        clean = [w for w in hit if w.absent]
+        gone = [w for w in hit if twin and not w.in_twin and not w.absent]
+        here = [w for w in hit if w not in gone and not w.absent]
         if gone and not here:
             out.false.append(
                 (finding, f"reports '{gone[0].title}', which this hardened twin does not have")
+            )
+            continue
+        if clean and not here:
+            for w in clean:
+                out.clean_reported.setdefault(w.id, []).append(finding)
+            out.false.append(
+                (finding, f"reports '{clean[0].title}', a test case that does not have it")
             )
             continue
         if here:
@@ -328,7 +502,7 @@ def score(
         else:
             out.unlisted.append((finding, judged))
     for w in weaknesses:
-        if twin and not w.in_twin:
+        if w.absent or (twin and not w.in_twin):
             continue
         if w.reach == PERSON:
             if w.id in out.found:

@@ -414,6 +414,12 @@ def test_every_answer_key_is_one_the_scorer_takes() -> None:
     keys = _keys()
     assert {"vampi", "dvwa", "juice-shop", "standin"} <= set(keys)
     for name, doc in keys.items():
+        if scoring.case_table(doc) is not None:
+            # A table of test cases, read from the application's image: held
+            # to a table of this file's own below.
+            with pytest.raises(scoring.NotFetched):
+                scoring.weaknesses_of(doc)
+            continue
         weaknesses = scoring.weaknesses_of(doc)
         # A sound application has no list; its key says so by being empty.
         assert weaknesses or doc.get("weaknesses") == [], name
@@ -448,12 +454,232 @@ def test_juice_shops_key_accounts_for_each_of_its_challenges_once() -> None:
     assert all(g.get("why") for g in doc["left_to_a_person"] + doc["not_counted"])
 
 
+# ── An answer key that is a table of test cases ──────────────────────────────
+
+TABLE = b"""# test name, category, real vulnerability, cwe
+Case00012,sqli,true,89
+Case00013,sqli,false,89
+Case00123,sqli,true,89
+Case00200,xss,true,79
+Case00201,xss,false,79
+Case00300,hash,true,328
+Case00301,hash,false,328
+"""
+
+
+def _case_key(table: bytes = TABLE, **categories: dict) -> dict:
+    import hashlib
+
+    return {
+        "target": "suite",
+        "source": "the suite's own table",
+        "cases": {
+            "file": "expected.csv",
+            "in_image": "/suite/expected.csv",
+            "sha256": hashlib.sha256(table).hexdigest(),
+            "categories": {
+                "sqli": {"title": "SQL injection", "cwe": ["CWE-89"]},
+                "xss": {"title": "Cross-site scripting", "cwe": ["CWE-79"]},
+                "hash": {
+                    "title": "Weak hash",
+                    "cwe": ["CWE-328"],
+                    "reach": "person",
+                    "why": "the answer does not name the algorithm",
+                },
+                **categories,
+            },
+        },
+        "weaknesses": [],
+    }
+
+
+def _at(case: str, cwe: str, confidence: str = "high", category: str = "sqli"):
+    return _finding(
+        cwe, f"https://127.0.0.1:5108/suite/{category}-00/{case}", case, confidence=confidence
+    )
+
+
+def test_a_report_at_a_case_made_to_look_vulnerable_is_false_by_the_keys_word() -> None:
+    weaknesses = scoring.weaknesses_of(_case_key(), TABLE)
+    assert [w.id for w in weaknesses if w.absent] == ["Case00013", "Case00201", "Case00301"]
+    findings = [
+        _at("Case00012", "CWE-89"),  # it is there, and was found
+        _at("Case00013", "CWE-89"),  # it is not there, and was reported: false
+        _at("Case00013", "CWE-89", confidence="medium"),  # …and again, as a lead
+        _at("Case00201", "CWE-79", category="xss"),  # the same in another category
+        _at("Case00013", "CWE-79"),  # another class at a clean case: for a person
+        _at("Case00300", "CWE-328", category="hash"),  # left to a person, found all the same
+    ]
+    s = scoring.score("suite", findings, weaknesses, [])
+
+    assert sorted(s.found) == ["Case00012", "Case00300"]
+    # No person judged the false reports: the table did.
+    assert [f["param"] for f, _why in s.false] == ["Case00013", "Case00013", "Case00201"]
+    assert all("does not have it" in why for _f, why in s.false)
+    assert [f["cwe"] for f in s.unjudged] == ["CWE-79"]
+    # Test 12 is not test 123: that one was missed. Nothing that is not there is "missed".
+    assert s.missed == ["Case00123", "Case00200"]
+    assert s.person == ["Case00300"]
+
+    # The clean cases are in none of the counts of known weaknesses.
+    assert s.rate(weaknesses) == (1, 3)
+    assert s.known(weaknesses) == 4
+    kept = scoring.summary(s, weaknesses)
+    assert (kept["in_reach"], kept["known"], kept["false"], kept["false_established"]) == (
+        3,
+        4,
+        3,
+        2,
+    )
+    assert kept["rates"]["recall_in_reach"] == pytest.approx(1 / 3, abs=1e-4)
+    assert kept["rates"]["precision"] == pytest.approx(2 / 5)
+
+    groups = scoring.by_group(s, weaknesses)
+    assert {k: groups["sqli"][k] for k in ("with", "found", "without", "reported")} == {
+        "with": 2,
+        "found": 1,
+        "without": 1,
+        "reported": 1,  # the case, once — however many findings reported it
+    }
+    assert (groups["sqli"]["found_rate"], groups["sqli"]["reported_rate"]) == (0.5, 1.0)
+    assert groups["sqli"]["score"] == -0.5
+    assert groups["xss"]["score"] == -1.0 and groups["hash"]["reach"] == "person"
+
+    page = "\n".join(scorecard.cases(s, weaknesses))
+    assert "| SQL injection | CWE-89 | scan | 2 | 1 | 1 | 1 | 50.0% | 100.0% | -50.0 |" in page
+    assert "| Weak hash | CWE-328 | person | 1 | 1 | 1 | 0 | 100.0% | 0.0% | +100.0 |" in page
+    # The line of totals is of the categories in reach of a scan only.
+    assert (
+        "| **In reach of a scan, together** | | | 3 | 1 | 2 | 2 | 33.3% | 100.0% | -66.7 |" in page
+    )
+    # A key written by hand has no such table.
+    assert scorecard.cases(s, scoring.weaknesses_of(KEY)) == []
+
+
+def test_a_table_of_cases_is_the_one_the_key_was_written_for_or_it_is_refused() -> None:
+    key = _case_key()
+    with pytest.raises(scoring.NotFetched, match="read from the application's image"):
+        scoring.weaknesses_of(key)
+    with pytest.raises(scoring.BadKey, match="not the table this answer key was written for"):
+        scoring.weaknesses_of(key, TABLE + b"Case00999,sqli,true,89\n")
+    more = TABLE + b"Case00400,ldapi,true,90\n"
+    with pytest.raises(scoring.BadKey, match="a category the key does not name"):
+        scoring.weaknesses_of(_case_key(more), more)
+    wrong = TABLE + b"Case00401,sqli,true,564\n"
+    with pytest.raises(scoring.BadKey, match="CWE-564 is not among its category's"):
+        scoring.weaknesses_of(_case_key(wrong), wrong)
+    twice = TABLE + b"Case00012,sqli,false,89\n"
+    with pytest.raises(scoring.BadKey, match="a name of its own"):
+        scoring.weaknesses_of(_case_key(twice), twice)
+    with pytest.raises(scoring.BadKey, match="say why a scan cannot"):
+        scoring.case_table(_case_key(xss={"title": "XSS", "cwe": ["CWE-79"], "reach": "person"}))
+    unpinned = _case_key()
+    unpinned["cases"]["sha256"] = "latest"
+    with pytest.raises(scoring.BadKey, match="pinned by its SHA-256"):
+        scoring.case_table(unpinned)
+
+
+def test_the_benchmarks_committed_key_scores_a_table_of_each_of_its_categories() -> None:
+    import hashlib
+
+    doc = _keys()["owasp-benchmark"]
+    cases = scoring.case_table(doc)
+    assert cases is not None and cases["in_image"].endswith(cases["file"])
+    # The four categories a request cannot tell apart say why.
+    left = {n for n, g in cases["categories"].items() if g.get("reach") == "person"}
+    assert left == {"crypto", "hash", "weakrand", "trustbound"}
+    # The Benchmark's table is not in this repository (it is the Benchmark's,
+    # under its licence): a table of this test's, one case of each kind for
+    # every category the key names, in the Benchmark's own form.
+    lines = ["# test name, category, real vulnerability, cwe, Benchmark version: 1.2, 2016-06-1"]
+    for n, (name, group) in enumerate(sorted(cases["categories"].items())):
+        number = group["cwe"][0].removeprefix("CWE-")
+        lines += [
+            f"BenchmarkTest{2 * n + 1:05d},{name},true,{number}",
+            f"BenchmarkTest{2 * n + 2:05d},{name},false,{number}",
+        ]
+    table = ("\n".join(lines) + "\n").encode()
+    stand_in = {**doc, "cases": {**cases, "sha256": hashlib.sha256(table).hexdigest()}}
+    weaknesses = scoring.weaknesses_of(stand_in, table)
+    assert len(weaknesses) == 22 and sum(w.absent for w in weaknesses) == 11
+    assert all(w.note for w in weaknesses if w.reach == scoring.PERSON)
+    # …and the real table is refused under any other digest than the pinned one.
+    with pytest.raises(scoring.BadKey):
+        scoring.weaknesses_of(doc, table)
+
+
+def test_a_run_is_scored_without_the_keys_it_does_not_need(tmp_path, monkeypatch) -> None:
+    import run
+    import targets as apps
+
+    monkeypatch.setenv("RS_BENCHMARK_CACHE", str(tmp_path))
+    asked: list[list[str]] = []
+
+    def no_docker(argv, **kw):
+        asked.append(list(argv))
+        raise AssertionError("no image is read for a run that has no such target")
+
+    monkeypatch.setattr(apps.subprocess, "run", no_docker)
+    plain = run.keys({"vampi", "juice-shop"})
+    assert "vampi" in plain and "owasp-benchmark" not in plain
+    every = run.keys()
+    assert "owasp-benchmark" not in every and not asked
+
+
+def test_a_table_of_cases_is_read_from_the_pinned_image_once_and_held_to_its_digest(
+    tmp_path, monkeypatch
+) -> None:
+    import hashlib
+    import subprocess
+
+    import targets as apps
+
+    monkeypatch.setenv("RS_BENCHMARK_CACHE", str(tmp_path / "kept"))
+    cases = {
+        "file": "expected.csv",
+        "in_image": "/suite/expected.csv",
+        "sha256": hashlib.sha256(TABLE).hexdigest(),
+    }
+    ran: list[list[str]] = []
+    served = {"table": b"something else"}
+
+    def docker(argv, **kw):
+        ran.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout=served["table"], stderr=b"")
+
+    monkeypatch.setattr(apps.subprocess, "run", docker)
+    # Not at hand, and not to be fetched: it says where it looked.
+    with pytest.raises(apps.Unusable, match="is not in"):
+        apps.case_table("owasp-benchmark", cases, fetch=False)
+    # What the image serves is not what the key pins: refused, and not kept.
+    with pytest.raises(apps.Unusable, match="not the table the answer key pins"):
+        apps.case_table("owasp-benchmark", cases)
+    assert not (tmp_path / "kept").exists() or not list((tmp_path / "kept").iterdir())
+    served["table"] = TABLE
+    assert apps.case_table("owasp-benchmark", cases, mirror="mirror.example") == TABLE
+    argv = ran[-1]
+    # Read with no network, from the image the target file pins by digest.
+    assert argv[:7] == ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat"]
+    assert argv[7].startswith("mirror.example/owasp/benchmark@sha256:")
+    assert argv[8] == "/suite/expected.csv"
+    # Kept: the image is not asked a second time.
+    before = len(ran)
+    assert apps.case_table("owasp-benchmark", cases) == TABLE and len(ran) == before
+    # A kept file that was changed is not used.
+    kept = next((tmp_path / "kept").iterdir())
+    kept.write_bytes(TABLE + b"Case00999,sqli,true,89\n")
+    served["table"] = b"gone"
+    with pytest.raises(apps.Unusable):
+        apps.case_table("owasp-benchmark", cases)
+
+
 def test_every_target_is_pinned_and_has_its_key() -> None:
     import targets as apps
 
     keys = _keys()
     listed = apps.load()
     assert len(listed) >= 5
+    assert {"crapi", "owasp-benchmark"} <= {t.name for t in listed}
     for t in listed:
         # Pinned by digest — or built here, from a base that is (targets.load
         # refuses one that is not).

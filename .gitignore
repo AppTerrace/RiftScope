@@ -27,3 +27,9 @@ deploy/keys/
 deploy/tls/
 *.riftbundle
 *.riftlicense
+
+# The benchmark: what is read from an application's own image (tools/benchmark/targets.py)
+tools/benchmark/.cache/
+
+# Worktrees an assistant session makes for parallel work.
+.claude/worktrees/

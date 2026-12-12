@@ -1,0 +1,29 @@
+# OWASP Benchmark for Java, version 1.2: 2,740 test cases, each a servlet that
+# has one weakness or is made to look as if it had it. A tool is scored by
+# both: what it finds, and what it reports where there is nothing.
+# https://github.com/OWASP-Benchmark/BenchmarkJava
+#
+# The image is the project's own (owasp/benchmark, "latest" on 12 Dec 2026,
+# built 2 May 2024 from commit 00bcf97 of the project). It does not start the
+# application by itself: the project's script builds and serves it, from what
+# the image already holds, on port 8443 with a certificate made in the
+# container.
+name: owasp-benchmark
+title: OWASP Benchmark 1.2
+kind: web_app
+image: owasp/benchmark@sha256:a05b4659d3b489222cc1552c58497171819cc541a22568895c9134cfbf725908
+command: [./runRemoteAccessibleBenchmark.sh]
+port: 8443
+scheme: https
+base: /benchmark/
+publish: 5109
+truth: owasp-benchmark
+ready: /benchmark/
+# The script compiles the application before it serves it.
+ready_within: 900
+# What a tester sets for a target whose certificate nobody signed.
+scan_settings:
+  accept_invalid_certificate: true
+spec: ""
+excluded_paths: []
+rounds: 6

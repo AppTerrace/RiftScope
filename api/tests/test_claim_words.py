@@ -50,7 +50,10 @@ _SKIP_DIRS = {
     "test-results",
 }
 _SKIP_FILES = {"uv.lock", "pnpm-lock.yaml", "package-lock.json"}
-_SKIP_UNDER = ("api/tests/fixtures/",)
+# Fixtures are other people's files. A worktree an assistant session makes
+# under .claude/ is another checkout of this repository, checked by its own
+# run of this test; it is never tracked here (.gitignore).
+_SKIP_UNDER = ("api/tests/fixtures/", ".claude/worktrees/")
 _TEXT = {
     ".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini", ".sh", ".cjs",
     ".mjs", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".j2", ".jinja", ".conf", ".sql",

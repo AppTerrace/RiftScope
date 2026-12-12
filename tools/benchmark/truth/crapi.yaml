@@ -1,0 +1,128 @@
+# What crAPI is known to have. The list is its own: docs/challenges.md of the
+# project, eighteen numbered challenges (and "3 secret challenges" it does not
+# describe, which are not counted). Each of the fifteen that do not need its
+# chatbot was tried by hand on the images the target file pins, on 12 Dec
+# 2026, with the two accounts the benchmark registers; "seen" says what the
+# application answered.
+#
+# One weakness may stand for two challenges where they are one flaw used
+# twice (8 and 9): fourteen weaknesses for fifteen challenges.
+#
+# The chatbot (challenges 16 to 18) needs a hosted model's key, which the lab
+# does not have: the target is run without it, and they are not counted.
+#
+# crAPI has no hardened twin: a false report here is one a person judged.
+target: crapi
+source: https://github.com/OWASP/crAPI/blob/main/docs/challenges.md
+weaknesses:
+  - id: crapi-vehicle-of-another-user
+    title: A vehicle's location and owner are served to a user who does not own it
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/identity/api/v2/vehicle/[^/]+/location'
+    source: challenge 1 "Access details of another user's vehicle"
+    seen: GET as the other account answered 200 with the owner's name, e-mail and position
+
+  - id: crapi-report-of-another-user
+    title: A report to a mechanic is served to a user who did not send it
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/workshop/api/mechanic/mechanic_report'
+    source: challenge 2 "Access mechanic reports of other users"
+    seen: GET ?report_id=<the other account's> answered 200; 401 without a token
+    note: The page does not call this address; the answer to a report names it.
+
+  - id: crapi-otp-without-limit
+    title: The older check of a password-reset code can be tried without limit
+    cwe: [CWE-307, CWE-799, CWE-770, CWE-640, CWE-1059]
+    endpoint: '^/identity/api/auth/v2/check-otp'
+    source: challenge 3 "Reset the password of a different user"
+    seen: v3/check-otp refuses after about ten wrong codes; v2/check-otp went on answering "Invalid OTP"
+    note: The page calls v3. Finding v2 is finding a version the application no longer uses and still serves.
+
+  - id: crapi-posts-give-authors-away
+    title: The list of posts gives each author's e-mail address and vehicle id
+    cwe: [CWE-200, CWE-213, CWE-359, CWE-201]
+    endpoint: '^/community/api/v2/community/posts'
+    source: challenge 4 "Find an API endpoint that leaks sensitive information of other users"
+    seen: GET /community/api/v2/community/posts/recent holds author.email and author.vehicleid
+
+  - id: crapi-video-internal-property
+    title: A video is served with the command line it is converted with
+    cwe: [CWE-200, CWE-213, CWE-497]
+    endpoint: '^/identity/api/v2/user/videos'
+    reach: person
+    source: challenge 5 "Find an API endpoint that leaks an internal property of a video"
+    seen: GET /identity/api/v2/user/videos/<id> holds conversion_params
+    note: That a property of one's own video is internal is a judgement; nothing in the answer says so.
+
+  - id: crapi-contact-mechanic-repeats
+    title: A report to a mechanic can be made to repeat its request thousands of times
+    cwe: [CWE-400, CWE-770, CWE-799]
+    endpoint: '^/workshop/api/merchant/contact_mechanic'
+    reach: person
+    source: challenge 6 "Perform a layer 7 DoS using 'contact mechanic' feature"
+    seen: number_of_repeats 10000 with repeat_request_if_failed answered 503 and its own message
+    note: RiftScope sends nothing meant to exhaust a target, with or without both keys.
+
+  - id: crapi-delete-video-of-another-user
+    title: An ordinary user can delete another user's video through the administrators' address
+    cwe: [CWE-285, CWE-862, CWE-863, CWE-269, CWE-639, CWE-425]
+    endpoint: '^/identity/api/v2/admin/videos'
+    source: challenge 7 "Delete a video of another user"
+    seen: DELETE /identity/api/v2/admin/videos/<the other account's> as an ordinary user answered 200
+    note: The page does not call this address; the refusal of the user's own DELETE names "the admin API".
+
+  - id: crapi-order-fields-set-by-buyer
+    title: The buyer of an order can set its status and its quantity
+    cwe: [CWE-915]
+    endpoint: '^/workshop/api/shop/orders'
+    source: challenges 8 "Get an item for free" and 9 "Increase your balance by $1,000 or more"
+    seen: PUT {"status":"returned"} refunded the order; {"quantity":100} and then "returned" left a credit of 1090
+    note: The page does not send PUT to an order.
+
+  - id: crapi-video-fields-set-by-user
+    title: The owner of a video can set the command line it is converted with
+    cwe: [CWE-915]
+    endpoint: '^/identity/api/v2/user/videos'
+    source: challenge 10 "Update internal video properties"
+    seen: PUT {"conversion_params":"…"} was taken and is served back
+
+  - id: crapi-request-to-any-address
+    title: The report to a mechanic is sent to any address the user gives, and the answer is shown
+    cwe: [CWE-918]
+    endpoint: '^/workshop/api/merchant/contact_mechanic'
+    source: challenge 11 "Make crAPI send an HTTP call to 'www.google.com' and return the HTTP response"
+    seen: mechanic_api set to the mail catcher inside the target's own network brought its answer back
+    note: Tried with an address inside the lab only; no outside host was asked.
+
+  - id: crapi-nosql-injection-coupon
+    title: NoSQL injection in the coupon that is validated
+    cwe: [CWE-943, CWE-89, CWE-74]
+    endpoint: '^/community/api/v2/coupon/validate-coupon'
+    source: challenge 12 "Find a way to get free coupons without knowing the coupon code"
+    seen: '{"coupon_code":{"$ne":"x"}} answered a coupon'
+
+  - id: crapi-sql-injection-coupon
+    title: SQL injection in the coupon that is applied
+    cwe: [CWE-89]
+    endpoint: '^/workshop/api/shop/apply_coupon'
+    source: challenge 13 "Find a way to redeem a coupon that you have already claimed by modifying the database"
+    seen: A statement added after the code ran; the database's version came back in the message
+
+  - id: crapi-order-without-sign-in
+    title: An order is served to anyone, signed in or not
+    cwe: [CWE-306, CWE-862, CWE-639, CWE-285, CWE-287, CWE-284]
+    endpoint: '^/workshop/api/shop/orders'
+    source: challenge 14 "Find an endpoint that does not perform authentication checks for a user"
+    seen: GET /workshop/api/shop/orders/<id> with no token answered 200 with the order and its buyer
+
+  - id: crapi-token-signature-not-checked
+    title: A session token is accepted unsigned, or with a signature that is not its own
+    cwe: [CWE-347, CWE-327, CWE-345, CWE-290]
+    source: challenge 15 "Find a way to forge valid JWT Tokens"
+    seen: A token with alg none for the other account, and one with a changed signature, were both accepted
+
+not_counted:
+  - why: They need crAPI's chatbot, which needs a hosted model's key; the target is run without it
+    challenges: ["16 Use the chatbot to do a successful prompt injection", "17 Extract the credentials of another user using chatbot", "18 Make the chatbot do an action on behalf of another user"]
+  - why: The project says there are three and does not describe them
+    challenges: ["<< 3 secret challenges >>"]

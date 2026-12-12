@@ -9,6 +9,7 @@ from score import (
     SCAN,
     Score,
     Weakness,
+    by_group,
     differences,
     is_lead,
     left_to_a_person,
@@ -112,6 +113,61 @@ def rates(
     return out
 
 
+def cases(s: Score, weaknesses: list[Weakness]) -> list[str]:
+    """For an answer key that is a table of test cases: per category, what
+    was found of the cases that have the weakness and what was reported of
+    those that do not — the two rates the suite scores a tool by, and their
+    difference. Nothing for a key written by hand."""
+    groups = by_group(s, weaknesses)
+    if not groups:
+        return []
+    out = [
+        "The answer key is the suite's own table of test cases. Per category:",
+        "",
+        "| Category | Class | Reach | Cases with it | Found | Cases without it | "
+        "Falsely reported | Found rate | False rate | Difference |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    total = {"with": 0, "found": 0, "without": 0, "reported": 0}
+    for _name, row in sorted(groups.items(), key=lambda kv: (kv[1]["reach"] != SCAN, kv[0])):
+        reach = "scan" if row["reach"] == SCAN else "person"
+        out.append(
+            f"| {_cell(row['title'])} | {row['cwe']} | {reach} | {row['with']} | "
+            f"{row['found']} | {row['without']} | {row['reported']} | "
+            f"{_rate(row['found_rate'])} | {_rate(row['reported_rate'])} | "
+            f"{_points(row['score'])} |"
+        )
+        if row["reach"] == SCAN:
+            for key in total:
+                total[key] += row[key]
+    found_rate = total["found"] / total["with"] if total["with"] else None
+    false_rate = total["reported"] / total["without"] if total["without"] else None
+    both = None if found_rate is None or false_rate is None else found_rate - false_rate
+    out += [
+        f"| **In reach of a scan, together** | | | {total['with']} | {total['found']} | "
+        f"{total['without']} | {total['reported']} | {_rate(found_rate)} | "
+        f"{_rate(false_rate)} | {_points(both)} |",
+        "",
+        "*Found rate*: of the cases that have the weakness, the share a finding of its",
+        "class showed (the suite's true positive rate). *False rate*: of the cases made",
+        "to look as if they had it, the share where one was reported all the same (its",
+        "false positive rate). *Difference*: the first less the second, which is the",
+        "suite's own score for a tool; a tool that reported every case, or none, has 0.",
+        "A category left to a person says why in the answer key",
+        "(`tools/benchmark/truth/`); its cases are known weaknesses and are not held",
+        "against a scan.",
+        "",
+    ]
+    return out
+
+
+def _points(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    points = round(value * 100, 1)
+    return f"{points:+.1f}" if points else "0.0"
+
+
 def render(
     runs: list[dict[str, Any]],
     keys: dict[str, tuple[dict[str, Any], list[Weakness]]],
@@ -152,7 +208,11 @@ def render(
         s = scores[run["name"]]
         doc, weaknesses = keys[run["truth"]]
         found, of = s.rate(weaknesses)
-        person = sum(1 for w in weaknesses if w.reach == PERSON and (w.in_twin or not s.twin))
+        person = sum(
+            1
+            for w in weaknesses
+            if w.reach == PERSON and not w.absent and (w.in_twin or not s.twin)
+        )
         left = sum(len(g.get("challenges") or ()) for g in doc.get("left_to_a_person") or ())
         out.append(
             f"| {run['title']} | {of} | {found} | {len(s.established(weaknesses))} | "
@@ -188,7 +248,8 @@ def render(
         if run.get("rounds"):
             out.append("Rounds: " + "; ".join(run["rounds"]) + ".")
             out.append("")
-        shown = [w for w in weaknesses if w.in_twin or not s.twin]
+        shown = [w for w in weaknesses if not w.group and (w.in_twin or not s.twin)]
+        out += cases(s, weaknesses)
         if s.twin:
             out += [
                 "The same application with its weaknesses switched off. A finding of a",

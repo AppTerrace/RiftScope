@@ -53,13 +53,25 @@ def _yaml(path: str) -> Any:
         return yaml.safe_load(fh)
 
 
-def keys() -> dict[str, tuple[dict[str, Any], list[scoring.Weakness]]]:
+def keys(
+    needed: set[str] | None = None, mirror: str = ""
+) -> dict[str, tuple[dict[str, Any], list[scoring.Weakness]]]:
+    """Each answer key: its document and its weaknesses. A key that is a
+    table of test cases is read from its application's image the first time
+    (``targets.case_table``), and only where a run in ``needed`` is scored
+    against it: scoring the other applications does not ask for it."""
     out = {}
     folder = os.path.join(HERE, "truth")
     for filename in sorted(os.listdir(folder)):
         if filename.endswith(".yaml"):
+            name = filename[: -len(".yaml")]
             doc = _yaml(os.path.join(folder, filename))
-            out[filename[: -len(".yaml")]] = (doc, scoring.weaknesses_of(doc))
+            cases = scoring.case_table(doc)
+            if cases is None:
+                out[name] = (doc, scoring.weaknesses_of(doc))
+            elif needed is not None and name in needed:
+                table = apps.case_table(name, cases, mirror)
+                out[name] = (doc, scoring.weaknesses_of(doc, table))
     return out
 
 
@@ -142,10 +154,14 @@ def scan(
 ):
     """Register the target and run its pentest. (findings, what ran, how the
     rules of its design stood — None where it was given none)."""
-    made = riftscope.target(admin, second, pid, t.kind, t.title, t.url)
+    made = riftscope.target(admin, second, pid, t.kind, t.title, t.url + t.base)
     tid = made["id"]
-    if t.excluded_paths:
-        admin.put(f"/api/targets/{tid}/scan-settings", json={"excluded_paths": t.excluded_paths})
+    settings = {
+        **t.scan_settings,
+        **({"excluded_paths": t.excluded_paths} if t.excluded_paths else {}),
+    }
+    if settings:
+        admin.put(f"/api/targets/{tid}/scan-settings", json=settings)
     if t.login:
         admin.put(f"/api/targets/{tid}/auth", json=_login(t.login, t.url))
         tried = admin.post(f"/api/targets/{tid}/auth/test")
@@ -162,7 +178,7 @@ def scan(
         tried = admin.post(f"/api/targets/{tid}/identities/{made_account['id']}/test")
         outcome = "ok" if tried.get("ok") else "FAILED"
         say(f"{t.name}: test login of '{identity['label']}' — {outcome} {tried.get('detail', '')}")
-    if t.spec:
+    if t.spec or t.spec_file:
         spec = admin.post(
             f"/api/targets/{tid}/specs",
             files={"file": ("openapi.json", apps.served_spec(t), "application/json")},
@@ -260,13 +276,22 @@ def main() -> int:
     ap.add_argument("--no-scorecard", action="store_true", help="do not rewrite the scorecard")
     args = ap.parse_args()
 
-    truth = keys()
     judgements = scoring.judgements_of(_yaml(os.path.join(HERE, "adjudicated.yaml")))
     if args.score_only:
         with open(args.score_only, encoding="utf-8") as fh:
             run = json.load(fh)
     else:
         run = execute(args)
+    others = []
+    for path in args.against or ():
+        with open(path, encoding="utf-8") as fh:
+            others.append(json.load(fh))
+    try:
+        truth = keys({e["truth"] for r in (run, *others) for e in r["targets"]}, args.mirror)
+    except apps.Unusable as e:
+        # The run's findings are stored; what is missing is the key to score them by.
+        say(f"NOT SCORED: {e}")
+        return 2
 
     scores: dict[str, scoring.Score] = {}
     now: dict[str, dict[str, Any]] = {}
@@ -287,10 +312,6 @@ def main() -> int:
     repeats: list[str] = []
     unequal: list[str] = []
     if args.against:
-        others = []
-        for path in args.against:
-            with open(path, encoding="utf-8") as fh:
-                others.append(json.load(fh))
         stored = [run, *others]
         summaries = [now] + [
             {
@@ -381,7 +402,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     chosen = apps.load(args.only)
     given = dict(a.split("=", 1) for a in args.address)
     for t in chosen:
-        t.url = given.get(t.name, f"http://127.0.0.1:{t.publish}").rstrip("/")
+        t.url = given.get(t.name, apps.address(t)).rstrip("/")
     admin = riftscope.Api(args.api, args.email, args.password)
     second = riftscope.reviewer(admin, args.password)
     system = admin.get("/api/system/scan-engines")

@@ -9,7 +9,9 @@ a false report.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import quopri
 import re
 import subprocess
 import time
@@ -41,13 +43,35 @@ class Target:
     build: str = ""
     twin: bool = False
     env: dict[str, str] = field(default_factory=dict)
-    # Containers it needs beside it: {name, image, env}.
+    # The arguments the application's container is started with, where its
+    # image does not start the application by itself.
+    command: list[str] = field(default_factory=list)
+    # "https" where the application serves TLS only. A lab application's
+    # certificate is its own (self-signed): ``scan_settings`` then says what a
+    # tester would set for such a target (accept_invalid_certificate).
+    scheme: str = "http"
+    # The path the application lives under, where it is not the root: the
+    # target RiftScope is given is its address with this path.
+    base: str = ""
+    # The target's own scan settings, as its page in RiftScope takes them
+    # (api/app/scanning/target_settings.py), beside ``excluded_paths``.
+    scan_settings: dict[str, Any] = field(default_factory=dict)
+    # Containers it needs beside it: {name, image, env}, and where the
+    # application asks for more: ``aliases`` (further names it is reached
+    # under on the target's network), ``command`` (the arguments it is
+    # started with), ``user``, and ``restart: true`` for a service that gives
+    # up when its database is not there yet and has to be started again.
     beside: list[dict[str, Any]] = field(default_factory=list)
+    # How long the application may take to answer at ``ready``, in seconds.
+    ready_within: int = 240
     ready: str = "/"
     prepare: str = ""
     login: dict[str, Any] = field(default_factory=dict)
     identities: list[dict[str, Any]] = field(default_factory=list)
     spec: str = ""  # where the application serves its own API description
+    # Or the description its project publishes, a file here, where the
+    # application does not serve one. Only one of the two.
+    spec_file: str = ""
     excluded_paths: list[str] = field(default_factory=list)
     # The application's design document, a file here (``run.py --design``
     # uploads it), and which account of this target stands for each role it
@@ -87,6 +111,17 @@ def load(names: list[str] | None = None) -> list[Target]:
                 )
         elif not re.search(r"@sha256:[0-9a-f]{64}$", t.image):
             raise Unusable(f"{t.name}: pin its image by digest (name@sha256:…)")
+        if t.scheme not in ("http", "https"):
+            raise Unusable(f"{t.name}: its scheme is http or https")
+        if t.spec and t.spec_file:
+            raise Unusable(f"{t.name}: a served description or a file of one, not both")
+        if t.spec_file and not os.path.isfile(os.path.join(HERE, t.spec_file)):
+            raise Unusable(f"{t.name}: no such file here: {t.spec_file}")
+        for side in t.beside:
+            if not re.search(r"@sha256:[0-9a-f]{64}$", str(side.get("image") or "")):
+                raise Unusable(
+                    f"{t.name}: pin the image of {side.get('name')!r} by digest (name@sha256:…)"
+                )
         if names is None or t.name in names:
             out.append(t)
     missing = set(names or ()) - {t.name for t in out}
@@ -149,15 +184,20 @@ def up(t: Target, mirror: str = "") -> None:
     _docker("network", "create", t.network)
     for side in t.beside:
         args = ["run", "-d", "--name", f"{t.container}-{side['name']}", "--network", t.network]
-        args += ["--network-alias", side["name"]]
+        for alias in [side["name"], *(side.get("aliases") or ())]:
+            args += ["--network-alias", str(alias)]
+        if side.get("restart"):
+            args += ["--restart", "on-failure:20"]
+        if side.get("user"):
+            args += ["--user", str(side["user"])]
         for key, value in (side.get("env") or {}).items():
             args += ["-e", f"{key}={value}"]
-        _docker(*args, _image(side["image"], mirror))
+        _docker(*args, _image(side["image"], mirror), *map(str, side.get("command") or ()))
     args = ["run", "-d", "--name", t.container, "--network", t.network]
     args += ["-p", f"127.0.0.1:{t.publish}:{t.port}"]
     for key, value in t.env.items():
         args += ["-e", f"{key}={value}"]
-    _docker(*args, _built(t, mirror) if t.build else _image(t.image, mirror))
+    _docker(*args, _built(t, mirror) if t.build else _image(t.image, mirror), *map(str, t.command))
 
 
 def down(t: Target) -> None:
@@ -166,10 +206,29 @@ def down(t: Target) -> None:
     _docker("network", "rm", t.network, check=False)
 
 
-def wait_ready(t: Target, limit: float = 240.0) -> None:
-    deadline = time.monotonic() + limit
+def address(t: Target) -> str:
+    """Where a run reaches a target it started: on this host's loopback."""
+    return f"{t.scheme}://127.0.0.1:{t.publish}"
+
+
+def _client(t: Target, timeout: float) -> httpx.Client:
+    """A client for the benchmark's own requests to a target (is it up, its
+    preparation). The certificate of a lab application that serves TLS is its
+    own, made in its container and signed by nobody: it is not verified, on
+    loopback only — any other address is verified as usual."""
+    local = httpx.URL(t.url).host in ("127.0.0.1", "localhost", "::1")
+    return httpx.Client(
+        trust_env=False,
+        timeout=timeout,
+        follow_redirects=True,
+        verify=not (t.scheme == "https" and local),
+    )
+
+
+def wait_ready(t: Target, limit: float | None = None) -> None:
+    deadline = time.monotonic() + (limit if limit is not None else t.ready_within)
     last = "no answer"
-    with httpx.Client(trust_env=False, timeout=10.0, follow_redirects=True) as http:
+    with _client(t, timeout=10.0) as http:
         while time.monotonic() < deadline:
             try:
                 r = http.get(t.url + t.ready)
@@ -265,7 +324,107 @@ def _gitea(t: Target, http: httpx.Client) -> None:
             raise Unusable(f"{t.name}: a repository of {name} answered {r.status_code}")
 
 
-PREPARE = {"vampi": _vampi, "dvwa": _dvwa, "juice_shop": _juice_shop, "gitea": _gitea}
+def _crapi(t: Target, http: httpx.Client) -> None:
+    """crAPI starts with no customer. Each account the benchmark signs in as
+    is registered and given what a customer of the shop has, so that there is
+    something of one account's for the other to be kept from: the vehicle the
+    sign-up mails (its number and code are read in the lab's mail catcher,
+    which stands for the customer's inbox), a post, an order, a report to a
+    mechanic and a profile video."""
+    accounts = [a for a in [t.login, *t.identities] if a.get("username") and a.get("secret")]
+    for n, account in enumerate(accounts, start=1):
+        email, password = str(account["username"]), str(account["secret"])
+        token = ""
+        # Three services behind one gateway, each up in its own time.
+        for _attempt in range(40):
+            http.post(
+                t.url + "/identity/api/auth/signup",
+                json={
+                    "name": f"Bench {n}",
+                    "email": email,
+                    "number": f"98765{n:05d}",
+                    "password": password,
+                },
+            )
+            r = http.post(
+                t.url + "/identity/api/auth/login", json={"email": email, "password": password}
+            )
+            if r.status_code == 200 and "token" in r.text:
+                token = r.json()["token"]
+                break
+            time.sleep(5)
+        if not token:
+            raise Unusable(f"{t.name}: {email} could not be registered and signed in")
+        as_user = {"Authorization": f"Bearer {token}"}
+        vin = _crapi_vehicle(t, http, email, as_user)
+        steps = [
+            (
+                "/community/api/v2/community/posts",
+                {"json": {"title": f"Benchmark {n}", "content": f"A post of account {n}"}},
+            ),
+            ("/workshop/api/shop/orders", {"json": {"product_id": 1, "quantity": 1}}),
+            (
+                "/workshop/api/merchant/contact_mechanic",
+                {
+                    "json": {
+                        "mechanic_code": "TRAC_JHN",
+                        "problem_details": f"Benchmark report of account {n}",
+                        "vin": vin,
+                        # The workshop's own address inside the target's network.
+                        "mechanic_api": "http://crapi-workshop:8000/workshop/api/mechanic/receive_report",
+                        "repeat_request_if_failed": False,
+                        "number_of_repeats": 1,
+                    }
+                },
+            ),
+            (
+                "/identity/api/v2/user/videos",
+                {"files": {"file": ("benchmark.mp4", b"\x00\x00\x00\x18ftypmp42" + bytes(64))}},
+            ),
+        ]
+        for path, sent in steps:
+            for _attempt in range(10):
+                r = http.post(t.url + path, headers=as_user, **sent)
+                if r.status_code < 500:
+                    break
+                time.sleep(5)
+            if r.status_code not in (200, 201):
+                raise Unusable(f"{t.name}: {path} for {email} answered {r.status_code}")
+
+
+def _crapi_vehicle(t: Target, http: httpx.Client, email: str, as_user: dict[str, str]) -> str:
+    """The vehicle the sign-up mailed to this account, added to it; its
+    number. An account that has it already is left as it is."""
+    for _attempt in range(20):
+        mine = http.get(t.url + "/identity/api/v2/vehicle/vehicles", headers=as_user)
+        if mine.status_code == 200 and mine.json():
+            return str(mine.json()[0]["vin"])
+        mail = http.get(t.url + "/mailhog/api/v2/messages")
+        for item in mail.json().get("items", []) if mail.status_code == 200 else []:
+            raw = item.get("Raw") or {}
+            if email not in (raw.get("To") or []):
+                continue
+            text = quopri.decodestring(str(raw.get("Data", "")).encode()).decode("utf-8", "replace")
+            vin = re.search(r"VIN:\s*(?:<[^>]+>\s*)*([0-9A-Z]{17})", text)
+            code = re.search(r"Pincode:\s*(?:<[^>]+>\s*)*(\d{4})", text)
+            if vin and code:
+                http.post(
+                    t.url + "/identity/api/v2/vehicle/add_vehicle",
+                    headers=as_user,
+                    json={"vin": vin.group(1), "pincode": code.group(1)},
+                )
+                break
+        time.sleep(3)
+    raise Unusable(f"{t.name}: the vehicle mailed to {email} could not be added")
+
+
+PREPARE = {
+    "vampi": _vampi,
+    "dvwa": _dvwa,
+    "juice_shop": _juice_shop,
+    "gitea": _gitea,
+    "crapi": _crapi,
+}
 
 
 def prepare(t: Target) -> None:
@@ -273,13 +432,60 @@ def prepare(t: Target) -> None:
         return
     if t.prepare not in PREPARE:
         raise Unusable(f"{t.name}: no preparation called {t.prepare!r}")
-    with httpx.Client(trust_env=False, timeout=60.0, follow_redirects=True) as http:
+    with _client(t, timeout=60.0) as http:
         PREPARE[t.prepare](t, http)
 
 
+def cache() -> str:
+    """Where what is read from an application's image is kept between runs:
+    a folder git ignores (``RS_BENCHMARK_CACHE`` names another)."""
+    return os.environ.get("RS_BENCHMARK_CACHE") or os.path.join(HERE, ".cache")
+
+
+def case_table(key: str, cases: dict[str, Any], mirror: str = "", fetch: bool = True) -> bytes:
+    """The table of test cases an answer key is made of (``cases`` of the
+    key ``key``): read from the cache, or — once — from the image of the
+    target the key belongs to, which carries it. It is the application's own
+    file under the application's own licence, which is why it is read from
+    there and not kept in this repository. Whatever is read is held to the
+    digest the answer key pins before it is used or kept."""
+    wanted = str(cases["sha256"])
+    path = os.path.join(cache(), f"{wanted}-{os.path.basename(str(cases['file']))}")
+    try:
+        with open(path, "rb") as fh:
+            table = fh.read()
+    except OSError:
+        table = b""
+    if hashlib.sha256(table).hexdigest() == wanted:
+        return table
+    owner = next((t for t in load() if t.truth == key and not t.twin and t.image), None)
+    if not fetch or owner is None:
+        raise Unusable(f"{key}: its table of cases ({cases['file']}) is not in {cache()}")
+    done = subprocess.run(  # noqa: S603  (fixed program, no shell)
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",  # noqa: S607
+         _image(owner.image, mirror), str(cases["in_image"])],
+        capture_output=True,
+        check=False,
+    )  # fmt: skip
+    table = done.stdout
+    if done.returncode or hashlib.sha256(table).hexdigest() != wanted:
+        raise Unusable(
+            f"{key}: {cases['in_image']} of {owner.image.split('@')[0]} could not be read, or "
+            "is not the table the answer key pins"
+        )
+    os.makedirs(cache(), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(table)
+    return table
+
+
 def served_spec(t: Target) -> bytes:
-    """The API description the application itself serves."""
-    with httpx.Client(trust_env=False, timeout=30.0) as http:
+    """The API description the application itself serves, or the one its
+    project publishes where the target names a file."""
+    if t.spec_file:
+        with open(os.path.join(HERE, t.spec_file), "rb") as fh:
+            return fh.read()
+    with _client(t, timeout=30.0) as http:
         r = http.get(t.url + t.spec)
     if r.status_code != 200:
         raise Unusable(f"{t.name}: {t.spec} answered {r.status_code}")

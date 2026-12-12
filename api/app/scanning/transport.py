@@ -2093,6 +2093,18 @@ class ScopedHttpClient:
             self._not_followed_up = True
             return resp
         seen_at = self.request_count
+        if (body is not None or method in DESTRUCTIVE_METHODS) and self._check_passes(auth):
+            # This request is not sent again (see below), so a fresh login
+            # could not show that its path answers this way to everyone. The
+            # target's logged-in check can, and it passes with the session as
+            # it stands: the session was not lost. The answer is this
+            # request's own — a token the request itself carried was turned
+            # away, a sign-in form refused what a test typed into it. Nobody
+            # is signed in again for it, and the path is not followed up
+            # again; the session is still watched by every other path and by
+            # the check itself.
+            self._logged_out_anyway.add(urlsplit(url).path)
+            return resp
         # A token that can be renewed is renewed first: one request, where a
         # whole sign-in is several — and for pasted credentials the only way
         # there is.
@@ -2149,6 +2161,24 @@ class ScopedHttpClient:
             self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
             self._lost_at = None
         return resp
+
+    def _check_passes(self, auth: AuthSession) -> bool:
+        """Whether the target's logged-in check passes with the session as it
+        stands. False where the target has no check, where the check fails,
+        and where it was not asked or not answered — which says nothing of
+        the session, and leaves what was known of it as it was."""
+        if not auth.spec.logged_in_url:
+            return False
+        was = auth.verified
+        try:
+            auth._verify(self._login_send)
+        except AuthError:
+            return False
+        except (EgressDenied, RequestFailed):
+            auth.verified = was
+            return False
+        self._session_checked_at = self.request_count
+        return True
 
     def _session_back(self) -> None:
         """The session stands again: what was lost is a stretch, not the end."""

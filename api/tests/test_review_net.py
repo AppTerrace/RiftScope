@@ -871,6 +871,82 @@ def test_a_request_with_a_body_is_not_sent_again_after_a_fresh_login() -> None:
     assert orders == [b"qty=1", b"qty=2"] and state["logins"] == 2
 
 
+def test_a_refusal_of_what_a_request_itself_carried_is_not_a_lost_session() -> None:
+    """Seen on OWASP crAPI (the benchmark, 12 Dec 2026): the page verifies its
+    token by POST, a test changed the token in that body, the target answered
+    401 — and the scan signed in again each time, five times, then gave the
+    session up for the rest of the round. The session had never been lost:
+    the target's logged-in check says so, and it is asked before a login."""
+    state = {"alive": True, "logins": 0, "checks": 0}
+    verified: list[bytes] = []
+
+    def sender(method, url, timeout, headers, body):
+        signed_in = state["alive"] and "sid=SESSION-" in (headers or {}).get("Cookie", "")
+        if url.endswith("/login") and method == "POST":
+            state["alive"] = True
+            state["logins"] += 1
+            return 200, {"set-cookie": f"sid=SESSION-{state['logins']:04d}"}, "ok"
+        if url.endswith("/account"):
+            state["checks"] += 1
+            return (200, {}, "Signed in as operator") if signed_in else (401, {}, "sign in")
+        if url.endswith("/token/verify") and method == "POST":
+            verified.append(body)
+            # It answers by the token in the body, whoever asks.
+            return (200, {}, "valid") if body == b"token=GOOD" else (401, {}, "invalid token")
+        if url.endswith("/orders") and method == "POST":
+            return (200, {}, "ordered") if signed_in else (401, {}, "sign in")
+        return (200, {}, "private page") if signed_in else (401, {}, "sign in")
+
+    spec = _form_spec(
+        prefetch_login=False, logged_in_url=f"{BASE}/account", logged_in_contains="Signed in"
+    )
+    client = _client(sender, auth=AuthSession(spec, BASE), ctx=_ctx(allow_destructive=True))
+    client.prepare()
+    checks = state["checks"]
+    # A test changes the token the request carries, a dozen times over.
+    for n in range(12):
+        answer = client.request("POST", f"{BASE}/token/verify", body=b"token=GOOD'--%d" % n)
+        assert answer.status == 401
+    assert len(verified) == 12  # each was sent once
+    # Nobody was signed in again, nothing is counted against the session, and
+    # the check was asked once: the path is known to answer so by then.
+    assert state["logins"] == 1 and client.relogins == 0 and client.not_sent_again == 0
+    assert state["checks"] == checks + 1
+    assert client.session_state == "verified" and not client.session_was_lost
+    assert client.get(f"{BASE}/p1").text == "private page"
+
+    # A session that really is dropped is still seen on a request with a body:
+    # the check fails, the scan signs in again, and the request is not repeated.
+    state["alive"] = False
+    answer = client.request("POST", f"{BASE}/orders", body=b"qty=1")
+    assert answer.status == 401
+    assert state["logins"] == 2 and client.relogins == 1 and client.not_sent_again == 1
+    assert client.request("POST", f"{BASE}/orders", body=b"qty=2").text == "ordered"
+    assert client.session_state == "verified"
+
+
+def test_without_a_logged_in_check_a_refused_body_is_followed_up_as_before() -> None:
+    """No check to ask: the scan cannot tell, signs in again, and does not
+    repeat the request — and gives up after MAX_RELOGINS, as it did."""
+    state = {"logins": 0}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login") and method == "POST":
+            state["logins"] += 1
+            return 200, {"set-cookie": f"sid=SESSION-{state['logins']:04d}"}, "ok"
+        if url.endswith("/token/verify"):
+            return 401, {}, "invalid token"
+        return 200, {}, "private page"
+
+    auth = AuthSession(_form_spec(prefetch_login=False), BASE)
+    client = _client(sender, auth=auth, ctx=_ctx(allow_destructive=True))
+    client.prepare()
+    with pytest.raises(SessionGone):
+        for n in range(12):
+            client.request("POST", f"{BASE}/token/verify", body=b"token=%d" % n)
+    assert client.relogins == MAX_RELOGINS and state["logins"] == 1 + MAX_RELOGINS
+
+
 def test_the_login_form_served_in_place_of_a_page_is_a_lost_session() -> None:
     """An expired session answered 200, with the login page: not noticed."""
     state = {"alive": True, "logins": 0}

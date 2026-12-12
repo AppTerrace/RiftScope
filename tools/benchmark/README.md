@@ -22,6 +22,12 @@ cd api && uv run python ../tools/benchmark/run.py --password 'Benchmark-admin-20
 tools/benchmark/stack.sh stop
 ```
 
+RiftScope makes its first administrator with a password that has to be
+changed at the first sign-in, and every account an administrator makes
+likewise. `stack.sh` does the administrator's first sign-in and `run.py` the
+reviewer's (`riftscope.py`, `choose_password`): each signs in once with the
+password the account was made with and chooses the one the benchmark uses.
+
 `run.py` starts each target's containers, runs a pentest of it, writes
 `history/<date>.json` and the scorecard, and exits non-zero where the run is
 worse than `baseline.json`. Useful beside that:
@@ -38,7 +44,13 @@ worse than `baseline.json`. Useful beside that:
 | `--against FILE` | hold this run against a stored one of the same engine (may be given again): the scorecard lists the findings only some runs have, and a score that differs from run to run fails |
 
 Where ZAP and Chromium are installed (`RS_ZAP_PATH`, `RS_CHROMIUM_PATH`),
-RiftScope uses them, and the scorecard says which engine found what.
+RiftScope uses them, and the scorecard says which engine found what. Nuclei
+is used where its program is on the `PATH` and `RS_NUCLEI_TEMPLATES_DIR`
+names a library of templates; the run then lists it among its engines, and
+its findings are counted under its name in the scorecard's table of engines.
+The engine's defaults are 4 requests a second and a time limit of one hour
+(`api/app/scanning/settings.py`): with a library of some eleven thousand
+templates, plan for up to an hour a target.
 
 A callback listener is started with the stack where `RS_BENCHMARK_CALLBACK`
 names the address the targets reach this host at (for containers on Docker's
@@ -52,7 +64,8 @@ nothing of them is sent.
 Nothing a customer cannot do. `riftscope.py` signs in, uploads a Rules of
 Engagement written for the benchmark's own containers, verifies each target
 by a letter that a second user approves, sets its login and further accounts,
-hands over the API description the application itself serves, and runs a
+hands over the API description the application itself serves (or, where it
+serves none, the one its project publishes and the target file names), and runs a
 pentest: a reconnaissance, then every family of `app/scanning/families.py`
 that can run, each round planned and approved, until none is left. Both keys
 of the destructive authorization are set: the containers are thrown away.
@@ -74,6 +87,8 @@ published on loopback only.
 | `juice-shop` | OWASP Juice Shop, a single-page application over a REST API | none |
 | `dvga` | Damn Vulnerable GraphQL Application: pages over a GraphQL API | none |
 | `gitea` | Gitea, a maintained application that is not vulnerable on purpose: pages, scripts, an API with a description, two accounts | it is the sound one |
+| `crapi` | OWASP crAPI: a single-page application over three services behind one gateway, two accounts each with a vehicle, a post, an order, a report and a video | none |
+| `owasp-benchmark` | OWASP Benchmark for Java 1.2: 2,740 test cases, each a servlet that has one weakness or is made to look as if it had it | the cases without the weakness are its own |
 | `standin` | Kestrel Parcels, the benchmark's own application (`standin/shop.py`): pages over a small API, two accounts, fifteen weaknesses a scan can reach and one left to a person | `standin-hardened` (`STANDIN_HARDENED=1`) |
 
 Each is a file under `targets/`, its image pinned by digest: an answer key is
@@ -96,6 +111,27 @@ the way to sign in to an application drawn in the browser, since it leaves
 the crawl's browser signed in — and its second by the request the page
 sends.
 
+crAPI is eight containers (`beside` in its target file: its databases, its
+mail catcher, its gateway and its three services), every image pinned by
+digest. It is run without its chatbot, which needs a hosted model's key: the
+three challenges that use it are not counted, and the answer key says so. Its
+accounts are registered by the benchmark, and the vehicle crAPI mails to each
+is read in the lab's mail catcher, which stands for the customer's inbox and
+is among the paths the scan is kept off. crAPI serves no description of
+its API; the scan is given the one its project publishes
+(`crapi/openapi.json`, kept unchanged with the project's licence beside it),
+as a tester handed the documentation would be. The run without it is kept in
+`history/` under `lab-crapi-undescribed`: the scan's browser saw three API
+calls and none of the listed weaknesses was found.
+
+OWASP Benchmark serves TLS only, with a certificate made in its container.
+Its target file says what a tester sets for such a target
+(`scan_settings: accept_invalid_certificate`), and the benchmark's own
+requests to it (is it up) do not verify the certificate on loopback, and do
+anywhere else. Its image does not start the application by itself: `command`
+is the project's own script, which builds and serves it from what the image
+holds. A scan of its 2,740 cases takes hours; `--round-limit` bounds a round.
+
 ## The answer keys
 
 `truth/<application>.yaml` lists what the application is known to have. The
@@ -116,6 +152,39 @@ the entry says what was seen.
   switches off in a container under `not_counted`. A test holds the key to
   the application's whole list: every challenge is in it once.
 
+`truth/crapi.yaml` is crAPI's own list of challenges: fifteen of its
+eighteen, each tried by hand on the pinned images, with what was seen. Two
+that are one flaw used twice are one weakness. Two are left to a person: one
+is a judgement (that a property of one's own video is internal), one a
+request meant to exhaust the target, which RiftScope does not send.
+
+`truth/owasp-benchmark.yaml` is of another kind: a **table of test cases**
+(`cases`). The table is the suite's own file, `expectedresults-1.2.csv`: one
+line a case, with its category and whether the weakness is really there. It
+is the Benchmark's, under the Benchmark's licence, and is not kept in this
+repository: the first time it is needed it is read from the image the target
+file pins (`docker run --network none --entrypoint cat …`), held to the
+SHA-256 digest the answer key pins, and kept under `tools/benchmark/.cache/`,
+which git ignores (`RS_BENCHMARK_CACHE` names another folder). A run that has
+no such target never asks for it. What the answer key itself says is what
+each category is: its title, the classes a finding of it may name, and
+whether a scan can be expected to reach it.
+
+- A case that has its weakness is a known weakness like any other.
+- A finding of a case's class at a case that does **not** have it is a false
+  report, by the table's own word, with no person in between. Such a case is
+  no known weakness and is in none of the counts of them.
+- The scorecard gives, per category, the two rates the Benchmark scores a
+  tool by and their difference. Its scorecard pages define them: "True
+  Positive Rate (TPR) = TP / ( TP + FN )", "False Positive Rate (FPR) = FP /
+  ( FP + TN )", "Score = TPR - FPR". A tool that reports every case, or
+  none, scores 0.
+- Four categories (weak encryption, weak hash, weak random number, trust
+  boundary) are left to a person. Each was asked for by hand: the answers do
+  not show the algorithm or where the value came from, and the key says for
+  each what the answer did hold. Their cases count among the known
+  weaknesses, and not among those in reach of a scan.
+
 `truth/gitea.yaml` is empty on purpose. Gitea publishes no list of
 weaknesses because it is not made to have any: it is in the benchmark for
 what a scan reports on an application that is sound. Every finding of a run
@@ -130,7 +199,9 @@ weakness the application does not have.
 - **Found beside the list**: a finding that matches no weakness, which a
   person checked and found true (`adjudicated.yaml`, `verdict: true`).
 - **False report**: a finding a person judged false (`verdict: false`), or —
-  on a hardened twin — a finding of a weakness the twin does not have.
+  on a hardened twin — a finding of a weakness the twin does not have, or —
+  where the answer key is a table of test cases — a finding of a case's class
+  at a case the table says does not have it.
 - **Not judged**: a finding that matches nothing and that nobody has looked
   at. The run does not pass until each is in an answer key or in
   `adjudicated.yaml`, with the reason.

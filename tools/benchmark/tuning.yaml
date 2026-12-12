@@ -397,3 +397,20 @@
     which the input tests cannot yet fill and capture), the complaint upload
     (the same, with a file), the vulnerable library (its version is in a
     backup file the server refuses without a trick of encoding).
+- when: 2026-12-12
+  what: >-
+    On OWASP crAPI the scan gave its session up in the round that carries
+    most of the tests. The page verifies its token by a POST that has the
+    token in its body; the SQL injection test changed that body, crAPI
+    answered 401 to the changed token, and the transport took each such
+    answer for a dropped session: it signed in again, did not repeat the
+    request (it had a body), and after five such sign-ins called the session
+    lost and asked nothing more. The session had never been lost. A request
+    that carries a body or changes state, answered as to someone logged out,
+    is now followed by the target's logged-in check where it has one: if the
+    check passes with the session as it stands, nobody is signed in again and
+    that path's answers are not followed up further. A correction to how a
+    session is watched on every target with a logged-in check, not a check
+    fitted to crAPI: no test was changed to find more there. A session that
+    is really dropped fails the check and is signed in to again as before
+    (api/tests/test_review_net.py).

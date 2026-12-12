@@ -66,15 +66,17 @@ MODEL_MODES = ("anthropic", "self_hosted")
 def summarize(paths: list[str]) -> dict[str, Any]:
     """The runs of one condition, added up: found and established as a
     range over the runs, false reports and tokens as totals."""
-    truth = keys()
+    runs = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            runs.append(json.load(fh))
+    truth = keys({entry["truth"] for run in runs for entry in run["targets"]})
     judgements = scoring.judgements_of(_yaml(os.path.join(HERE, "adjudicated.yaml")))
     found: list[int] = []
     established: list[int] = []
     false = false_established = tokens = 0
     in_reach = 0
-    for path in paths:
-        with open(path, encoding="utf-8") as fh:
-            run = json.load(fh)
+    for run in runs:
         run_found = run_established = run_reach = 0
         for entry in run["targets"]:
             weaknesses = truth[entry["truth"]][1]
