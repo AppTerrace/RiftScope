@@ -147,7 +147,12 @@
    ],
    "note": "What a design document says each role may reach, asked as each account (scanning/design_checks.py), and what a higher account is shown, asked for as a lower one."
   },
-  "WSTG-IDNT-02": {},
+  "WSTG-IDNT-02": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "registration", "marks": ["Registration takes a property"], "note": "A function that registers an account, sent a role or an administrator's flag it does not offer (scanning/api_registration.py): the guide's \"Can users register for different roles or permissions?\""}
+   ],
+   "note": "The guide's other questions are a person's: who may register and whether a person vets it, whether one identity can register more than once, what proof of identity is asked, whether it is verified, and whether it can be forged. They turn on what the business means a registration to be, which a scan does not know."
+  },
   "WSTG-IDNT-03": {
    "sources": [
     {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-269"], "subtest": "function_writes"}
@@ -211,7 +216,11 @@
    "needs_session": true
   },
   "WSTG-ATHN-07": {
-   "cwes": ["CWE-521"]
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-521"], "subtest": "registration", "note": "One registration with a made-up password of seven characters, one of each kind, after the registration as specified: the guide's \"What are the minimum and maximum password lengths that can be set\", against OWASP ASVS 5.0.0 V6.2.1 (at least 8). An account is made only where it is taken (scanning/api_registration.py)."}
+   ],
+   "cwes": ["CWE-521"],
+   "note": "The rest of the guide's questions are a person's: a common or breached password (\"Is it possible set common passwords such as Password1 or 123456?\"), the account's own name in its password, reuse and history, ageing, and the longest password taken. A registration with a password anyone can guess would leave an account anyone could take until a person removed it, and reuse and ageing need an account's own password changed."
   },
   "WSTG-ATHN-08": {},
   "WSTG-ATHN-09": {

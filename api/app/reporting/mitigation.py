@@ -1836,6 +1836,39 @@ def _old_version(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _short_password(f: dict, lang: str, stack: str) -> dict:
+    """A registration that took a password shorter than eight characters
+    (app/scanning/api_registration.py)."""
+    field = f.get("param") or "password"
+    sent = json.dumps({"<the other fields>": "...", field: "Ab1!cd2"})
+    return _advice(
+        "shortpassword",
+        lang,
+        code=(
+            "# On the server: at registration and at every change of password\n"
+            "MIN_LENGTH = 8  # 15 or more is recommended\n"
+            "if len(password) < MIN_LENGTH:\n"
+            '    raise ValueError("The password is too short.")\n'
+            "if password.lower() in COMMON_PASSWORDS:  # a list of common and breached ones\n"
+            '    raise ValueError("The password is too common.")',
+            "python",
+        ),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/07-Testing_for_Weak_Password_Policy",
+            f"{_OWASP_CS}/Authentication_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/521.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {shlex.quote(_page(f))} "
+                f"-H 'Content-Type: application/json' -d {shlex.quote(sent)}",
+                t(lang, "mit.shortpassword.expect"),
+            )
+        ],
+        field=field,
+    )
+
+
 def _dangling(f: dict, lang: str, stack: str) -> dict:
     host = f.get("param") or "the name"
     return _advice(
@@ -1955,6 +1988,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         re.compile(r"^(An older version of the API still answers|Older API version answers)", re.I),
         _old_version,
     ),
+    (re.compile(r"^Registration accepts a password of", re.I), _short_password),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

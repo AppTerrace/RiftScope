@@ -2398,15 +2398,23 @@ approved scan, a schedule) is checked again when it starts.
     a property the registration does not state — what the first account
     shows of itself that says what it may do, failing that `admin` and
     `role`. An account that shows the property as it was sent was given it.
-    *What it leaves*: UP TO THREE ACCOUNTS STAY ON THE TARGET, one of them
-    an administrator if the property is taken. The run names each, and the
-    finding names the one to remove.
+    Between the two, one registration is sent with a made-up password of
+    seven characters, one of each kind (WSTG-ATHN-07, CWE-521): taken, and
+    signed in with, it is a finding.
+    *What it leaves*: UP TO FOUR ACCOUNTS STAY ON THE TARGET, one of them
+    an administrator if the property is taken, and one with a password of
+    seven characters if that is taken. The run names each, and the finding
+    names the one to remove.
   - **Not built**: wrong passwords for more than one account, or more than
     ten; a limit counted per address rather than per account is not told
     apart from none; conditions at the sign-in, which is what would show a
     sign-in without a password — left to a person on purpose; registration
     functions that are not in the catalog (an application with no API
-    description), and properties beyond the two tried.
+    description), and properties beyond the two tried. Of a password
+    policy, only the shortest length is asked: a common or breached
+    password, the account's own name, reuse and ageing are left to a person,
+    since an account with a password anyone can guess would stay on the
+    target.
 
 - **Confidence before a release** *(done)*: what a customer is shown is what
   is established, the benchmark says how sure that is, and three things that

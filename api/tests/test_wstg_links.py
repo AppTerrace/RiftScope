@@ -36,6 +36,7 @@ V42_PAGES = {
     "/03-Identity_Management_Testing/",
     "/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password",
     "/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses",
+    "/04-Authentication_Testing/07-Testing_for_Weak_Password_Policy",
     "/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema",
     "/05-Authorization_Testing/03-Testing_for_Privilege_Escalation",
     "/06-Session_Management_Testing",

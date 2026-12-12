@@ -1055,13 +1055,18 @@ control*, both keys, in a scan scoped to a function that registers.
 |---|---|---|
 | 1 | A registration as the specification says, for a made-up name | one account |
 | 2 | That account is signed in, and the page that says who is signed in is read | nothing |
+| 2a | A registration with a made-up password of seven characters, one of each kind, which is then signed in | one account, where it is taken |
 | 3 | Up to two more registrations, each with one property the registration does not offer — what the first account shows of itself that says what it may do, failing that `admin` and `role` | one account each |
 | 4 | Each of those is signed in and its own page read | nothing |
+
+A registration that takes the short password, and an account then signed in
+with it, is a finding (WSTG-ATHN-07, CWE-521); where no new account can be
+signed in, an answer like the first one's is a lead for a person.
 
 An account that shows the property as it was sent, where the first shows it
 otherwise, was given it: the finding. The run stops there.
 
-A registration cannot be put back. Three accounts at most are made and stay
+A registration cannot be put back. Four accounts at most are made and stay
 on the target; the run names each, and names in the finding the one that was
 given what it asked for, so that a person removes it. The plan says all of
 this in capitals. An answer that only hands the body back is not proof.

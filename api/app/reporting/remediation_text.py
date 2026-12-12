@@ -370,6 +370,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "401 or 403, as the current version answers, or 404 or 410 once it is retired.",
         "id": "401 atau 403, seperti jawaban versi saat ini, atau 404 atau 410 setelah dihentikan.",
     },
+    # ── A password too short at registration ─────────────────────────────────
+    "mit.shortpassword.title": {
+        "en": "Refuse passwords shorter than eight characters",
+        "id": "Tolak kata sandi yang lebih pendek dari delapan karakter",
+    },
+    "mit.shortpassword.short": {
+        "en": "Make the server refuse a password shorter than 8 characters in '{field}' at "
+        "registration and at every change of password, and remove the account the scan made.",
+        "id": "Buat server menolak kata sandi di '{field}' yang lebih pendek dari 8 karakter "
+        "saat pendaftaran dan setiap penggantian kata sandi, lalu hapus akun yang dibuat "
+        "oleh pemindaian.",
+    },
+    "mit.shortpassword.permanent": {
+        "en": "Ask for 8 characters at least, 15 or more where you can, and take at least 64. "
+        "Check each new password against a list of common and breached passwords. Do not ask "
+        "for kinds of characters or for regular changes in place of length (OWASP ASVS 5.0.0, "
+        "V6.2). Ask accounts whose password is shorter to change it at their next sign-in.",
+        "id": "Minta minimal 8 karakter, 15 atau lebih bila memungkinkan, dan terima setidaknya "
+        "64. Periksa setiap kata sandi baru terhadap daftar kata sandi umum dan yang pernah "
+        "bocor. Jangan meminta jenis karakter tertentu atau penggantian berkala sebagai "
+        "pengganti panjang (OWASP ASVS 5.0.0, V6.2). Minta akun yang kata sandinya lebih "
+        "pendek untuk menggantinya saat masuk berikutnya.",
+    },
+    "mit.shortpassword.action": {
+        "en": "Refuse passwords shorter than 8 characters on the server.",
+        "id": "Tolak kata sandi yang lebih pendek dari 8 karakter di server.",
+    },
+    "mit.shortpassword.expect": {
+        "en": "400 or 422, with a message about the length; no account is made.",
+        "id": "400 atau 422, dengan pesan tentang panjang; tidak ada akun yang dibuat.",
+    },
     # ── Names that lead nowhere ──────────────────────────────────────────────
     "mit.dangling.title": {
         "en": "Find out what {host} points at, and remove the record or the reference",

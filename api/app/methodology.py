@@ -270,7 +270,8 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
             f"{_FOCUS}, after a scan whose access check noted such properties",
         ),
         "registration": Subtest(
-            "a function that registers an account, sent a property it does not offer",
+            "a function that registers an account, sent a password of seven characters and "
+            "a property it does not offer",
             f"{_FOCUS}, among them one that registers an account",
         ),
         "function_writes": Subtest(

@@ -400,9 +400,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya, untuk peran dan fungsi yang tidak disebut aturan desain mana pun dan untuk fungsi yang menulis: pemindaian menanyakan aturan izin dari dokumen desain yang disetujui sebagai tiap akun, dengan GET, dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "WSTG-IDNT-02": _t(
-        "Register as a person would: who may, with what identity, and what is checked.",
+        "Register as a person would: who may, with what identity, and what is checked. A "
+        "scan registers only through an API function, as its specification says and with a "
+        "property it does not offer (admin, role).",
         "Mendaftar seperti orang biasa: siapa yang boleh, dengan identitas apa, dan apa yang "
-        "diperiksa.",
+        "diperiksa. Pemindaian hanya mendaftar melalui fungsi API, sesuai spesifikasinya dan "
+        "dengan properti yang tidak ditawarkannya (admin, role).",
     ),
     "WSTG-IDNT-03": _t(
         "Who can create, change and remove accounts, and whether that is checked: with the "
@@ -466,9 +469,15 @@ LEFT: dict[str, dict[str, str]] = {
         "Apa yang dapat dilakukan orang yang mengambil cookie 'ingat saya': bila formulir masuk menawarkan kotaknya, pemindaian masuk sekali lagi dengan kotak dicentang dan membaca apakah cookie memuat kata sandi atau nama akun, dan apakah cookie tidak memiliki tanda yang dimiliki cookie sesi.",
     ),
     "WSTG-ATHN-07": _t(
-        "Try weak passwords where one is set: a scan never sets a password.",
-        "Coba kata sandi lemah di tempat kata sandi ditetapkan: pemindaian tidak pernah "
-        "menetapkan kata sandi.",
+        "Common and breached passwords, the account's own name, reuse, ageing and the "
+        "longest password taken, at registration and at every change of password: a scan "
+        "sends one registration with a password of seven characters, through an API "
+        "function that registers, and tries nothing else.",
+        "Kata sandi umum dan yang pernah bocor, nama akun itu sendiri, penggunaan ulang, "
+        "masa berlaku, dan kata sandi terpanjang yang diterima, saat pendaftaran dan setiap "
+        "penggantian kata sandi: pemindaian mengirim satu pendaftaran dengan kata sandi "
+        "tujuh karakter, melalui fungsi API yang mendaftarkan akun, dan tidak mencoba yang "
+        "lain.",
     ),
     "WSTG-ATHN-08": _t(
         "Whether the questions can be guessed or looked up.",
@@ -754,12 +763,25 @@ LEFT: dict[str, dict[str, str]] = {
         "membaca header.",
     ),
     "WSTG-CLNT-10": _t(
-        "The application's WebSocket messages: origin check, authorization, input handling.",
-        "Pesan WebSocket aplikasi: pemeriksaan asal, otorisasi, penanganan masukan.",
+        "The application's WebSocket messages: authentication, authorization and input "
+        "handling inside the socket. A scan reads the addresses the scripts name and sends "
+        "each one opening handshake as the site and one with another site's origin; it "
+        "sends and reads no message.",
+        "Pesan WebSocket aplikasi: autentikasi, otorisasi, dan penanganan masukan di dalam "
+        "soket. Pemindaian membaca alamat yang disebut skrip dan mengirim ke masing-masing "
+        "satu handshake pembuka sebagai situs itu dan satu dengan origin situs lain; "
+        "pemindaian tidak mengirim atau membaca pesan apa pun.",
     ),
     "WSTG-CLNT-11": _t(
-        "Message handlers that trust any sender.",
-        "Penangan pesan yang memercayai pengirim mana pun.",
+        "What a message handler does with what it is sent, and handlers a reading of the "
+        "text cannot follow (packed files, a handler handed on to another function): a scan "
+        "reads the scripts for a message posted to any origin and a listener that does not "
+        "check the sender, and runs nothing.",
+        "Apa yang dilakukan penangan pesan dengan isi yang dikirim kepadanya, dan penangan "
+        "yang tidak dapat diikuti dengan membaca teks (berkas yang dipadatkan, penangan yang "
+        "diteruskan ke fungsi lain): pemindaian membaca skrip untuk pesan yang dikirim ke "
+        "origin mana pun dan listener yang tidak memeriksa pengirim, dan tidak menjalankan "
+        "apa pun.",
     ),
     "WSTG-CLNT-12": _t(
         "What else the application keeps in local and session storage: a scan reads, after its browser signed in, whether the session's token is kept there.",
@@ -840,8 +862,14 @@ LEFT: dict[str, dict[str, str]] = {
         "Pengaturan yang hanya terlihat di server atau gateway di depannya.",
     ),
     "API9:2023": _t(
-        "Older versions and hosts of the API that are still answered.",
-        "Versi dan host API lama yang masih dijawab.",
+        "Older hosts of the API, versions named other than in the address (a header, a "
+        "parameter), and whether every version is documented and owned: a scan asks the "
+        "versioned addresses it knows one version down and at version 1, and the usual "
+        "places of API documentation.",
+        "Host API lama, versi yang disebut selain di alamat (header, parameter), dan apakah "
+        "setiap versi terdokumentasi dan ada pemiliknya: pemindaian menanyakan alamat "
+        "berversi yang diketahuinya satu versi di bawahnya dan pada versi 1, serta tempat "
+        "dokumentasi API yang biasa.",
     ),
     "API10:2023": _t(
         "How the application treats what third-party services answer: read with the owner.",

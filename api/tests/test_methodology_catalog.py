@@ -241,9 +241,7 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INFO-01",
             "INFO-10",
             "CONF-09",
-            "IDNT-02",
             "IDNT-05",
-            "ATHN-07",
             "ATHN-08",
             "ATHN-10",
             "SESS-08",
@@ -252,8 +250,6 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INPV-16",
             "CLNT-05",
             "CLNT-08",
-            "CLNT-10",
-            "CLNT-11",
             "CLNT-13",
         ]
     } | {"API10:2023"}
@@ -730,6 +726,8 @@ _WRITTEN_IN = {
     "follows as an address": "reflection.py",
     "strict-transport-security": "header_rules.py",
     "x-frame-options": "header_rules.py",
+    "older-version": "api_versions.py",
+    "Registration takes a property": "api_registration.py",
 }
 
 

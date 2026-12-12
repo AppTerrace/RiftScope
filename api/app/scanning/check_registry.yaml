@@ -1753,10 +1753,11 @@ spec:
       cvss:
         - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
         - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N"
-      wstg: [WSTG-ATHZ-03, WSTG-BUSL-03]
+      wstg: [WSTG-ATHZ-03, WSTG-BUSL-03, WSTG-IDNT-02]
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/02-Test_User_Registration_Process
         - https://cwe.mitre.org/data/definitions/915.html
     - id: api_access_control.role_raised_by_lower_account
       version: 1
@@ -1857,6 +1858,22 @@ spec:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout
         - https://www.rfc-editor.org/rfc/rfc8725
         - https://cwe.mitre.org/data/definitions/613.html
+    - id: api_access_control.registration_accepts_short_password
+      version: 1
+      test_class: api_access_control
+      title: Registration accepts a password shorter than eight characters
+      cwe: [CWE-521]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"]
+      wstg: [WSTG-ATHN-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/07-Testing_for_Weak_Password_Policy
+        - https://cwe.mitre.org/data/definitions/521.html
+      note: >-
+        One registration with a made-up password of seven characters (an
+        upper-case letter, a lower-case one, a digit and a symbol), after
+        the registration as specified; an account is made only where it is
+        taken, and it stays. Common passwords are not tried: an account
+        with a password anyone can guess would be left on the target.
     - id: api_input_validation.forbidden_value_accepted
       version: 1
       test_class: api_input_validation

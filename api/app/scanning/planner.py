@@ -1948,7 +1948,8 @@ def build_plan(
             ):
                 notes.append(
                     f"Destructive: POST {registering.path} registers an account. It is sent a "
-                    "registration as its specification says and up to "
+                    "registration as its specification says, one with a made-up password of "
+                    f"{api_registration.SHORT_PASSWORD} characters, and up to "
                     f"{api_registration.MAX_PROPERTIES} more with a property it does not "
                     "offer (admin, role), each for a made-up name: UP TO "
                     f"{api_registration.MAX_ACCOUNTS} "

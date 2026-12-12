@@ -129,8 +129,10 @@ OBJECT_REMOVE_REQUESTS = 6
 # lists and its object read, then for each property the write, the object
 # read, the write that puts it back and the object read once more.
 # Accounts one run registers to see whether a registration takes a property
-# it does not offer (app/scanning/api_registration.py): they stay.
-MAX_REGISTRATIONS = 3
+# it does not offer, and a password shorter than eight characters
+# (app/scanning/api_registration.py): they stay.
+MAX_REGISTRATIONS = 4
+REGISTRATION_PROPERTIES = MAX_REGISTRATIONS - 2
 REGISTRATION_REQUESTS = MAX_REGISTRATIONS * 6
 MAX_PROPERTY_FUNCTIONS = 6
 MAX_PROPERTIES_PER_FUNCTION = 3
@@ -238,8 +240,9 @@ EFFECTS: dict[DestructiveClass, str] = {
         "to a text), read back, and sent back what they held: FOR A MOMENT THAT ACCOUNT HOLDS "
         "WHAT IT WAS GIVEN, and the run says so if it could not be taken back. Where a "
         "function registers an account and the scan signs in with a form: an account is "
-        "registered as specified and up to "
-        f"{MAX_REGISTRATIONS - 1} more with a property the registration does not offer "
+        "registered as specified, one more with a made-up password of seven characters "
+        "(made only where the registration takes it), and up to "
+        f"{REGISTRATION_PROPERTIES} more with a property the registration does not offer "
         f"(admin, role) — UP TO {MAX_REGISTRATIONS} ACCOUNTS ARE MADE AND STAY ON THE "
         "TARGET, ONE OF THEM AN ADMINISTRATOR IF THE PROPERTY IS TAKEN; the run cannot "
         "remove them, and names each. Where the target has accounts of different rank: a "

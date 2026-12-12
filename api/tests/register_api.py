@@ -6,7 +6,10 @@ registration does not offer (app/scanning/api_registration.py).
 token is. How the registration treats what it was not asked for is set per
 instance: ``takes`` are the properties it copies from the body into the
 account (none: it takes the three it states), ``strict`` refuses a body that
-holds anything else, ``echoes`` hands the body back in its answer.
+holds anything else, ``echoes`` hands the body back in its answer. A
+password shorter than ``min_password`` is refused — with 400, or with 200
+and a message where ``soft`` — and ``confirms`` keeps an account it made
+from signing in (it waits for an address to be confirmed that never is).
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ class Api:
     takes: frozenset[str] = frozenset()
     strict: bool = False
     echoes: bool = False
+    min_password: int = 8
+    soft: bool = False
+    confirms: bool = False
     port: int = 0
     users: dict[str, dict[str, Any]] = field(default_factory=dict)
     tokens: dict[str, str] = field(default_factory=dict)
@@ -89,6 +95,8 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                 user = api.users.get(str(body.get("username")))
                 if user is None or user["password"] != body.get("password"):
                     return self._send(401, {"message": "Wrong user name or password"})
+                if api.confirms and user["username"] != ALICE[0]:
+                    return self._send(403, {"message": "Confirm your address first"})
                 token = secrets.token_urlsafe(24)
                 api.tokens[token] = user["username"]
                 return self._send(200, {"token": token})
@@ -100,6 +108,9 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     return self._send(400, {"message": "unknown property"})
                 if body["username"] in api.users:
                     return self._send(409, {"message": "taken"})
+                if len(str(body["password"])) < api.min_password:
+                    refusal = {"message": f"At least {api.min_password} characters, please"}
+                    return self._send(200 if api.soft else 400, refusal)
                 user = {
                     "username": body["username"],
                     "password": body["password"],
