@@ -964,7 +964,7 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
     when no finding in the report has a mapping."""
     rows = dataset["compliance_summary"]
     duties = dataset.get("testing_duties") or []
-    if not rows and not duties:
+    if not rows and not duties and not dataset.get("engagement_provisions"):
         return ""
     head = (
         f"<th>{_e(t(lang, 'compliance.control'))}</th>"
@@ -991,6 +991,7 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.compliance"), _plural(lang, len(rows), "n.control"))
         + _testing_duties(dataset, lang)
+        + _engagement_provisions(dataset, lang)
         + (f'<p class="note">{_e(t(lang, "compliance.text"))}</p>' if rows else "")
         + tables
     )
@@ -1023,6 +1024,48 @@ def _testing_duties(dataset: dict, lang: str) -> str:
             else ""
         )
         + "</div>"
+    )
+
+
+def _engagement_provisions(dataset: dict, lang: str) -> str:
+    """The provisions about the test itself, of the frameworks the project
+    is held to, and what the engagement's records show of each
+    (app/provisions.py). Absent where the project is held to none that has
+    such a provision."""
+    tables = firm_text.provisions_tables(dataset, lang)
+    if not tables:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in (
+            "provisions.col.provision",
+            "methods.col.state",
+            "methods.col.records",
+            "methods.col.limit",
+        )
+    )
+    cards = ""
+    for table in tables:
+        body = ""
+        for row in table["rows"]:
+            colour = _PHASE_COLOUR[row["state_key"]]
+            body += (
+                f'<tr><td class="edge" style="border-left-color:{colour}">'
+                f'<div class="ref">{_e(row["provision"])}</div>'
+                f'<div class="loc">{_e(row["subject"])}</div></td>'
+                f'<td style="white-space:nowrap"><span class="st">'
+                f'<i style="background:{colour}"></i>{_e(row["state"])}</span></td>'
+                f'<td class="loc">{_e(row["records"])}</td>'
+                f'<td class="loc">{_e(row["limit"])}</td></tr>'
+            )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(table["title"])}</h3></div>'
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div></div>"
+        )
+    return (
+        f'<div class="card cmp"><div class="card-h"><h3>{_e(t(lang, "sec.provisions"))}</h3></div>'
+        f'<p class="note">{_e(t(lang, "provisions.text"))}</p></div>' + cards
     )
 
 
@@ -1242,6 +1285,7 @@ _PHASE_COLOUR = {
     "in_part": theme.METHOD_STATUS["partly"],
     "no_record": theme.METHOD_STATUS["not_tested"],
     "not_done": theme.METHOD_STATUS["not_applicable"],
+    "person": theme.METHOD_STATUS["person"],
 }
 
 
@@ -1927,7 +1971,11 @@ def _technical(dataset: dict, lang: str) -> str:
             )
         )
     toc.append(("B", t(lang, "sec.definitions"), ""))
-    if dataset["compliance_summary"] or dataset.get("testing_duties"):
+    if (
+        dataset["compliance_summary"]
+        or dataset.get("testing_duties")
+        or dataset.get("engagement_provisions")
+    ):
         toc.append(
             (
                 "C",

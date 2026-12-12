@@ -7,6 +7,22 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A report says what the engagement's records show of PCI DSS
+  requirement 11.4 and NIST CSF ID.IM-02.** These provisions are about the
+  test itself, not about a weakness, so no finding is mapped to them. For
+  a project that chose the framework, the compliance section now lists each
+  with what is on record: 11.4.1 (methodology) and 11.4.4 (retesting what
+  was corrected) at most "in part", from the report's own methods and the
+  retests on record; 11.4.2 and 11.4.3 (internal and external testing)
+  "for a person to state", because the product does not record from where
+  a target was reached; 11.4.5 (segmentation) "not done". The words beside
+  each PCI DSS identifier are RiftScope's own short description, marked as
+  such: the standard's text is not freely readable. A row says that the
+  records bear on a provision; whether it is met is an assessor's to judge.
+  A new project is created with PCI DSS among its frameworks, so its
+  reports carry the table until PCI DSS is taken off in the project's
+  settings; a project with no frameworks stored gets none
+  (`docs/adr/0021-standards-registry.md`, part 10).
 - **A technical report names its methods and says which of their phases
   the engagement's records show.** Under the coverage section there is now
   a table for the Penetration Testing Execution Standard (its seven

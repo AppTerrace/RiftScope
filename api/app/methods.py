@@ -51,6 +51,10 @@ RECORDS = (
     "requests_attack",
     "attack_scans",
     "report",
+    # Named by the table of provisions about the test itself
+    # (app/provisions.py), not by a method's phases.
+    "retests",
+    "findings_reported",
 )
 
 
@@ -99,11 +103,23 @@ def _table() -> dict[str, Any]:
                     f"{read.path.name}: {method}.{key}: a phase that is not done names no "
                     "record, and one that is done names at least one"
                 )
-    labels = document.get("records") or {}
-    missing = [r for r in RECORDS if not (labels.get(r) or {}).get("en")]
-    if missing:
-        raise MethodsError(f"{read.path.name}: no words for the records {missing}")
+    named = {
+        record
+        for entries in (document.get("methods") or {}).values()
+        for entry in entries.values()
+        for record in entry.get("records") or []
+    }
+    check_words(read.path.name, document, named)
     return document
+
+
+def check_words(file: str, document: dict[str, Any], named: set[str]) -> None:
+    """Every record a table names has its words in the table, in English at
+    least: a record with none would be stated as an empty line."""
+    labels = document.get("records") or {}
+    missing = sorted(r for r in named if not (labels.get(r) or {}).get("en"))
+    if missing:
+        raise MethodsError(f"{file}: no words for the records {missing}")
 
 
 def installed() -> list[registry.Standard]:
@@ -117,7 +133,7 @@ def installed() -> list[registry.Standard]:
     return out
 
 
-def _words(entry: dict[str, Any] | None, lang: str) -> str:
+def words(entry: dict[str, Any] | None, lang: str) -> str:
     entry = entry or {}
     return str(entry.get(lang) or entry.get("en") or "")
 
@@ -128,6 +144,22 @@ def state(reach: str, on_record: bool) -> str:
     if not on_record:
         return NO_RECORD
     return ON_RECORD if reach == WHOLE else IN_PART
+
+
+def on_record(
+    entry: dict[str, Any], labels: dict[str, Any], records: dict[str, int], lang: str
+) -> list[dict[str, Any]]:
+    """The records an entry of a table names that exist for an engagement,
+    each in the table's words."""
+    return [
+        {
+            "key": name,
+            "n": int(records.get(name) or 0),
+            "text": words(labels.get(name), lang).format(n=f"{int(records[name]):,}"),
+        }
+        for name in entry.get("records") or []
+        if int(records.get(name) or 0) > 0
+    ]
 
 
 def statement(records: dict[str, int], lang: str = "en") -> list[dict[str, Any]]:
@@ -143,15 +175,7 @@ def statement(records: dict[str, int], lang: str = "en") -> list[dict[str, Any]]
         phases = []
         for phase in method.document.get("phases") or []:
             entry = entries[phase["key"]]
-            shown = [
-                {
-                    "key": name,
-                    "n": int(records.get(name) or 0),
-                    "text": _words(labels.get(name), lang).format(n=f"{int(records[name]):,}"),
-                }
-                for name in entry.get("records") or []
-                if int(records.get(name) or 0) > 0
-            ]
+            shown = on_record(entry, labels, records, lang)
             phases.append(
                 {
                     "key": phase["key"],
@@ -160,7 +184,7 @@ def statement(records: dict[str, int], lang: str = "en") -> list[dict[str, Any]]
                     "reach": entry["reach"],
                     "state": state(entry["reach"], bool(shown)),
                     "records": shown,
-                    "limit": _words(entry.get("limit"), lang),
+                    "limit": words(entry.get("limit"), lang),
                 }
             )
         out.append(

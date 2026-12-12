@@ -26,7 +26,7 @@ from datetime import UTC, date, datetime
 import pytest
 from docx import Document as read_docx
 
-from app import methodology, methods
+from app import methodology, methods, provisions
 from app import standards_registry as registry
 from app.models import Project, User
 from app.rbac import Role
@@ -80,7 +80,7 @@ def test_the_methods_hold_the_phases_their_publishers_state() -> None:
 def test_the_table_covers_every_phase_and_names_only_records_the_product_keeps() -> None:
     table = methods._table()
     assert table["written_for"] == {"ptes": "1.0", "nist_sp_800_115": "2008"}
-    assert set(table["records"]) == set(methods.RECORDS)
+    assert set(table["records"]) <= set(methods.RECORDS)
     assert all(words.get("en") and words.get("id") for words in table["records"].values())
     used: set[str] = set()
     for method in methods.installed():
@@ -89,8 +89,16 @@ def test_the_table_covers_every_phase_and_names_only_records_the_product_keeps()
         for entry in entries.values():
             assert entry["limit"]["en"] and entry["limit"]["id"]
             used |= set(entry["records"])
-    # No record is kept for nothing, and none is named that nothing counts.
-    assert used == set(methods.RECORDS)
+    # The table has words for exactly the records it names, and between
+    # this table and the one of provisions no record is kept for nothing.
+    assert used == set(table["records"])
+    of_provisions = {
+        record
+        for entries in provisions._table()["provisions"].values()
+        for entry in entries.values()
+        for record in entry["records"]
+    }
+    assert used | of_provisions == set(methods.RECORDS)
     # The sentences of the guide the table rests on, as the guide has them.
     assert len(table["methods"]["nist_sp_800_115"]["attack"]["rests_on"]) == 2
     # What a method's own file says is its publisher's; the table is ours.
@@ -270,7 +278,7 @@ def test_the_records_are_read_from_the_engagement(db, make_user, make_target) ->
     db.expire_all()
     project = db.get(Project, target.project_id)
     data = build_dataset(db, project, "en", db.query(User).first())
-    records = ds._method_records(project, [target], data)
+    records = ds._method_records(db, project, [target], data)
     assert records["roe_signed"] == 1 and records["targets_verified"] == 1
     assert records["requests_reads"] == 40 and records["requests_probes"] == 12
     assert records["requests_attack"] == 3 and records["attack_scans"] == 1

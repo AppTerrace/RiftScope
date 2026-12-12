@@ -1700,6 +1700,7 @@ _PHASE_COLOUR = {
     "in_part": METHOD_STATUS["partly"],
     "no_record": METHOD_STATUS["not_tested"],
     "not_done": METHOD_STATUS["not_applicable"],
+    "person": METHOD_STATUS["person"],
 }
 
 
@@ -1719,6 +1720,44 @@ def _methods(ctx: _Ctx, dataset: dict) -> None:
             [2100, 1700, 2700, W - 6500],
             [t(lang, "methods.col." + key) for key in ("phase", "state", "records", "limit")],
             [[row["phase"], row["state"], row["records"], row["limit"]] for row in table["rows"]],
+            colours=[_PHASE_COLOUR[row["state_key"]] for row in table["rows"]],
+        )
+
+
+def _engagement_provisions(ctx: _Ctx, dataset: dict) -> None:
+    """The provisions about the test itself, of the frameworks the project
+    is held to, and what the engagement's records show of each
+    (app/provisions.py)."""
+    doc, lang = ctx.doc, ctx.lang
+    tables = firm_text.provisions_tables(dataset, lang)
+    if not tables:
+        return
+    _heading(ctx, t(lang, "sec.provisions"))
+    _body(doc, t(lang, "provisions.text"), after=8)
+    heads = [
+        t(lang, key)
+        for key in (
+            "provisions.col.provision",
+            "methods.col.state",
+            "methods.col.records",
+            "methods.col.limit",
+        )
+    ]
+    for table in tables:
+        _run(_body(doc, before=6, after=4), table["title"], size=9, bold=True)
+        _plain_table(
+            ctx,
+            [3000, 1500, 2300, W - 6800],
+            heads,
+            [
+                [
+                    f"{row['provision']}: {row['subject']}",
+                    row["state"],
+                    row["records"],
+                    row["limit"],
+                ]
+                for row in table["rows"]
+            ],
             colours=[_PHASE_COLOUR[row["state_key"]] for row in table["rows"]],
         )
 
@@ -2014,6 +2053,7 @@ def render_docx(
         _limitations(ctx, dataset)
         _testers(ctx, dataset)
         _written_section(ctx, dataset, "conclusion")
+        _engagement_provisions(ctx, dataset)
         _methodology_tables(ctx, dataset)
         _timeline(ctx, dataset)
         _standards(ctx, dataset)

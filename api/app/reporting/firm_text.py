@@ -313,6 +313,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
         "ditentukan saat laporan dibuat, tidak disimpan.",
     },
+    "std.note.iso_27001": {
+        "en": "Annex A of the 2022 edition. Amendment 1:2024 to the standard was not read "
+        "for this list: whether it bears on Annex A is for a holder of the standard to check.",
+        "id": "Lampiran A edisi 2022. Amandemen 1:2024 atas standar ini tidak dibaca untuk "
+        "daftar ini: apakah amandemen itu menyangkut Lampiran A perlu diperiksa oleh pemegang "
+        "standar.",
+    },
     "std.note.ptes": {
         "en": "A method the report names. Only its section names are carried; which of "
         "them this engagement's records show is in the section on methods.",
@@ -331,6 +338,34 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
         "mana yang dihitung untuk fase mana dari suatu metode.",
     },
+    "std.note.riftscope_engagement_provisions": {
+        "en": "Not a publisher's table: this product's own reading of which records of an "
+        "engagement bear on a provision about the test itself.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
+        "mana yang berkaitan dengan ketentuan tentang pengujian itu sendiri.",
+    },
+    # Provisions about the test itself (app/provisions.py).
+    "sec.provisions": {
+        "en": "Provisions about the test itself",
+        "id": "Ketentuan tentang pengujian itu sendiri",
+    },
+    "provisions.text": {
+        "en": "Some provisions of the frameworks this project is held to are about the test "
+        "and not about a weakness. For each, what the records of this engagement show. A "
+        "row says that the records bear on a provision; whether the entity meets the "
+        "provision is an assessor's to judge, and this report does not state it.",
+        "id": "Beberapa ketentuan dari kerangka kerja yang berlaku bagi proyek ini mengatur "
+        "pengujiannya, bukan kelemahan. Untuk tiap ketentuan, apa yang ditunjukkan catatan "
+        "penugasan ini. Suatu baris menyatakan bahwa catatan berkaitan dengan ketentuan; "
+        "apakah entitas memenuhi ketentuan itu dinilai oleh asesor, dan laporan ini tidak "
+        "menyatakannya.",
+    },
+    "provisions.col.provision": {"en": "Provision", "id": "Ketentuan"},
+    "provisions.ours": {
+        "en": "(this product's description, not the standard's text)",
+        "id": "(uraian produk ini, bukan teks standar)",
+    },
+    "methods.state.person": {"en": "For a person to state", "id": "Untuk dinyatakan orang"},
     # The methods a report names and which of their phases the records show
     # (app/methods.py).
     "sec.methods": {"en": "Methods and their phases", "id": "Metode dan fasenya"},
@@ -589,6 +624,32 @@ def methods_tables(dataset: dict, lang: str) -> list[dict]:
                 }
             )
         out.append({"title": method["title"], "rows": rows})
+    return out
+
+
+def provisions_tables(dataset: dict, lang: str) -> list[dict]:
+    """The provisions about the test itself, as both formats print them: per
+    framework a title and one row a provision, each with its identifier and
+    subject, how it stands, the records it stands on and what is left to the
+    entity. A subject that is this product's description says so."""
+    out = []
+    for framework in dataset.get("engagement_provisions") or []:
+        rows = []
+        for row in framework["provisions"]:
+            subject = row["subject"]
+            if row["subject_is"] == "ours":
+                subject += " " + _t(lang, "provisions.ours")
+            rows.append(
+                {
+                    "provision": f"{framework['short']} {row['provision']}",
+                    "subject": subject,
+                    "state_key": row["state"],
+                    "state": _t(lang, "methods.state." + row["state"]),
+                    "records": "; ".join(r["text"] for r in row["records"]) or "—",
+                    "limit": row["limit"],
+                }
+            )
+        out.append({"title": framework["title"], "rows": rows})
     return out
 
 

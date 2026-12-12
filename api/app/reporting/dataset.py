@@ -24,6 +24,7 @@ from app import (
     methodology,
     methods,
     pentests,
+    provisions,
     report_identity,
     signoff,
     top10,
@@ -52,6 +53,7 @@ from app.models import (
     Finding,
     FindingAttachment,
     FindingExchange,
+    FindingRetest,
     FindingScreenshot,
     Pentest,
     Project,
@@ -693,7 +695,9 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     }
 
 
-def _method_records(project: Project, targets: list[Target], data: dict) -> dict[str, int]:
+def _method_records(
+    db: Session, project: Project, targets: list[Target], data: dict
+) -> dict[str, int]:
     """What the engagement has on record, by the names a table of phases may
     use (app/methods.py, ``RECORDS``): each a count this dataset already
     holds, so that a phase is stated as carried out on nothing else."""
@@ -719,6 +723,23 @@ def _method_records(project: Project, targets: list[Target], data: dict) -> dict
         "attack_scans": int(bool(coverage.get("destructive"))),
         # The report that states this is itself the record of reporting.
         "report": 1,
+        # Retests of these targets' findings that ended with an outcome
+        # (app/retests.py): the engine's, a plan's or a person's.
+        "retests": int(
+            db.scalar(
+                select(func.count())
+                .select_from(FindingRetest)
+                .join(Finding, Finding.id == FindingRetest.finding_id)
+                .where(
+                    Finding.target_id.in_([t.id for t in targets]),
+                    FindingRetest.outcome != "",
+                )
+            )
+            or 0
+        )
+        if targets
+        else 0,
+        "findings_reported": int(coverage.get("findings_reported") or 0),
     }
 
 
@@ -1350,7 +1371,15 @@ def build_dataset(
     data["acceptances"] = firm.acceptances(db, current)
     # The methods the report names, and which of their phases the records
     # above show (app/methods.py).
-    data["methods"] = methods.statement(_method_records(project, targets, data), lang)
+    on_record = _method_records(db, project, targets, data)
+    data["methods"] = methods.statement(on_record, lang)
+    # The provisions about the test itself, of the frameworks the project is
+    # held to, and what the same records show of each (app/provisions.py).
+    # Only for a framework the project chose: one that chose nothing is
+    # proposed controls of four all the same (``compliance.chosen``), and a
+    # report does not say of such a project that it is held to PCI DSS.
+    asked = frameworks if project.compliance_frameworks else ()
+    data["engagement_provisions"] = provisions.statement(asked, on_record, lang)
     # Every standard and version this report used (app/mappings.py); stored
     # on the report when it is generated.
     data["standards"] = mappings.manifest(data)
