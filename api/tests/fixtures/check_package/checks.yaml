@@ -1,0 +1,42 @@
+# A sample of checks delivered as data (docs/plugin-contract.md, contract 1):
+# the checks.yaml of a release of the nuclei-templates package. Everything in
+# it is made up for the tests (api/tests/test_checks_package.py); the two
+# checks describe the two templates beside it, and the third template of the
+# directory is described by none.
+apiVersion: defs.riftscope/v1
+kind: CheckRegistry
+metadata:
+  id: nuclei-templates/checks
+  version: "2026.12.1"
+  description: Sample checks for the templates of this release
+spec:
+  checks:
+    # A check that fixes what it files: the weakness and the vector are the
+    # entry's, and the template may name the same or none.
+    - id: nuclei.pkg.sample_admin_console
+      version: 1
+      test_class: nuclei
+      title: An administration console answers without a sign-in
+      cwe: [CWE-306]
+      cvss:
+        - CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+      wstg: [WSTG-CONF-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/05-Enumerate_Infrastructure_and_Application_Admin_Interfaces
+        - https://cwe.mitre.org/data/definitions/306.html
+    # A check that leaves both to the template, as nuclei.template does.
+    - id: nuclei.pkg.sample_default_page
+      version: 3
+      test_class: nuclei
+      title: A platform's default page is served
+      cwe_from: the template (CWE-0 where it names none)
+      cvss_from: the template (none where it names no vector)
+      wstg: [WSTG-CONF-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration
+      note: Informational; the template says how sure it is.
+  templates:
+    - id: sample-admin-console
+      check: nuclei.pkg.sample_admin_console
+    - id: sample-default-page
+      check: nuclei.pkg.sample_default_page

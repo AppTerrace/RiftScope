@@ -298,6 +298,15 @@ def _validate(package: str, content_dir: str) -> tuple[defs.Definitions | None, 
         extracted = tempfile.mkdtemp(prefix=".nuclei-", dir=os.path.dirname(content_dir))
         try:
             nuclei.extract_archive(archive, extracted)
+            # The check entries the release carries for its own templates
+            # (checks.yaml, app/offline/checks_package.py): held to the rules
+            # of the shipped registry and to the templates beside them.
+            from app.offline import checks_package
+
+            checks_package.check(content_dir, extracted)
+        except defs.DefinitionError:
+            shutil.rmtree(extracted, ignore_errors=True)
+            raise
         except ValueError as e:
             shutil.rmtree(extracted, ignore_errors=True)
             raise defs.DefinitionError(str(e)) from e
@@ -321,11 +330,20 @@ def _schemas(package: str) -> tuple[str, ...]:
         from app.offline import standards_package
 
         return (package_mod.API_VERSION, standards_package.FORMAT)
+    if package == NUCLEI:
+        from app.offline import checks_package
+
+        return (package_mod.API_VERSION, checks_package.FORMAT)
     return (package_mod.API_VERSION,)
 
 
 def _standards_note(package: str, content_dir: str) -> str:
-    """What became of a taxonomy release's standard files, for the result."""
+    """What became of a taxonomy release's standard files, or of the check
+    entries of a release of the Nuclei templates, for the result."""
+    if package == NUCLEI:
+        from app.offline import checks_package
+
+        return checks_package.note(package, content_dir)
     if package != TAXONOMY:
         return ""
     from app.offline import standards_package
@@ -727,10 +745,12 @@ def apply(
 def _sync_standards(db: Session) -> None:
     """This process reads the standards of the taxonomy release now in use
     (other processes follow: standards_package.keep_in_step)."""
-    from app.offline import standards_package
+    from app.offline import checks_package, standards_package
 
     db.flush()
     standards_package.sync(db)
+    # …and the check entries of the release of the Nuclei templates in use.
+    checks_package.sync(db)
 
 
 def manifest_signed(body: bytes, signature: bytes) -> bool:

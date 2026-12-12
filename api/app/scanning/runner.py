@@ -792,6 +792,7 @@ def _run_engines(
     not the price of an engine that could not start."""
     import inspect
 
+    from app.scanning import delivered_checks
     from app.scanning.engines import EngineResult, coverage_gap
     from app.scanning.transport import path_is_excluded
 
@@ -826,6 +827,11 @@ def _run_engines(
     report: dict = {}
     for tc in engine_classes:
         engine = ENGINES[ScanEngine(tc.value)]
+        # The check entries a package delivered for the templates this run was
+        # handed, as they stand when the engine starts (None: none do).
+        described = (
+            delivered_checks.for_run(nuclei_templates_dir) if tc == TestClass.NUCLEI else None
+        )
         live: dict = {"phase": tc.value, "started_at": datetime.now(UTC).isoformat()}
         if stages is not None:
             stages.begin(tc.value, stage.ENGINE)
@@ -997,6 +1003,10 @@ def _run_engines(
         entry["detail"] = "; ".join(part for part in (result.detail, *notes) if part)
         for rf in result.findings:
             rf.test_class = tc.value
+        if described is not None:
+            # A result of a template a delivered check describes is filed
+            # under that check (app/scanning/delivered_checks.py).
+            delivered_checks.name(result.findings, described)
         raw.extend(result.findings)
         if stages is not None:
             stages.end(

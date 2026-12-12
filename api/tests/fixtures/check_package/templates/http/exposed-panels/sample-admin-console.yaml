@@ -1,0 +1,16 @@
+id: sample-admin-console
+info:
+  name: Sample administration console
+  author: riftscope-tests
+  severity: medium
+  description: The sample console's start page was served to a request that carried no session.
+  classification:
+    cwe-id: CWE-306
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/admin/"
+    matchers:
+      - type: word
+        words:
+          - "Sample administration console"

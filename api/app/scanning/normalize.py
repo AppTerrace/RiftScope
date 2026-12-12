@@ -48,6 +48,10 @@ class RawFinding:
     # (app/scanning/check_registry.py). Every place that makes a finding
     # names one; a test reads the source and fails on one that does not.
     check: str = ""
+    # (check id, check version, definitions version) where the check is one a
+    # signed package delivered (app/scanning/delivered_checks.py): stored as
+    # it is, because the release it came in is not the shipped registry's.
+    filed_under: tuple[str, str, str] | None = None
     cve: str = ""  # CVE ids, e.g. "CVE-2021-41773" — raw input, canonicalized by normalize()
     # The engine's own fix advice and links (Nuclei templates carry both).
     remediation: str = ""
@@ -231,7 +235,9 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         # (An app's findings are filed under the Mobile Top 10 by its rules,
         # never under the web list.)
         category = top10.from_cwe(cwe)
-    check_id, check_version, definitions_version = check_registry.stamp(raw.check)
+    check_id, check_version, definitions_version = raw.filed_under or check_registry.stamp(
+        raw.check
+    )
     return NormalizedFinding(
         fingerprint=fingerprint(target_id, endpoint, param, cwe),
         title=storable(raw.title),
