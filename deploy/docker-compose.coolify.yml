@@ -61,6 +61,9 @@ services:
       RS_STORAGE_ENCRYPTED: "${RS_STORAGE_ENCRYPTED:-false}"
       # Operator-provided (see header). Production rejects the bundled dev key.
       RS_VENDOR_PUBLIC_KEY: "${RS_VENDOR_PUBLIC_KEY}"
+      # Optional: the signature schemes vendor-signed files must carry
+      # (deploy/README.md, "Which signatures are required").
+      RS_SIGNATURE_SCHEMES: "${RS_SIGNATURE_SCHEMES:-ed25519}"
       # Optional: the vendor's Update Server (https), for Activate online and
       # Check for updates on the Licensing page, and for automatic updates once
       # an administrator switches them on there. Unset: files only.

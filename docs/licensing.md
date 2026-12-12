@@ -98,6 +98,14 @@ Ed25519>", "key_id": "<key id>"}`. The payload is canonical JSON (sorted keys, n
 UTF-8). Unknown payload fields are ignored by every reader, so new fields never break older
 builds.
 
+A license signed with a second scheme, or with two, has one more field beside these:
+`"riftsig": {"format": "riftsig/2", "signatures": [{"alg": "ed25519", "signature": "…"},
+{"alg": "ml-dsa-65", "signature": "…"}]}`, each signature over the same payload and each
+with the certificate of its role key where it has one. `signature` stays the Ed25519 one,
+so a build from before this reads the license as it always did. Which signatures an
+installation requires is its setting `RS_SIGNATURE_SCHEMES` (`deploy/README.md`, *Which
+signatures are required*; `docs/adr/0030-crypto-agility.md`).
+
 ```json
 {
   "format": "riftlicense/2",
@@ -225,6 +233,10 @@ RSK1-07RFY-M6TSW-89VTP-3NY13-AYM0P-F96ND-JYBPZ-W242Q-SRFGA-MV89G-T1M94-…
 - **Nothing new is signed.** The key carries the document's Ed25519 signature over its
   canonical payload. RiftScope rebuilds the document from the key and verifies it exactly
   as it verifies a `.riftlicense` file: against the trusted vendor key, with no network.
+- **One Ed25519 signature, and no other.** A key has room for that one signature of 64
+  bytes. A license that carries a second signature loses it as a key, so an installation
+  that requires a second scheme (`RS_SIGNATURE_SCHEMES`) takes its license as a file and
+  refuses the key with that reason.
 - **Typos are caught first.** A checksum (CRC-32) catches a mistyped or cut-off key before
   the signature is checked, and says so.
 - **Read the way people paste.** Case does not matter. Spaces, dashes and line breaks are

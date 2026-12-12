@@ -66,6 +66,14 @@ def test_the_table_prints_one_row_a_format() -> None:
     assert all(line.count("|") == lines[0].count("|") for line in lines)
 
 
+def test_the_decision_record_prints_the_table_as_the_code_has_it() -> None:
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    with open(os.path.join(root, "docs", "adr", "0030-crypto-agility.md"), encoding="utf-8") as fh:
+        record = fh.read()
+    for line in crypto_formats.table().splitlines():
+        assert line in record, f"docs/adr/0030-crypto-agility.md lacks or differs in: {line}"
+
+
 # ── Stored secrets: rsk1 ────────────────────────────────────────────────────
 
 

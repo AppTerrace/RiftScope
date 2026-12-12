@@ -1,7 +1,9 @@
 # Vendor keys built into this build
 
-Every `*.pem` file here is an Ed25519 **public** key this build trusts to sign
-licenses and content bundles. They travel with the code, into the image.
+Every `*.pem` file here is a **public** key this build trusts to sign
+licenses and content bundles: an Ed25519 key, or an ML-DSA-65 key where the
+vendor signs with that scheme too (`RS_SIGNATURE_SCHEMES`,
+`docs/adr/0030-crypto-agility.md`). They travel with the code, into the image.
 
 - **With a key here**, these keys are the only trust roots. `RS_VENDOR_PUBLIC_KEY`
   and `RS_TRUST_DEV_VENDOR_KEY` cannot add to or replace them, in any
@@ -25,8 +27,8 @@ which makes the build check what it carries:
 python -m app.offline.trust release-check
 ```
 
-It ends 0 when there is at least one Ed25519 public key here, none of them is
-a private key or the development key, and the signing tools (`api/tools`) are
+It ends 0 when there is at least one public key of a scheme RiftScope verifies
+with here (Ed25519, ML-DSA-65), none of them is a private key or the development key, and the signing tools (`api/tools`) are
 not in the build; otherwise it says which of these does not hold, and the
 build stops. Run from a source checkout it says no: a checkout has no key
 here and has the tools (`docs/adr/0020-release-integrity.md`).

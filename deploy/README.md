@@ -176,10 +176,16 @@ You must set:
   which process holds which key, and how a key is changed, is in
   `docs/guide/install.md`, *Keys*.
 - **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM; two
-  blocks while a key is rotated). The running system verifies every bundle and
-  license against it. It **refuses to start** on a placeholder or on the
-  development key. See **Which key is trusted** below: an image built with the
-  key inside ignores this variable.
+  blocks while a key is rotated, and one more for a key of a second signature
+  scheme). The running system verifies every bundle and license against it. It
+  **refuses to start** on a placeholder or on the development key. See **Which
+  key is trusted** below: an image built with the key inside ignores this
+  variable.
+- **`RS_SIGNATURE_SCHEMES`** — optional; the signature schemes everything the
+  vendor signs must carry here. The default, `ed25519`, is what every release
+  has asked for. See **Which signatures are required** below before changing
+  it: a stricter value refuses what was signed before, the installed license
+  included.
 - **`POSTGRES_PASSWORD`** — the database's password, set when the database is
   first created (`openssl rand -hex 24`). Compose does not start without it;
   see **Database password** below for an install that already has a database.
@@ -341,6 +347,56 @@ full model, the feature matrix and the license format are in
 With no key at all, nothing verifies: no license installs, no bundle imports, and
 RiftScope runs as Community. **System → Licensing & Offline** shows the trusted
 keys and where each comes from.
+
+### Which signatures are required
+
+A signature says which scheme it was made with, and `RS_SIGNATURE_SCHEMES`
+says which schemes a file must be signed with to be taken: a content bundle,
+a definition package, an update, the update catalog, a revocation list, a
+license. RiftScope knows two schemes:
+
+| Name | Algorithm | Provided by |
+|---|---|---|
+| `ed25519` | Ed25519 (RFC 8032) | the `cryptography` library the API is built with |
+| `ml-dsa-65` | ML-DSA-65 (FIPS 204), a post-quantum scheme | the same library |
+
+| `RS_SIGNATURE_SCHEMES` | What is taken |
+|---|---|
+| `ed25519` (the default) | What every release has taken. A file that also carries an ML-DSA-65 signature is taken too; that signature is checked when the installation trusts a key of that scheme, and never counts in place of the Ed25519 one |
+| `ed25519,ml-dsa-65` | Only what carries a valid signature of **each** scheme, by two keys, over the same bytes. Both must hold |
+| `ml-dsa-65` | Only what carries a valid ML-DSA-65 signature |
+
+Before a stricter value is set:
+
+1. The installation must trust a vendor key of each scheme named: a file in
+   `api/vendor-keys/` for a release image, or one more PEM block in
+   `RS_VENDOR_PUBLIC_KEY` for a build from source. `python -m
+   app.offline.hierarchy status`, run in the API container, prints each
+   trusted key with its scheme, the schemes required, and any required
+   scheme no trusted key is of. `GET /api/system/offline` answers the same
+   (`vendor_keys[].scheme`, `signature_schemes`,
+   `signature_schemes_without_key`); the *Licensing & Offline* page does not
+   show these yet.
+2. The vendor must have issued the license, and must issue bundles and
+   packages, signed with each scheme. What was signed with Ed25519 alone is
+   refused from then on, and the message says that the setting is the only
+   reason. The installed license is read again under the new setting: one
+   with fewer signatures stops being valid, and the installation runs as the
+   Community edition until a license with each signature is installed.
+3. A license goes in as a **file**. The pasted license key (`RSK1-…`) has
+   room for one Ed25519 signature and carries no other.
+4. Give the same value to every service that has `RS_VENDOR_PUBLIC_KEY` (the
+   API and, where one runs, the scan worker).
+
+A name RiftScope does not know, or an empty value, stops the API from
+starting, with the name in the message. A file signed with a scheme this
+version does not know is refused whole: upgrade RiftScope before the vendor
+starts signing with a newer scheme. A revocation list that was taken stays in
+force when the setting is made stricter later.
+
+Role keys follow their root: an ML-DSA-65 root endorses ML-DSA-65 role keys,
+an Ed25519 root Ed25519 ones, never one the other
+(`docs/adr/0030-crypto-agility.md`).
 
 ---
 
@@ -629,6 +685,24 @@ Wire the same `KmsSigner` into the two CLIs in place of `LocalSigner.from_pem(..
 to pack bundles and issue licenses straight from the HSM. Export the matching
 **public** key once and ship it as `RS_VENDOR_PUBLIC_KEY`; the verifier
 (`signing.verify`) is pure-crypto and KMS-agnostic.
+
+The tools under `api/tools/` take the key either way (`--key`, or
+`--sign-command` with `--public-key`), of either scheme, and take one key
+per scheme to sign the same file twice:
+
+```bash
+python api/tools/riftbundle.py keygen --scheme ml-dsa-65 --out-dir keys
+python api/tools/riftbundle.py pack --version 2026.12.12 \
+    --key keys/vendor-private.pem --key keys/vendor-ml-dsa-65-private.pem \
+    --nvd nvd-cve.json -o riftscope-2026.12.12.riftbundle
+python api/tools/riftbundle.py verify --pub both-public-keys.pem \
+    --schemes ed25519,ml-dsa-65 riftscope-2026.12.12.riftbundle
+```
+
+A KMS or HSM signs ML-DSA-65 the same way it signs Ed25519 here: the program
+named by `--sign-command` answers with the signature (3,309 bytes, or their
+base64), and the tool checks it against `--public-key` before using it.
+Whether a given KMS or HSM offers ML-DSA-65 is that product's to say.
 
 Operational notes:
 

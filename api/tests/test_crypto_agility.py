@@ -17,10 +17,12 @@ Every key here is made when the test runs. What the roadmap asks to be shown:
 import base64
 import io
 import json
+import pathlib
 import tarfile
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import yaml
 from cryptography.hazmat.primitives.asymmetric import ed448
 
 from app.config import get_settings
@@ -966,3 +968,24 @@ def test_the_status_route_says_which_schemes_are_required_and_each_keys_scheme(
     status = client.get("/api/system/offline").json()
     assert status["signature_schemes"] == [ED, ML]
     assert status["signature_schemes_without_key"] == [ML]
+
+
+def test_the_setting_reaches_every_service_that_is_given_the_vendor_key() -> None:
+    """A service that verifies with ``RS_VENDOR_PUBLIC_KEY`` and never hears
+    of ``RS_SIGNATURE_SCHEMES`` would go on asking for Ed25519 alone."""
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for path in ("compose.yaml", "deploy/docker-compose.coolify.yml"):
+        services = yaml.safe_load((root / path).read_text())["services"]
+        given = [
+            n for n, s in services.items() if "RS_VENDOR_PUBLIC_KEY" in s.get("environment", {})
+        ]
+        assert given, path
+        for name in given:
+            value = str(services[name]["environment"].get("RS_SIGNATURE_SCHEMES"))
+            assert "${RS_SIGNATURE_SCHEMES:-ed25519}" in value, f"{path}: {name}"
+    assert "\nRS_SIGNATURE_SCHEMES=ed25519\n" in (root / ".env.example").read_text()
+    assert "RS_SIGNATURE_SCHEMES" in (root / "deploy" / "offline.env.example").read_text()
+    assert "`RS_SIGNATURE_SCHEMES`" in (root / "deploy" / "README.md").read_text()
+    from app.config import Settings
+
+    assert Settings.model_fields["signature_schemes"].default == "ed25519"

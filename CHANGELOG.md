@@ -30,6 +30,27 @@ built before versions were released is in `README.md`, *Build phases*.
   lists the package as *Standards*, and **About** lists each file read with
   its digest, as a report's list of standards does. Only the standard files
   of that package are read; its YAML definitions are not yet.
+- **Signatures name their scheme, and a second, post-quantum signature can
+  be required.** Everything the vendor signs (content bundles, definition
+  packages, updates, the update catalog, revocation lists, licenses) can now
+  carry more than one signature, each with the name of its scheme: Ed25519
+  as before, and ML-DSA-65 (FIPS 204), both from the `cryptography` library
+  the API is built with. A new setting, `RS_SIGNATURE_SCHEMES`, says which
+  schemes a file must be signed with. Its default, `ed25519`, changes nothing:
+  every bundle, package and license issued so far verifies as it did. Set to
+  `ed25519,ml-dsa-65`, an installation takes only what carries a valid
+  signature of each, and says so plainly when it refuses a file that was
+  signed with one. Read `deploy/README.md`, *Which signatures are required*,
+  before changing it: the installation needs a vendor key of each scheme, a
+  license must then be installed as a file (the pasted license key carries
+  an Ed25519 signature only), and the installed license is held to the new
+  setting too. `GET /api/system/offline` and `python -m app.offline.hierarchy
+  status` list each trusted key's scheme and the schemes required; the
+  *Licensing & Offline* page does not show them yet. The same change makes the readers of encrypted
+  values, backups and evidence digests go by the identifier each already
+  carries: a backup or a stored value written by a later version is refused
+  or left alone with that reason, where it used to be called damaged or not
+  a backup. `docs/adr/0030-crypto-agility.md` has the table of formats.
 - **A deprecation policy, and a register of what is deprecated.**
   `docs/deprecation-policy.md` says what the product promises about its API,
   its settings, the files it writes and reads, the editions of standards it

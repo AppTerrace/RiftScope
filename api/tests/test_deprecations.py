@@ -84,11 +84,18 @@ def test_the_policy_names_each_format_as_the_code_does():
         package.API_VERSION,
         license_format.FORMAT_V2,
         signing.SIGNATURE_FORMAT,
+        signing.SIGNATURE_FORMAT_V2,
         licensekey.REQUEST_FORMAT,
     ):
         assert f"`{name}`" in text, name
     for version in set(export_schema.CURRENT.values()):
         assert f"`meta.schema_version` {version}" in text
+    # The envelope's row names every scheme a signature may say it is of.
+    from app.offline import schemes
+
+    envelope = next(line for line in text.splitlines() if line.startswith("| Signature envelope"))
+    for scheme in schemes.known():
+        assert f"`{scheme}`" in envelope, scheme
 
 
 def test_the_older_ai_mode_name_still_works_while_the_register_lists_it():
