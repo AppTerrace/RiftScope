@@ -309,6 +309,9 @@ NOT_WALKED = {
     # person, for an administrator only, and an administrator opens every
     # project (tests/test_privacy.py holds what the file says to whom).
     "/users/{user_id}/personal-data",
+    # Not a record of any project: a schema file of the release, the same for
+    # every reader (tests/test_report_export_schema.py holds who may read it).
+    "/report-schemas/{name}/{version}",
 }
 
 # Routes that refuse the member too, for a reason other than access (the

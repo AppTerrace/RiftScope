@@ -73,3 +73,22 @@ The Word report was written after the PDF and had fallen behind it. A reader who
 - A finding that has no 3.x rating gets none: a 4.0 vector cannot be turned into a 3.1 one. Whether a rating is 3.0 or 3.1 is read from its vector, not stored; that field comes with the scoring work (roadmap P1-3, also a migration). Row D4b stays partial for this.
 - The tracker export (CSV, XLSX) carries the CVSS 4.0 score and no vector.
 - The Word report was checked by its text in tests. Nobody looked at it in Word.
+
+## Part 5. The JSON export follows a published, versioned schema (D6b)
+
+A program that read a report's JSON export had nothing to go by but a docstring, and `meta.version` was a fixed "0.1" that said nothing about the document's shape.
+
+1. **An export names its schema.** `meta.schema` is `report-export` (the report) or `report-delta-export` (the comparison a delta report writes), and `meta.schema_version` is the version it follows, as MAJOR.MINOR. `meta.version` is now the product's version.
+2. **The schemas are files of the release** (`api/app/reporting/schemas/<name>-<version>.schema.json`, JSON Schema draft 2020-12), served to whoever may read reports: `GET /api/report-schemas` lists them and says which an export is written in now, `GET /api/report-schemas/{name}/{version}` returns one. A name and version are looked up in the list of files, never joined into a path.
+3. **Some objects are closed, the rest are open.** The document, `meta`, `meta.replaces`, `project`, `scope`, a target, a finding, a retest and an entry of `standards` have a closed set of keys, each described. Every other object says what it held when the version was written and may gain keys within a version. Closing everything would have made a new version of every new count in `stats`; closing nothing would have promised a reader nothing.
+4. **The rule a version follows.** A key added to a closed object is a new minor version. A key removed, renamed or changed in type or meaning is a new major version. A schema file that exists is not edited: a new version is a new file beside it, and a test holds each file to its digest.
+5. **The suite keeps the promise.** The tests' `conftest` holds every JSON export any test writes to the schema it names (`api/tests/export_check.py`), so a new key in a finding fails the test that produced it until the schema has a new version. A test tampers with a real export a dozen ways and expects each to be refused.
+6. **The document that describes the export is written from the schema** (`docs/report-export.md`; `python -m app.reporting.export_schema <name> <version>` prints its tables), and a test holds the two together.
+
+### What part 5 does not do
+
+- The types inside the open objects were read from the exports the test suite writes and from the code. Nothing proves that no real export has a value of another type there. A refused export is a defect to report.
+- The product does not validate an export when it writes one: `jsonschema` is a dependency of the tests only.
+- `meta.tool` names the product, also in a report delivered under a firm's own name (as the SARIF driver does, part 1).
+- The tracker's CSV and XLSX, and the issue-tracker exports, have no schema.
+- The schema's `$id` is its file name, not an address on the internet: there is no public place it is published at.

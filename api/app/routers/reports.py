@@ -17,7 +17,7 @@ from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
 from app.models import Project, Report, Target, User
 from app.rbac import Permission, has_permission
-from app.reporting import audit_pack, freshness, manifest
+from app.reporting import audit_pack, export_schema, freshness, manifest
 from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
@@ -68,6 +68,39 @@ def _covers(scope_targets: list[dict] | None, targets: list[Target] | None) -> b
     if targets is None:
         return False  # a narrowed base says nothing about the other targets
     return {str(t.id) for t in targets} <= {str(s.get("id")) for s in scope_targets}
+
+
+@router.get("/report-schemas")
+def report_schemas(_user: Reader) -> list[dict[str, object]]:
+    """The schemas of the JSON exports this release writes, each in every
+    version it carries, and which version an export is written in now
+    (app/reporting/export_schema.py)."""
+    return [
+        {
+            "name": name,
+            "version": version,
+            "current": export_schema.CURRENT.get(name) == version,
+            "href": f"/api/report-schemas/{name}/{version}",
+        }
+        for name, version in export_schema.available()
+    ]
+
+
+@router.get("/report-schemas/{name}/{version}")
+def report_schema(name: str, version: str, _user: Reader) -> Response:
+    """One schema, as a JSON Schema document: what a report's JSON export
+    carries, key by key."""
+    try:
+        body = export_schema.read(name, version)
+    except KeyError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such schema") from None
+    return Response(
+        content=body,
+        media_type="application/schema+json",
+        headers={
+            "Content-Disposition": f'inline; filename="{export_schema.filename(name, version)}"'
+        },
+    )
 
 
 @router.get("/reports", response_model=list[ReportOut])

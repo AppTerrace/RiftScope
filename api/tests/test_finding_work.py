@@ -833,8 +833,9 @@ def test_a_report_prints_so_many_figures_and_lists_the_rest(
     assert "shot-2.png" in page and "Attached files" in page
     # The JSON export names every file and carries no picture.
     from app.reporting.machine import json_bytes
+    from tests.export_check import whole
 
-    exported = json.loads(json_bytes(data))
+    exported = json.loads(json_bytes(whole(data)))
     assert [a["filename"] for a in exported["findings"][0]["attachments"]] == [
         "shot-0.png",
         "shot-1.png",

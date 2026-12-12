@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from app import (
+    APP_VERSION,
     compliance,
     evidence_integrity,
     mappings,
@@ -1334,7 +1335,9 @@ def build_dataset(
     data: dict = {
         "meta": {
             "tool": "RiftScope",
-            "version": "0.1",
+            # The product's version (the shape of a JSON export has its own:
+            # app/reporting/export_schema.py).
+            "version": APP_VERSION,
             "lang": lang,
             "generated_at": datetime.now(UTC).isoformat(),
             "generated_by": generated_by.name or generated_by.email,

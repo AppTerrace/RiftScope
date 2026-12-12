@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from app import sarif
+from app.reporting import export_schema
 
 # SARIF result level by qualitative severity.
 _SARIF_LEVEL = sarif.LEVELS
@@ -46,7 +47,11 @@ def json_bytes(dataset: dict) -> bytes:
     standard and version the report used; each finding lists its own under
     ``mappings``). Pictures are left out: a
     screenshot and the firm's logo are said to exist, with their type and
-    size, and are in the PDF and Word reports."""
+    size, and are in the PDF and Word reports.
+
+    The document's schema is published with it
+    (app/reporting/schemas/report-export-<version>.schema.json), and ``meta``
+    says which version it follows."""
     lean = dict(dataset)
     for key in ("findings", "not_observed", "leads"):
         if isinstance(lean.get(key), list):
@@ -55,7 +60,23 @@ def json_bytes(dataset: dict) -> bytes:
     if isinstance(identity, dict) and identity.get("logo"):
         logo = {k: v for k, v in identity["logo"].items() if k != "data"}
         lean["identity"] = {**identity, "logo": logo}
+    # Which schema the document follows, and in which version
+    # (app/reporting/export_schema.py).
+    lean["meta"] = export_schema.stamp(lean.get("meta") or {})
     return json.dumps(lean, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def delta_json_bytes(meta: dict, project: dict, base: dict | None, delta: dict | None) -> bytes:
+    """A comparison with an earlier report as one JSON document: what changed
+    since ``base``, each group a list of findings as the report's own export
+    describes them."""
+    payload = {
+        "meta": export_schema.stamp(meta, export_schema.DELTA),
+        "project": project,
+        "base": base,
+        "delta": delta,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
 
 
 def _rule_id(f: dict) -> str:

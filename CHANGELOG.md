@@ -7,6 +7,15 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **The JSON export of a report has a published schema.** A report
+  generated as JSON now says which schema it follows and in which version
+  (`meta.schema`, `meta.schema_version`), and the schemas come with the
+  release and are served to anyone who may read reports
+  (`GET /api/report-schemas`). `docs/report-export.md` says what every key
+  holds, how a version changes and how to check a document. If you read
+  the export with a program: `meta.version` used to be a fixed "0.1" and
+  is now the product's version; `meta` gained the two keys above; nothing
+  else moved (`docs/adr/0022-report-exports.md`, part 5).
 - **The Word report has the sections the PDF has.** The technical report
   in Word now also carries the findings not observed again, the
   definitions of severity, priority and status, the table of controls

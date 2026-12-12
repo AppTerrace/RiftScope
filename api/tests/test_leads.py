@@ -20,6 +20,7 @@ from app.reporting import docx_report, machine, tracker
 from app.reporting import html as html_r
 from app.reporting.dataset import build_dataset
 from app.reporting.i18n import closure_summary
+from tests import export_check
 
 
 def _finding(db, target, title: str, confidence=Confidence.MEDIUM, **over) -> Finding:
@@ -137,7 +138,7 @@ def test_a_report_carries_what_is_established_and_lists_the_leads_apart(
     assert {row[1] for row in rows[1:]} == in_body
     # The JSON export carries them under their own name; SARIF as results to
     # be reviewed, which fail no build.
-    exported = json.loads(machine.json_bytes(data))
+    exported = json.loads(machine.json_bytes(export_check.whole(data)))
     assert len(exported["findings"]) == 3 and len(exported["leads"]) == 2
     results = json.loads(machine.sarif_bytes(data))["runs"][0]["results"]
     assert [(r.get("kind"), r["level"]) for r in results] == [

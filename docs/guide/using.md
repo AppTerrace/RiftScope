@@ -592,6 +592,15 @@ the two claim words before the report is released. A report a client viewer
 generates does not name who retested. The JSON export has the same records
 under each finding (`retests`).
 
+**The JSON export has a published schema.** A report generated as JSON says
+which schema it follows and in which version (`meta.schema`,
+`meta.schema_version`). The schemas are JSON Schema files that come with the
+release and that the installation serves to anyone who may read reports
+(`GET /api/report-schemas`). What every key holds, how a version changes (a
+key added is a minor version, a key removed or changed a major one) and how
+to check a document against its schema are in `docs/report-export.md`. The
+comparison a delta report writes has a schema of its own.
+
 **The standards and versions a report used.** A finding is mapped to the
 OWASP Top 10 of 2021 and of 2025, to the API Security Top 10 of 2023 on a
 target that is an API, and to the controls a person approved for it. Each

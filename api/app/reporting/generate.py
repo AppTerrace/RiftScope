@@ -4,7 +4,6 @@ single-source dataset."""
 from __future__ import annotations
 
 import io
-import json
 import re
 from dataclasses import dataclass
 from html import escape
@@ -218,13 +217,7 @@ def generate(
 
     if fmt == ReportFormat.JSON:
         if kind == ReportKind.DELTA:
-            payload = {
-                "meta": data["meta"],
-                "project": data["project"],
-                "base": base_meta,
-                "delta": delta_result,
-            }
-            body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+            body = machine.delta_json_bytes(data["meta"], data["project"], base_meta, delta_result)
         else:
             # The JSON export alone carries the project's retest rounds, each
             # as its own page gives it (app/retest_view.py).

@@ -133,6 +133,29 @@ def _clean() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _exports_follow_their_schema(monkeypatch) -> None:
+    """Every JSON export a test writes is held to the schema it names
+    (tests/export_check.py): the schema is a promise to whoever reads the
+    export with a program, and the suite is where it is kept."""
+    from app.reporting import machine
+    from tests import export_check
+
+    def held(make):
+        def made(*args, **kwargs):
+            body = make(*args, **kwargs)
+            found = export_check.problems(body)
+            assert not found, "the JSON export does not follow its schema:\n" + "\n".join(
+                found[:12]
+            )
+            return body
+
+        return made
+
+    monkeypatch.setattr(machine, "json_bytes", held(machine.json_bytes))
+    monkeypatch.setattr(machine, "delta_json_bytes", held(machine.delta_json_bytes))
+
+
+@pytest.fixture(autouse=True)
 def _enterprise_when_unlicensed(request, monkeypatch) -> None:
     """Most tests exercise features, not licensing, so an install without a
     license runs as Enterprise here. A test that takes the ``community`` fixture
