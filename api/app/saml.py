@@ -217,7 +217,7 @@ def issue_state(response: Response, request_id: str) -> None:
         }
     )
     response.set_cookie(
-        STATE_COOKIE,
+        settings.cookie_name(STATE_COOKIE),
         token,
         max_age=STATE_MINUTES * 60,
         httponly=True,
@@ -225,12 +225,12 @@ def issue_state(response: Response, request_id: str) -> None:
         # The provider posts from its own site: only a SameSite=None cookie
         # comes along, and browsers keep one only when it is Secure.
         samesite="none" if settings.secure_cookies else "lax",
-        path=STATE_PATH,
+        path=settings.cookie_path(STATE_PATH),
     )
 
 
 def read_state(request: Request) -> str | None:
-    token = request.cookies.get(STATE_COOKIE)
+    token = request.cookies.get(get_settings().cookie_name(STATE_COOKIE))
     if not token or len(token) > 2000:
         return None
     try:
@@ -248,8 +248,8 @@ def read_state(request: Request) -> str | None:
 def clear_state(response: Response) -> None:
     settings = get_settings()
     response.delete_cookie(
-        STATE_COOKIE,
-        path=STATE_PATH,
+        settings.cookie_name(STATE_COOKIE),
+        path=settings.cookie_path(STATE_PATH),
         secure=settings.secure_cookies,
         httponly=True,
         samesite="none" if settings.secure_cookies else "lax",

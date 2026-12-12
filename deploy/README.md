@@ -192,7 +192,11 @@ You must set:
 - **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
-  `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
+  `false` only to overrule that. Where they are Secure their names begin
+  `__Host-` (`__Host-rs_session`): a browser keeps such a cookie only from
+  an https page, for this host name alone, so another host of the same
+  domain cannot plant one. On plain http the name stays `rs_session`, and
+  nothing protects the cookie in transit. A placeholder or short `RS_ADMIN_PASSWORD` is
   not used, and no password is generated into the log: the api's log then
   says that there is no administrator yet, and §4 says how to create one.
 

@@ -455,7 +455,10 @@ docker compose -f compose.yaml -f deploy/docker-compose.tls.yml up -d
   the API, the scanner and the callback listener check its certificate
   against the authority `make-certs.sh` made (`sslmode=verify-full`).
 - Set `RS_PUBLIC_URL` to the `https://` address: session cookies are then
-  marked Secure.
+  marked Secure and named with the `__Host-` prefix (`__Host-rs_session`),
+  which a browser keeps only from an https page and for this host name
+  alone. A session that was open before the upgrade is still read under its
+  old name until it ends.
 - Certificates from `make-certs.sh` last 397 days. Run it again to renew
   (the authority is kept, for ten years) and restart `db` and `web`.
 

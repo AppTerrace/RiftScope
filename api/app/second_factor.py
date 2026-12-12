@@ -44,6 +44,8 @@ from app import crypto, keys, totp
 from app.config import get_settings
 from app.models import RecoveryCode, User
 
+# Set as ``__Host-rs_second_step`` with ``Path=/`` over https (app/config.py,
+# ``cookie_name``).
 PENDING_COOKIE = "rs_second_step"
 PENDING_MINUTES = 5
 # Only the sign-in routes need the note.
@@ -273,20 +275,20 @@ def issue_pending(
         claims["link"] = link
     token = keys.sign_note(claims)
     response.set_cookie(
-        PENDING_COOKIE,
+        settings.cookie_name(PENDING_COOKIE),
         token,
         max_age=PENDING_MINUTES * 60,
         httponly=True,
         secure=settings.secure_cookies,
         samesite="lax",
-        path=PENDING_PATH,
+        path=settings.cookie_path(PENDING_PATH),
     )
 
 
 def read_pending(request: Request) -> Pending | None:
     from app.federation import valid_note
 
-    token = request.cookies.get(PENDING_COOKIE)
+    token = request.cookies.get(get_settings().cookie_name(PENDING_COOKIE))
     if not token or len(token) > 4000:
         return None
     try:
@@ -309,7 +311,14 @@ def read_pending(request: Request) -> Pending | None:
 
 
 def clear_pending(response: Response) -> None:
-    response.delete_cookie(PENDING_COOKIE, path=PENDING_PATH)
+    settings = get_settings()
+    response.delete_cookie(
+        settings.cookie_name(PENDING_COOKIE),
+        path=settings.cookie_path(PENDING_PATH),
+        secure=settings.secure_cookies,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 # ── From the server's shell ─────────────────────────────────────────────────

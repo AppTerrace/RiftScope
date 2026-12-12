@@ -23,7 +23,7 @@ from app.schemas import (
 )
 from app.security import decode_session_token, hash_password, verify_password
 from app.serializers import me_out
-from app.sessions import clear_session, issue_session
+from app.sessions import clear_session, issue_session, session_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 log = logging.getLogger("riftscope.auth")
@@ -339,7 +339,7 @@ def logout(request: Request, response: Response, db: DbSession) -> None:
     user's session version revokes it; that signs the user out on their other
     devices too, which is the safe reading of "sign out".
     """
-    token = request.cookies.get(get_settings().session_cookie)
+    token = session_token(request)
     decoded = decode_session_token(token) if token else None
     if decoded is not None:
         user_id, version = decoded

@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app import api_tokens, second_factor
+from app import api_tokens, second_factor, sessions
 from app.config import get_settings
 from app.db import get_db
 from app.models import User
@@ -35,7 +35,7 @@ def get_signed_in_user(request: Request, db: DbSession) -> User:
     if bearer is not None:
         return api_tokens.authenticate(request, db, bearer)
 
-    token = request.cookies.get(get_settings().session_cookie)
+    token = sessions.session_token(request)
     decoded = decode_session_token(token) if token else None
     if decoded is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
@@ -140,7 +140,7 @@ def require_recent_sign_in(request: Request, user: CurrentUser) -> None:
             status.HTTP_403_FORBIDDEN,
             "This action needs a signed-in person: API tokens cannot approve or grant",
         )
-    token = request.cookies.get(get_settings().session_cookie)
+    token = sessions.session_token(request)
     issued = session_issued_at(token) if token else None
     window = timedelta(minutes=get_settings().step_up_minutes)
     if issued is not None and datetime.now(UTC) - issued <= window:

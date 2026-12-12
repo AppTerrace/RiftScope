@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import APP_VERSION, deprecations, keys
+from app import APP_VERSION, deprecations, keys, sessions
 from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
@@ -150,10 +150,8 @@ def create_app() -> FastAPI:
         # The header guards the ambient cookie. A request that authenticates with an
         # API token in the Authorization header and carries no session cookie has
         # no ambient credential a foreign page could ride on, so it is exempt.
-        token_only = (
-            token_auth.bearer_token(request) is not None
-            and settings.session_cookie not in request.cookies
-        )
+        has_token = token_auth.bearer_token(request) is not None
+        token_only = has_token and not sessions.has_session_cookie(request)
         if (
             request.method not in SAFE_METHODS
             and request.headers.get(CSRF_HEADER) != "1"
@@ -183,7 +181,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
-        session_cookie="rs_oidc",
+        session_cookie=settings.cookie_name("rs_oidc"),
         max_age=600,
         same_site="lax",
         https_only=settings.secure_cookies,

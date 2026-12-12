@@ -603,6 +603,21 @@ class Settings(BaseSettings):
     def secure_cookies(self) -> bool:
         return bool(self.cookie_secure)
 
+    def cookie_name(self, base: str) -> str:
+        """The name a cookie is set under. Where cookies are ``Secure`` (the
+        address is https) it carries the ``__Host-`` prefix: a browser keeps
+        such a cookie only when a secure page set it, with ``Path=/`` and no
+        ``Domain``, so neither another host of the same domain nor a
+        plain-http page can plant one or overwrite ours. Over plain http a
+        browser refuses the prefix, so there the name stays as it is."""
+        return f"__Host-{base}" if self.secure_cookies else base
+
+    def cookie_path(self, narrow: str) -> str:
+        """The path a short-lived cookie is set for: the routes that read it,
+        or ``/`` where the name has the ``__Host-`` prefix, which a browser
+        accepts with no other path."""
+        return "/" if self.secure_cookies else narrow
+
     @property
     def secret_key_problem(self) -> str | None:
         """Why the session-signing key cannot be used here (None = it can).

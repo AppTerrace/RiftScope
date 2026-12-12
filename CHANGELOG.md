@@ -2263,6 +2263,19 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **Cookies are named with the `__Host-` prefix where the installation is
+  on https.** The session cookie is `__Host-rs_session`, and the three
+  short-lived cookies of a sign-in (the note between the two steps, the
+  OpenID Connect request, the SAML request) are named the same way. A
+  browser keeps such a cookie only when an https page set it, for this host
+  name alone and with `Path=/`, so another host of the same domain, or a
+  plain-http page, cannot plant or overwrite one. Nobody is signed out: a
+  session from before the upgrade is still read under the old name
+  (`rs_session`) until it ends, and the next sign-in replaces it. A sign-in
+  that was half-way through its second step or at the identity provider
+  during the upgrade starts again. On plain http nothing changes. A script
+  that sent the cookie by name to an https installation must send the new
+  name, or better, an API token.
 - **Failed sign-ins are limited for each client, not only for each
   account.** After 30 failed sign-ins from one address in 15 minutes
   (`RS_SIGN_IN_CLIENT_FAILURES`, `RS_SIGN_IN_CLIENT_WINDOW_MINUTES`) that
