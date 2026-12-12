@@ -153,6 +153,8 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "auth.logout":
       return did("signed out");
     case "auth.login_failed":
+      if (d.reason === "temporary_password_expired")
+        return { who: e.entity_name || who, did: ["could not sign in: the temporary password had expired"] };
       return { who: str(d.email) || e.entity_name || who, did: ["could not sign in: wrong password"] };
     case "auth.client_throttled":
       return {
@@ -225,6 +227,8 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
         d.class === "backup" ? "" : thing,
       );
     case "user.password_reset":
+      if (d.via === "command_line")
+        return { who: "Someone at the server's shell", did: ["made a new temporary password for ", ...thing] };
       return did("reset the password of ", thing, d.unlocked ? " and lifted its lock" : "");
     case "api_token.create":
       return did("created an API token");

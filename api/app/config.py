@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     # installed; every file in it is used. Empty or absent: the shipped list
     # and the pattern checks alone. Nothing is fetched.
     password_list_dir: str = ""
+    # A password someone else made for an account (the first administrator's,
+    # one an administrator typed or reset) is refused at sign-in when it was
+    # not used within this many hours (app/temporary_passwords.py).
+    temporary_password_hours: int = Field(default=72, ge=1, le=24 * 90)
     max_failed_logins: int = 10
     lockout_minutes: int = 15
     # Failed sign-ins from one client address (whatever accounts they named,

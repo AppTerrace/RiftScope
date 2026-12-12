@@ -2263,6 +2263,19 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A password someone else made for an account expires.** The first
+  administrator's password, one an administrator typed for a new account
+  and one from *Reset password* already had to be changed at the first
+  sign-in. They are now also refused when that first sign-in does not
+  happen within 72 hours (`RS_TEMPORARY_PASSWORD_HOURS`): the answer says
+  that the password was temporary and has expired, and an administrator
+  makes a new one. **On upgrade:** an account that was given a password
+  more than 72 hours ago and never signed in with it is refused from the
+  first start of this version, until its password is reset. Where that is
+  the only administrator, `docker compose exec api python -m app.seed
+  temporary-password <email>` prints a new temporary password once, from
+  the server's shell. A password its owner chose is never refused for its
+  age.
 - **Some passwords are now refused when they are chosen.** Until now a
   password was checked for length only (12 characters). Changing a
   password, typing one for a new account, and `RS_ADMIN_PASSWORD` at the

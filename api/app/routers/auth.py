@@ -4,7 +4,15 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import case, func, or_, select, update
 
-from app import audit, federation, password_policy, second_factor, sign_in_throttle, totp
+from app import (
+    audit,
+    federation,
+    password_policy,
+    second_factor,
+    sign_in_throttle,
+    temporary_passwords,
+    totp,
+)
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession, EnrolledUser, HumanOnly, SignedInUser, client_ip
 from app.models import User
@@ -210,6 +218,20 @@ def login(
     if not user.is_active:
         _note_refused_login(db, user, ip)
         raise invalid
+    if temporary_passwords.expired(db, user, now):
+        # The password was right, so saying why gives nothing away to anyone
+        # who does not hold it; and it cannot be used either way.
+        audit.record(
+            db,
+            action="auth.login_failed",
+            entity_type="user",
+            entity_id=user.id,
+            ip=ip,
+            details={"during": "login", "reason": "temporary_password_expired"},
+        )
+        db.commit()
+        _count_for_client(db, ip)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, temporary_passwords.EXPIRED)
 
     if second_factor.enrolled(user):
         # The password was right; the code is still to come. The count of

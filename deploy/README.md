@@ -239,8 +239,10 @@ The api container applies migrations, seeds the resolution library, then
 serves. Reach the UI at `RS_PUBLIC_URL` (default `http://localhost:8080`).
 
 The first administrator is created from `RS_ADMIN_PASSWORD` when it holds a
-usable password (12 characters at least, not a placeholder): remove the
-setting again afterwards, and change the password after signing in. Without
+usable password (12 characters at least, not a placeholder or a common
+password): remove the setting again afterwards. You are asked for a
+password of your own at the first sign-in, which has to be within 72 hours
+(`RS_TEMPORARY_PASSWORD_HOURS`; `docs/guide/install.md`, *Passwords*). Without
 one, create the account by hand. The password is generated, shown once on
 your terminal and written nowhere, the log included:
 
@@ -778,10 +780,12 @@ what holds each:
 | Personal API token (`Authorization: Bearer rs_…`) | A token of 256 random bits that a signed-in person made, shown once, kept as a hash, with an end date | Too long to guess; read-only unless made otherwise; refused on every route that needs a person |
 | Agent endpoint (`/api/mcp`) | A personal API token, and the switch on *Admin → Agent access* | The same token; a limit of calls a minute for each token |
 | Scan worker, callback listener | No sign-in to the API: each reaches the database with a role and password of its own | The database's own sign-in; not reachable from outside the stack |
-| The server's shell (`docker compose exec api python -m app.seed first-admin`, `python -m app.second_factor reset`) | A shell on the host | Whoever can run Docker on the host owns the installation; resetting a factor this way is written to the audit log |
+| The server's shell (`docker compose exec api python -m app.seed first-admin`, `python -m app.seed temporary-password`, `python -m app.second_factor reset`) | A shell on the host | Whoever can run Docker on the host owns the installation; a new temporary password and a reset factor made this way are written to the audit log |
 
 There is no self-service "forgot my password": an administrator sets a new
-one (*Admin → Users*), and the person must change it at the first sign-in.
+one (*Admin → Users*). It is temporary: the person must change it at the
+first sign-in, and it is refused when it was not used within
+`RS_TEMPORARY_PASSWORD_HOURS` (default `72`).
 
 - **`RS_REQUIRE_SECOND_FACTOR=true`** — every account that has a password
   must set one up before it can do anything else. Accounts that sign in only

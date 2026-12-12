@@ -146,6 +146,18 @@ describe("auditSentence", () => {
     expect(
       sentenceText(
         auditSentence(
+          entry({ ...nobody, action: "auth.login_failed", entity_name: "Tom Reyes", details: { during: "login", reason: "temporary_password_expired" } }),
+        ),
+      ),
+    ).toBe("Tom Reyes could not sign in: the temporary password had expired");
+    expect(
+      sentenceText(
+        auditSentence(entry({ ...nobody, action: "user.password_reset", entity_id: "u2", entity_name: "Tom Reyes", details: { via: "command_line" } })),
+      ),
+    ).toBe("Someone at the server's shell made a new temporary password for Tom Reyes");
+    expect(
+      sentenceText(
+        auditSentence(
           entry({ ...nobody, action: "auth.client_throttled", entity_type: "client", details: { failures: 30, window_minutes: 15 } }),
         ),
       ),

@@ -3596,6 +3596,8 @@ class PasswordResetOut(BaseModel):
     stored only as a hash; the person's sessions were ended."""
 
     password: str
+    # It is temporary: refused at sign-in when not used within this many hours.
+    valid_hours: int = 0
 
 
 class AboutEngineOut(BaseModel):

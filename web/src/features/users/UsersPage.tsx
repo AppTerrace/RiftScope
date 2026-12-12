@@ -833,14 +833,16 @@ function OrganizationForm({ user, onSubmit }: { user: UserRow; onSubmit: (organi
 function ResetPasswordForm({ user }: { user: UserRow }) {
   const qc = useQueryClient();
   const reset = useMutation({
-    mutationFn: () => api.post<{ password: string }>(`/users/${user.id}/reset-password`),
+    mutationFn: () => api.post<{ password: string; valid_hours?: number }>(`/users/${user.id}/reset-password`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
   if (reset.data) {
     return (
       <DialogContent
         title={`New password for ${nameOf(user)}`}
-        description="Shown this once. Pass it on through a channel only they read; their sessions have ended. They are asked for a password of their own at the next sign-in."
+        description={`Shown this once. Pass it on through a channel only they read; their sessions have ended. They are asked for a password of their own at the next sign-in${
+          reset.data.valid_hours ? `, and this one stops working after ${reset.data.valid_hours} hours` : ""
+        }.`}
         footer={
           <DialogClose asChild>
             <Button size="sm" variant="primary">
@@ -926,7 +928,7 @@ function CreateUserDialog({ ent }: { ent: EntitlementsView }) {
         description: [
           u.organization_name && `They see ${u.organization_name} only.`,
           u.has_password
-            ? "Share the password through a secure channel. They choose their own at the first sign-in."
+            ? "Share the password through a secure channel. It is temporary: they choose their own at the first sign-in, and it expires if they do not sign in soon."
             : "They'll sign in with SSO.",
         ]
           .filter(Boolean)

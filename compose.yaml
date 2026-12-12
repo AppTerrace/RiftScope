@@ -90,6 +90,9 @@ services:
       # installation whose .env has no such line requires it of none.
       RS_SECOND_FACTOR_ROLES: ${RS_SECOND_FACTOR_ROLES:-}
       RS_STEP_UP_MINUTES: ${RS_STEP_UP_MINUTES:-10}
+      # A password someone else made for an account is refused when it was not
+      # used within this many hours.
+      RS_TEMPORARY_PASSWORD_HOURS: ${RS_TEMPORARY_PASSWORD_HOURS:-72}
       # Failed sign-ins from one client address before it is held; 0 switches
       # the limit off (deploy/README.md, Sign-in).
       RS_SIGN_IN_CLIENT_FAILURES: ${RS_SIGN_IN_CLIENT_FAILURES:-30}

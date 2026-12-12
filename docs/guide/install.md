@@ -85,7 +85,10 @@ the installation's own machine (`deploy/README.md`).
    created with that password when the stack started: remove the setting
    from `.env` again. That password, too, is changed at the first sign-in.)
    The same holds for every account an administrator gives a password to,
-   and after **Reset password**: the person chooses their own first.
+   and after **Reset password**: the person chooses their own first. Such
+   a password is temporary: sign in within 72 hours
+   (`RS_TEMPORARY_PASSWORD_HOURS`), or it is refused and a new one has to
+   be made ([Passwords](#passwords)).
 
 ## Check the installation
 
@@ -377,9 +380,26 @@ encrypted under.
 
 A password is at least 12 characters and at most 1024. Any character may be
 in it, spaces and other scripts too, and nothing asks for a digit, a capital
-or a sign. Nobody is made to change a password because time has passed; a
-password that someone else chose for an account (an administrator's, the
-first administrator's) is changed at the first sign-in.
+or a sign. Nobody is made to change a password because time has passed.
+
+**A password someone else made is temporary.** The first administrator's,
+one an administrator typed for a new account, and one from **Reset
+password** are known to two people, or stand in a file or on a screen. The
+account's owner is asked for a password of their own at the first sign-in,
+and can do nothing else until then. If they do not sign in within
+**`RS_TEMPORARY_PASSWORD_HOURS`** (default `72`, from 1 to 2160), the
+password is refused with "That password was a temporary one and has
+expired", and an administrator makes a new one under **Admin → Users** →
+*Reset password*. A password its owner chose is never refused for its age.
+For an account nobody can reset in the application (the only administrator
+let the first password expire, or forgot theirs), from the server's shell:
+
+```bash
+docker compose exec api python -m app.seed temporary-password <email>
+```
+
+It prints a new temporary password once, ends that account's sessions and
+is written to the audit log.
 
 When a password is chosen (someone changes their own, an administrator types
 one for a new account, `RS_ADMIN_PASSWORD` at the first start) it is refused
@@ -759,6 +779,7 @@ attach them.
 | A scan's checks end *Incomplete* or *Not available* | **Admin → System check**; then the ⓘ beside the check on the scan's page (administrators only), which shows what the run recorded. |
 | Approved scans stay *Queued* | The scanner is not running: `docker compose ps worker`, `docker compose logs worker`. |
 | Nobody can sign in after a restart | `docker compose logs api`: the API refuses to start on a placeholder `RS_SECRET_KEY`. |
+| The only administrator cannot sign in: the password is forgotten, or the first one expired | `docker compose exec api python -m app.seed temporary-password <email>` prints a new temporary password once ([Passwords](#passwords)). |
 | Someone lost the phone with their codes | They sign in with a recovery code; without one, **Admin → Users** → *Reset second factor*. The last administrator: `docker compose exec api python -m app.second_factor reset <email>`. |
 | Every authenticator app's codes are refused | The data key changed since the factors were set up, and the earlier one is not listed (`RS_DATA_KEY_PREVIOUS`; *Keys*). The system check's *Keys* line says how many stored secrets cannot be read. Recovery codes still work; list the earlier key, or reset the factors. |
 | The scanner does not start after an upgrade | `docker compose logs worker`: it names the setting it lacks (`RS_DATA_KEY`, or `RS_OAST_KEY` where callbacks are on). If it cannot sign in to the database, the API has not made its account yet: `docker compose logs api`, the lines after the migrations. |

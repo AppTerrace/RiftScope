@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, password_policy, second_factor
+from app import audit, entitlements, password_policy, second_factor, temporary_passwords
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
@@ -267,7 +267,7 @@ def reset_password(
         details={"unlocked": was_locked},
     )
     db.commit()
-    return PasswordResetOut(password=password)
+    return PasswordResetOut(password=password, valid_hours=temporary_passwords.valid_hours())
 
 
 @router.post(
