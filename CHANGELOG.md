@@ -7,6 +7,23 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+
+- **A deprecation policy, and a register of what is deprecated.**
+  `docs/deprecation-policy.md` says what the product promises about its API,
+  its settings, the files it writes and reads, the editions of standards it
+  maps to and the engines it runs: nothing a customer relies on is removed,
+  renamed or changed in meaning without an entry under *Deprecated* here, an
+  entry in the register (`api/app/deprecations.yaml`) and at least 180 days
+  after the release that said so; a vulnerability is the one exception. A
+  route of the API that is deprecated says so in its response (the
+  `Deprecation` and `Sunset` header fields of RFC 9745 and RFC 8594) and
+  answers as before. No route is deprecated in this release.
+- **A standards watch.** `docs/standards-watch.md` lists every standard,
+  list and feed the product maps to, with the edition in use, the file
+  written from it, the publisher's page to read and the day a person last
+  read it; what is changed in the repository when one moves; and a review
+  every quarter through 2029. `tools/standards_watch.py` lists the rows a
+  review has not reached. It fetches nothing and is not part of the gate.
 - **A model call's record says which prompt asked, and a proposal keeps
   what the model was sent.** Every role that asks a model now has a prompt
   version (`api/app/ai/prompt_versions.yaml`), and a test fails when a
@@ -741,6 +758,15 @@ built before versions were released is in `README.md`, *Build phases*.
   acknowledge a report and the support period are still to be set by
   AppTerrace. How RiftScope is developed and what it is protected
   against are written in `docs/security/`.
+
+### Deprecated
+
+- **The hosted AI mode's older name** (`ai-mode-older-name` in the register
+  of deprecations). `RS_AI_MODE`, a saved setting and the settings API still
+  read the name the mode had before this release, and it means the same;
+  use `hosted`. Nothing is removed in this release. Under the deprecation
+  policy the older name is read for at least 180 days after this release is
+  out (`docs/deprecation-policy.md`, `api/app/deprecations.yaml`).
 
 ### Changed
 - **The hosted AI mode is called `hosted`, and model names are data.** The

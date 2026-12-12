@@ -206,3 +206,4 @@ Every confirmed vulnerability in RiftScope's own code, and every vulnerable comp
 | Sign-off of each design review | `design-reviews.md` |
 | Acceptance of each residual risk | `threat-model.md`, section 6 |
 | Branch protection on `main`, and GitHub running jobs at all | Matrix rows PS.1, CI-0 |
+| Who does the quarterly standards review; confirmation or change of the notice period of 180 days | `docs/standards-watch.md`; `docs/deprecation-policy.md`, section 1 |

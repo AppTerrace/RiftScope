@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import APP_VERSION, keys
+from app import APP_VERSION, deprecations, keys
 from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
@@ -165,6 +165,13 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Cache-Control", "no-store")
+        # A route the register lists as deprecated says so to its caller
+        # (docs/deprecation-policy.md); it answers as it did before.
+        route = request.scope.get("route")
+        for name, value in deprecations.headers_for(
+            request.method, getattr(route, "path", None)
+        ).items():
+            response.headers.setdefault(name, value)
         if settings.secure_cookies:
             # The public address is https: say so to the browser, for an API
             # reached without the shipped web server in front (which sends

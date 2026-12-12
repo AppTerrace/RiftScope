@@ -1,0 +1,32 @@
+# What RiftScope still accepts or answers and has said it will one day stop.
+# The rules are in docs/deprecation-policy.md; api/tests/test_deprecations.py
+# holds this file to them.
+#
+# An entry:
+#   id                   a short name, never reused
+#   kind                 route | field | configuration | format | edition
+#   what                 one sentence a customer can act on
+#   replacement          what to use in its place
+#   announced            the day it was written into CHANGELOG.md
+#   released             the day of the release that carried the announcement,
+#                        or null while that release is not out
+#   not_removed_before   a day at least 180 days after `released`, or null
+#                        while `released` is null. Removal is never implied by
+#                        the day passing: it is a later, separate change.
+#   still_works_in       the code that keeps the older form working
+#   for a route also:    method, path (as the API description gives it)
+apiVersion: defs.riftscope/v1
+kind: Deprecations
+notice_days: 180
+entries:
+  - id: ai-mode-older-name
+    kind: configuration
+    what: >-
+      The hosted AI mode was first named after its first backend. That name
+      is still read in RS_AI_MODE, in a saved setting and in the settings
+      API, and means the same.
+    replacement: "The mode name `hosted`."
+    announced: 2026-12-12
+    released: null
+    not_removed_before: null
+    still_works_in: api/app/ai/providers/base.py
