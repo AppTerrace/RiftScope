@@ -104,4 +104,6 @@ far.
 
 `docs/security/secure-development.md` holds the requirements for how it is
 built, changed and released and what checks each; `docs/security/threat-model.md`
-what it is protected against and what is still open.
+what it is protected against and what is still open. `docs/security/key-management.md`
+lists every key and secret, where it lives and how it is replaced, and
+`docs/security/crypto-inventory.md` every algorithm and what it protects.

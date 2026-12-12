@@ -299,6 +299,15 @@ built before versions were released is in `README.md`, *Build phases*.
   secrets on the way to a model, which is then not shown the name it has
   to give to propose such a family; that is described in the document
   and not yet changed.
+- **Every key and every algorithm, written down.**
+  `docs/security/key-management.md` lists each key and secret of an
+  installation: what it does, which service is given it, how it is
+  replaced and what protects it, and what is left to you at each stage of
+  a key's life. `docs/security/crypto-inventory.md` lists each place the
+  product encrypts, signs, hashes or draws a random value, with the
+  algorithm and its parameters. Both name the file and line, and a test
+  fails when a new secret setting or encrypted column is not entered.
+  Nothing in the product changed with them.
 - **A finding says which check filed it, and in which version.** Every
   check of the scan engine is being entered in a registry that ships with
   the release (`api/app/scanning/check_registry.yaml`), each with an id, a
