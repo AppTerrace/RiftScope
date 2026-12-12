@@ -35,9 +35,10 @@ on:
   push:
     tags: ["v*.*.*"]
 
+# The token reads the repository. The one job that publishes is given, for
+# itself, what publishing needs (tools/static_checks.py names both writes).
 permissions:
   contents: read
-  packages: write
 
 jobs:
   ci:
@@ -52,8 +53,11 @@ jobs:
     name: Build and publish the images
     needs: [ci, benchmark]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: The tag is the version the code names
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -126,7 +130,7 @@ jobs:
             echo "IMAGE_SET=$set-UNSIGNED" >> "$GITHUB_ENV"
           fi
           echo "IMAGE_SET_DIR=$set" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ${{ env.IMAGE_SET }}
           path: ${{ env.IMAGE_SET_DIR }}

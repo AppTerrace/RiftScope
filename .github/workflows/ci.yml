@@ -9,6 +9,11 @@ on:
   # From the release workflow: nothing is published unless this passes.
   workflow_call:
 
+# Every job here reads the repository and writes nothing to it: the token is
+# given no more (tools/static_checks.py holds every workflow to this).
+permissions:
+  contents: read
+
 jobs:
   api:
     name: API (lint, types, tests)
@@ -32,8 +37,8 @@ jobs:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
       RS_SECRET_KEY: ci-secret-key-not-for-production-0123456789abcdef
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         with:
           enable-cache: true
       - run: uv sync
@@ -51,6 +56,13 @@ jobs:
       # rules, and tools/secret-scan-allow.txt which samples are meant).
       - name: Secret scan
         run: uv run python ../tools/secret_scan.py
+      # What the linters do not read: the workflows themselves (the token's
+      # permissions, actions named by commit, nothing an outsider writes put
+      # into a command), and the places where the application tells the
+      # linter an injection rule does not apply, each of which has a written
+      # reason (tools/static_checks.py, tools/static-suppressions.txt).
+      - name: Static checks of the workflows and of the lint suppressions
+        run: uv run python ../tools/static_checks.py
       # The report tests render real PDFs through app/reporting/html_to_pdf.cjs,
       # the same Node + Playwright + Chromium path the API image ships.
       - name: PDF toolchain (Playwright + Chromium)
@@ -67,11 +79,11 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -90,8 +102,8 @@ jobs:
     name: Dependencies with known vulnerabilities
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
       - name: API (the locked packages the image installs)
         working-directory: api
         run: |
@@ -100,10 +112,10 @@ jobs:
           # in uv.lock (uv lock --upgrade-package <name>).
           uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
           uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
       - name: Web (what is shipped to the browser)
@@ -114,7 +126,7 @@ jobs:
     name: Images with a known high or critical vulnerability
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Build the two images an installation runs
         run: |
           docker build -f deploy/Dockerfile.api -t riftscope/api:offline .
@@ -129,7 +141,7 @@ jobs:
     name: Docker Compose smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Build and start the stack
         run: |
           echo "RS_SECRET_KEY=ci-secret-$(openssl rand -hex 16)" > .env
@@ -249,7 +261,7 @@ jobs:
     name: Air-gapped API image starts without a network
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Build the image the offline and Coolify deployments use
         run: docker build -f deploy/Dockerfile.api -t riftscope-api:offline .
       - name: It starts with no network, as the service user
