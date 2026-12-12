@@ -126,6 +126,8 @@ _HTTP_SERVICES = (
     (rb'"cluster_name"', "Elasticsearch", AUTH_NONE),
     (rb"Docker/", "Docker API (no TLS)", ""),
     (rb'"couchdb"', "CouchDB", ""),
+    # What MongoDB answers an HTTP request on its own port.
+    (rb"trying to access MongoDB over HTTP", "MongoDB", ""),
 )
 
 

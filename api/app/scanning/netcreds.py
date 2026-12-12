@@ -32,8 +32,11 @@ The limits, which are the point:
   service that checks passwords from one that takes anything.
 
 **A password that worked is never written out** — not in the finding, the
-request log or the report. The finding names the account and says which
-entry of the list it was (``Credential.rule``); the list is in this file.
+request log or the report, nor in what a service is quoted as saying (a
+service that echoes its input says it back; it is masked there before the
+words are cut, ``_said``). The finding names the account, says what kind of
+password it was without anything it could be rebuilt from (``Credential.rule``)
+and which entry of the list it was; the list is in this file.
 
 What is not tried, and is for a person: SSH (this build has no SSH client),
 MySQL and MariaDB, SMB, RDP, VNC, databases other than PostgreSQL and Redis,
@@ -79,8 +82,10 @@ COUNTING = "counting"  # a throttle or a lockout showed: stop
 CANNOT = "cannot"  # the service asks for something this build does not speak: stop
 UNCLEAR = "unclear"  # the answer could not be read as either: stop
 
-# What a password of the list is, said without saying it.
-SAME = "the same as the account name"
+# What a password of the list is, said without saying it — nor anything a
+# reader could rebuild it from ("the same as the account name" would be the
+# password written out for an account that is named beside it).
+SAME = "a default many products ship with"
 EMPTY = "empty"
 COMMON = "a word guessing lists start with"
 VENDOR = "the one the product's own documentation shows"
@@ -159,31 +164,42 @@ def described(service: str, cred: Credential) -> str:
     )
 
 
+def _said(data: bytes, cred: Credential, limit: int = 60, tail: int = 80) -> str:
+    """The end of what a service said (its last ``tail`` bytes, ``limit``
+    characters at most), as a few words of evidence. A service that echoes
+    what it was typed — a Telnet login with its echo on, an error that quotes
+    its input — would say the password back: it is masked before anything is
+    cut, so that no piece of it is left at the cut."""
+    if cred.password:
+        data = data.replace(cred.password.encode(), MASK.encode())
+    return netprobe._text(data[-tail:], limit)
+
+
 # ── FTP (RFC 959) ────────────────────────────────────────────────────────────
 
 _FTP_LAST = re.compile(rb"(?:^|\n)(\d{3}) [^\n]*\n?$")
 
 
-def _ftp_reply(wire: Wire) -> tuple[int, str]:
+def _ftp_reply(wire: Wire, cred: Credential) -> tuple[int, str]:
     got = wire.read_until(lambda data: _FTP_LAST.search(data) is not None)
     last = _FTP_LAST.search(got)
-    return (int(last.group(1)) if last else 0), netprobe._text(got[-120:], 80)
+    return (int(last.group(1)) if last else 0), _said(got, cred, 80, 120)
 
 
 def _ftp(wire: Wire, cred: Credential) -> Attempt:
-    code, said = _ftp_reply(wire)
+    code, said = _ftp_reply(wire, cred)
     if code == 421:
         return Attempt(COUNTING, said)
     if code != 220:
         return Attempt(UNCLEAR, said or "no FTP greeting")
     wire.send(f"USER {cred.account}\r\n".encode())
-    code, said = _ftp_reply(wire)
+    code, said = _ftp_reply(wire, cred)
     state = REFUSED
     if code == 230:
         state = UNASKED
     elif code == 331:
         wire.send(f"PASS {cred.password}\r\n".encode())
-        code, said = _ftp_reply(wire)
+        code, said = _ftp_reply(wire, cred)
         state = ACCEPTED if code == 230 else REFUSED
     if code == 421 or (code == 0 and state == REFUSED):
         return Attempt(COUNTING, said or "the connection was closed")
@@ -225,7 +241,7 @@ def _telnet_read(wire: Wire, until: Callable[[bytes], bool], wait: float = 3.0) 
 def _telnet(wire: Wire, cred: Credential) -> Attempt:
     asked = _telnet_read(wire, lambda t: bool(_LOGIN.search(t) or _PASSWORD.search(t)))
     if _COUNTING.search(asked):
-        return Attempt(COUNTING, netprobe._text(asked[-80:], 60))
+        return Attempt(COUNTING, _said(asked, cred))
     if not _LOGIN.search(asked):
         return Attempt(CANNOT, "no login prompt this build knows")
     wire.send(cred.account.encode() + b"\r\n")
@@ -239,7 +255,7 @@ def _telnet(wire: Wire, cred: Credential) -> Attempt:
         wire, lambda t: bool(_FAILED.search(t) or _LOGIN.search(t) or _SHELL.search(t))
     )
     if _COUNTING.search(after):
-        return Attempt(COUNTING, netprobe._text(after[-80:], 60))
+        return Attempt(COUNTING, _said(after, cred))
     if _FAILED.search(after) or _LOGIN.search(after) or not after.strip():
         return Attempt(REFUSED, "the login was refused")
     if _SHELL.search(after):
@@ -259,11 +275,13 @@ def _redis(wire: Wire, cred: Credential) -> Attempt:
         return Attempt(ACCEPTED, "+OK")
     if b"without any password" in lowered or b"no password is set" in lowered:
         return Attempt(CANNOT, "no password is set (the greeting shows that)")
+    # A RESP reply is one short line: read from its start.
+    said = _said(reply[:512], cred, 40, 512)
     if reply.startswith((b"-WRONGPASS", b"-ERR invalid")):
-        return Attempt(REFUSED, netprobe._text(reply, 40))
+        return Attempt(REFUSED, said)
     if b"max number of clients" in lowered or not reply:
-        return Attempt(COUNTING, netprobe._text(reply, 40) or "the connection was closed")
-    return Attempt(UNCLEAR, netprobe._text(reply, 40))
+        return Attempt(COUNTING, said or "the connection was closed")
+    return Attempt(UNCLEAR, said)
 
 
 # ── PostgreSQL (protocol 3.0) ────────────────────────────────────────────────
@@ -397,6 +415,16 @@ class Tally:
             self.notes.append(text)
 
 
+def _masked(got: Attempt, cred: Credential) -> Attempt:
+    """An attempt as it may be written down. What a service says back is
+    kept as a few words of evidence, and a service that echoes what it was
+    typed (a Telnet login with its echo on, an error that quotes its input)
+    would put the password there: it is masked wherever it shows."""
+    if cred.password and cred.password in got.said:
+        return Attempt(got.state, got.said.replace(cred.password, MASK))
+    return got
+
+
 def _try(
     client: ScopedHttpClient,
     host: str,
@@ -408,7 +436,22 @@ def _try(
     tally: Tally,
 ) -> Attempt | None:
     """One sign-in, as the egress policy and the scan's impact classes let
-    it through; None where they did not."""
+    it through; None where they did not. What the service said is masked
+    (:func:`_masked`)."""
+    got = _sign_in(client, host, port, service, cred, ports, rate_key, tally)
+    return _masked(got, cred) if got is not None else None
+
+
+def _sign_in(
+    client: ScopedHttpClient,
+    host: str,
+    port: int,
+    service: str,
+    cred: Credential,
+    ports: frozenset[int],
+    rate_key: str,
+    tally: Tally,
+) -> Attempt | None:
     what = f"login={service}:{cred.account}"
     if service == "snmp":
         answer = client.udp_query(

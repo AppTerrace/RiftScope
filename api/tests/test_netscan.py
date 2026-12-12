@@ -399,7 +399,7 @@ def test_a_host_gets_an_inventory_and_a_finding_for_what_should_not_be_reachable
     assert redis.severity == Severity.HIGH and redis.cwe == "CWE-306"
     assert redis.confidence.value == "medium"  # known by its port only
     assert "was not asked what it is" in redis.description
-    assert "nothing is sent" in redis.description
+    assert "was not seen by this scan" in redis.description
     # SSH alone is not a finding of its own.
     assert not any("SSH" in f.title for f in found[1:])
     assert list(netscan.findings_for("10.0.0.5", [], 68)) == []
@@ -755,9 +755,10 @@ def test_a_range_scan_finds_the_hosts_and_lists_their_services(
     }
 
 
-def test_a_range_is_not_given_a_focus_or_a_destructive_scan(
-    client, make_user, login, make_project, db
-) -> None:
+def test_a_range_is_not_given_a_focus_scan(client, make_user, login, make_project, db) -> None:
+    """A range has no application to focus on. (It may be asked with the
+    destructive authorization, for the default credentials at its services
+    and nothing else: tests/test_network_testing.py.)"""
     target = _ready_target(
         db, make_project, type="network_range", base_url="127.0.0.0/30", hostname="127.0.0.0/30"
     )

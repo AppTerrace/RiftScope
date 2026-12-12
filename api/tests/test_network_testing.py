@@ -339,6 +339,49 @@ def test_a_service_is_named_by_its_answer_wherever_it_listens(lab) -> None:
     assert read[open_redis.port].service == "Redis" and read[open_redis.port].known
 
 
+def test_an_answer_that_names_only_its_protocol_leaves_the_port_s_name_an_assumption() -> None:
+    """A Kubernetes API answers a plain HTTP request as any web server does:
+    the answer says HTTP, not which service. The port's name stays, said as
+    an assumption, and a finding that rests on it keeps the confidence of one."""
+    silent = netscan.read(transport.TcpProbe("10.0.0.5", 6443, transport.TCP_OPEN))
+    answer = netprobe.read_tcp(
+        b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+    )
+    assert answer is not None and answer.service == "HTTP"
+    port = netscan.named(silent, answer)
+    assert (port.service, port.known, port.asked) == ("Kubernetes API", False, True)
+    inventory, exposed = netscan.findings_for("10.0.0.5", [port], 1)
+    line = (
+        "6443/tcp  Kubernetes API (by its port number) (answered a greeting) — said: HTTP/1.0 400"
+    )
+    assert line in inventory.evidence
+    assert exposed.title == (
+        "Container or cluster control port reachable: Kubernetes API on 10.0.0.5:6443"
+    )
+    assert exposed.confidence.value == "medium"
+    assert "a protocol many services speak" in exposed.description
+    (read,) = reading.open_ports(inventory.evidence)
+    assert (read.service, read.known) == ("Kubernetes API", False)
+    # A service that says its name in the answer is known by it.
+    mongo = netprobe.read_tcp(
+        b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nIt looks like you are trying to "
+        b"access MongoDB over HTTP on the native driver port.\r\n"
+    )
+    assert mongo is not None
+    by_answer = netscan.named(
+        netscan.read(transport.TcpProbe("10.0.0.5", 27017, transport.TCP_OPEN)), mongo
+    )
+    assert (by_answer.service, by_answer.known) == ("MongoDB", True)
+    # So does one that answers in its own protocol on another service's port.
+    pong = netprobe.read_tcp(b"+PONG\r\n")
+    assert pong is not None
+    moved = netscan.named(
+        netscan.read(transport.TcpProbe("10.0.0.5", 9200, transport.TCP_OPEN)), pong
+    )
+    assert (moved.service, moved.known) == ("Redis", True)
+    assert moved.exposure is netscan.BY_NAME["Redis"].exposure
+
+
 def test_a_version_a_greeting_shows_goes_to_the_cve_feed(lab) -> None:
     web = lab(netlab.Http, "nginx/1.18.0")
     asked: list[str] = []
@@ -445,6 +488,36 @@ def test_a_password_is_never_in_what_a_run_writes(lab) -> None:
     _no_password_in(written)
     assert written.count("password ********") == 3
     assert "password" not in repr(netcreds.DEFAULTS["redis"][1])  # not in a log line by accident
+
+
+def test_the_words_for_a_password_do_not_give_it_away() -> None:
+    """A finding names the account and the entry of the list. What kind of
+    password it was is said in words that neither hold it nor say how to make
+    it from what is written beside it ("the same as the account name", next
+    to the account's name, would be the password written out)."""
+    for creds in netcreds.DEFAULTS.values():
+        for cred in creds:
+            assert cred.password not in cred.rule and "account" not in cred.rule, cred.rule
+
+
+def test_what_a_service_says_back_is_written_without_the_password(monkeypatch, lab) -> None:
+    """A device that keeps its echo on says the password back, and this one
+    then says it counts attempts. The run's note quotes it, with the password
+    masked before the quote is cut."""
+    secret = "lab-echoed-not-a-default"
+    monkeypatch.setitem(
+        netcreds.DEFAULTS, "telnet", (netcreds.Credential("root", secret, netcreds.COMMON),)
+    )
+    telnet = lab(
+        netlab.Telnet, {}, echo=True, refusal=b"Too many failed logins, try again later\r\n"
+    )
+    client = _client(keys=True)
+    found, ctx = _run(client, tcp=(telnet.port,), logins=True)
+    assert telnet.logins == [("root", False)] and not _by_check(found, DEFAULT)
+    (note,) = [n for n in ctx.limits if "counting attempts" in n]
+    assert f"({netcreds.MASK} Too many failed logins" in note
+    written = "\n".join([_everything_written(found, client), *ctx.limits, *ctx.gaps])
+    assert secret[:8] not in written
 
 
 def test_without_both_keys_no_credential_is_sent(lab) -> None:
@@ -627,6 +700,9 @@ def test_a_scan_with_both_keys_tries_default_credentials_and_one_without_does_no
     assert planned["plan"]["network_logins"] is True and "destructive" in planned["plan"]["impact"]
     note = next(n for n in planned["plan"]["notes"] if n.startswith("DEFAULT CREDENTIALS"))
     assert "for a person to test" in note and "is not written into the finding" in note
+    # The sign-in with a made-up password after an accepted one is said too:
+    # the approver reads every attempt the estimate counts.
+    assert "one more with a password made up on the spot" in note
     assert planned["plan"]["estimated_requests"] == 2 * (
         len(netscan.DISCOVERY_PORTS) + 1 + len(netprobe.UDP_DISCOVERY_PORTS)
     ) + planner.netscan_attempts((ftp.port, twin.port), hosts=2, logins=True)
@@ -683,6 +759,16 @@ def test_a_later_scan_that_did_not_ask_did_not_look() -> None:
     default = finding("10.0.0.5:21/tcp", "tcp/21:default-credential:admin")
     assert findings_scope.could_reobserve(scan(network_logins=True), default) is True
     assert findings_scope.could_reobserve(scan(service_probes=True), default) is False
+    # Anonymous FTP, or a server that let in a password made up on the spot, is
+    # found by a sign-in: a run that greeted the port and tried none did not look.
+    anonymous = finding("10.0.0.5:21/tcp", "tcp/21:no-login:anonymous")
+    both = scan(service_probes=True, network_logins=True)
+    assert findings_scope.could_reobserve(both, anonymous) is True
+    assert findings_scope.could_reobserve(scan(service_probes=True), anonymous) is False
+    # The list of a host's UDP services: not looked for by a run that sent no UDP query.
+    udp_inventory = finding("10.0.0.5", "udp/services")
+    assert findings_scope.could_reobserve(scan(udp_ports=[53]), udp_inventory) is True
+    assert findings_scope.could_reobserve(scan(), udp_inventory) is False
 
 
 @pytest.mark.parametrize("lang", ["en", "id"])

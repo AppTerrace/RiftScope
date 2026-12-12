@@ -125,10 +125,18 @@ class Ftp(TcpService):
 
 class Telnet(TcpService):
     """A Telnet login: option negotiation, ``login:``, ``Password:``, then a
-    shell prompt or ``Login incorrect``."""
+    shell prompt or ``refusal`` (``Login incorrect`` and the prompt again).
+    ``echo``: what is typed is sent back, the password too, as a device that
+    keeps its echo on whatever the client asks."""
 
-    def __init__(self, accounts: dict[str, str]) -> None:
-        self.accounts = accounts
+    def __init__(
+        self,
+        accounts: dict[str, str],
+        *,
+        echo: bool = False,
+        refusal: bytes = b"Login incorrect\r\n\r\nlab-switch login: ",
+    ) -> None:
+        self.accounts, self.echo, self.refusal = accounts, echo, refusal
         super().__init__()
 
     def _typed(self, conn: socket.socket) -> str:
@@ -150,15 +158,19 @@ class Telnet(TcpService):
         user = self._typed(conn)
         if not user:
             return  # a connection that was opened, listened to and closed
+        if self.echo:
+            conn.sendall((user + "\r\n").encode())
         conn.sendall(b"Password: ")
         word = self._typed(conn)
+        if self.echo:
+            conn.sendall((word + "\r\n").encode())
         ok = user in self.accounts and self.accounts[user] == word
         self.logins.append((user, ok))
         if ok:
             conn.sendall(b"\r\nWelcome.\r\nlab-switch# ")
             self.read(conn)
         else:
-            conn.sendall(b"\r\nLogin incorrect\r\n\r\nlab-switch login: ")
+            conn.sendall(b"\r\n" + self.refusal)
 
 
 class Redis(TcpService):

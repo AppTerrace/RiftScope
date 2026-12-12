@@ -237,9 +237,11 @@ _UNAUTHENTICATED_BY_DEFAULT = Exposure(
     Severity.HIGH,
     "CWE-306",
     "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+    # Filed only where nothing this scan sent showed it either way: a greeting
+    # that did is filed as answering without a login, or as asking for one.
     "As installed, this service answers anyone who can connect: no user name, no "
-    "password. Whether authentication was switched on was not tested (nothing is "
-    "sent), so this must be checked on the host.",
+    "password. Whether authentication was switched on was not seen by this scan, so "
+    "this must be checked on the host.",
     "Confirm that authentication is on, and restrict the port to the hosts that use the service.",
 )
 _REMOTE_DESKTOP = Exposure(
@@ -581,24 +583,37 @@ def read(probe: TcpProbe) -> OpenPort:
 
 
 def named(found: OpenPort, answer: netprobe.Answer) -> OpenPort:
-    """An open port as its answer to a greeting names it."""
+    """An open port as its answer to a greeting names it.
+
+    An answer in a protocol many services speak (HTTP, with nothing in it
+    that names one), on a port that usually carries one of them in particular
+    (a Kubernetes API, Consul, etcd), does not say which it is: the port's
+    name stays, as an assumption, beside what was answered — and so does the
+    lower confidence of a finding that rests on the port."""
     service = BY_NAME.get(answer.service) or Service(answer.service)
     by_port = BY_PORT.get(found.port)
+    # Any other answer is in the service's own protocol and names it, on
+    # whatever port it listens.
+    generic = answer.service == "HTTP"
+    if generic and by_port is not None and by_port.exposure is not None:
+        service, known = by_port, False
+    else:
+        known = True
     return replace(
         found,
         service=service.name,
-        known=True,
+        known=known,
         asked=True,
         said=answer.said,
         software=answer.software,
-        exposure=service.exposure or (by_port.exposure if by_port else None),
+        exposure=service.exposure,
         auth=answer.auth,
     )
 
 
 def _line(found: OpenPort) -> str:
     how = "" if found.known else " (by its port number)"
-    how = " (answered a greeting)" if found.asked else how
+    how += " (answered a greeting)" if found.asked else ""
     said = f" — said: {found.said}" if found.said else ""
     return f"{found.port}/tcp  {found.service}{how}{said}"
 
@@ -633,14 +648,27 @@ def _no_login(host: str, port: int, protocol: str, service: str, said: str) -> R
 
 
 def _exposed(
-    host: str, port: int, protocol: str, service: str, known: bool, line: str, exposure: Exposure
+    host: str,
+    port: int,
+    protocol: str,
+    service: str,
+    known: bool,
+    line: str,
+    exposure: Exposure,
+    asked: bool = False,
 ) -> RawFinding:
-    assumed = (
-        ""
-        if known
-        else f" The service was not asked what it is, or gave no answer this scan knows: "
-        f"{service} is what port {port} usually carries."
-    )
+    if known:
+        assumed = ""
+    elif asked:
+        assumed = (
+            " It answered a greeting in a protocol many services speak, which does not say "
+            f"which one it is: {service} is what port {port} usually carries."
+        )
+    else:
+        assumed = (
+            " The service was not asked what it is, or gave no answer this scan knows: "
+            f"{service} is what port {port} usually carries."
+        )
     accepts = "accepts connections on" if protocol == "tcp" else "answers on UDP"
     return RawFinding(
         title=f"{exposure.title}: {service} on {host}:{port}",
@@ -702,7 +730,14 @@ def findings_for(
             exposure = _DATA_STORE  # it asked for a login: reachable, and no more
         if exposure is not None:
             yield _exposed(
-                host, found.port, "tcp", found.service, found.known, _line(found), exposure
+                host,
+                found.port,
+                "tcp",
+                found.service,
+                found.known,
+                _line(found),
+                exposure,
+                asked=found.asked,
             )
         if found.software and cve_matcher is not None:
             yield from _known_vulnerable(
