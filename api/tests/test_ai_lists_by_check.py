@@ -9,9 +9,10 @@ What is held here:
 
 - version 1 of the table is as it shipped, and version 2 keeps its
   ``by_weakness`` unchanged;
-- version 2 says something of every entry of both lists exactly once, and
-  of every check it names: a registered check, an entry or a test the
-  installed file holds, and a reason;
+- version 2 says something of every entry of both lists and of every test
+  of the guide exactly once (filed under by a check, or a person's, with the
+  reason), and of every check it names: a registered check, an entry or a
+  test the installed file holds, and a reason;
 - each probe's finding is filed under what the table says, stored as a
   mapping with the origin ``ours`` and the check as its basis, shown with
   the entry's name, and named in a report's list of standards;
@@ -75,6 +76,17 @@ def test_version_2_says_something_of_every_entry_once() -> None:
         key = f"{standard}/{version}"
         left = table["no_weakness"][key]
         assert left["why"].strip()
+        if read.kind == registry.TESTING_GUIDE:
+            # Every test of the guide is filed under by a check, or is listed
+            # as a person's: none in both, none in neither, none twice.
+            held = [case["id"] for area in read.document["areas"] for case in area["cases"]]
+            filed = [
+                test for row in (table["by_check"].get(key) or {}).values() for test in row["tests"]
+            ]
+            assert len(set(left["tests"])) == len(left["tests"])
+            assert not set(filed) & set(left["tests"])
+            assert sorted(set(filed) | set(left["tests"])) == sorted(held)
+            continue
         if read.kind != registry.WEAKNESS_LIST:
             continue
         by_weakness = {row["entry"] for row in (table["by_weakness"].get(key) or {}).values()}

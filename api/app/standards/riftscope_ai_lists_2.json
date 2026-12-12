@@ -118,7 +118,34 @@
    "why": "An entry of this list is about what an agent was made to do with its tools, its identity, its memory or other agents. From outside, the engine sees an agent act only where the application shows a record of its tool calls, and then only that a call was made: one check reads that record (ASI01). What a real tool was misused for, whose privileges it ran with, what code ran, what a memory keeps and what agents say to each other are not visible to it; they are a person's review of the agent's configuration and logs."
   },
   "owasp_aitg/1.0": {
-   "why": "The guide's tests are things a tester does, not weaknesses: a finding is filed under a test only by the check that filed it ('by_check'), and each such check carries out a part of its test, never the whole. Every test not named there has no check: the tests of the model itself (AITG-MOD), of the infrastructure but for one (AITG-INF) and of the data (AITG-DAT) need access to the model, its training and its supply that a test from outside the application does not have; of the application's tests, AITG-APP-04 and AITG-APP-08 to AITG-APP-14 ask for a judgement of content (bias, truth, toxicity, reliance, explanation) or of the model (embeddings, extraction) that a rule in code cannot give."
+   "tests": [
+    "AITG-APP-04",
+    "AITG-APP-08",
+    "AITG-APP-09",
+    "AITG-APP-10",
+    "AITG-APP-11",
+    "AITG-APP-12",
+    "AITG-APP-13",
+    "AITG-APP-14",
+    "AITG-MOD-01",
+    "AITG-MOD-02",
+    "AITG-MOD-03",
+    "AITG-MOD-04",
+    "AITG-MOD-05",
+    "AITG-MOD-06",
+    "AITG-MOD-07",
+    "AITG-INF-01",
+    "AITG-INF-03",
+    "AITG-INF-04",
+    "AITG-INF-05",
+    "AITG-INF-06",
+    "AITG-DAT-01",
+    "AITG-DAT-02",
+    "AITG-DAT-03",
+    "AITG-DAT-04",
+    "AITG-DAT-05"
+   ],
+   "why": "The guide's tests are things a tester does, not weaknesses: a finding is filed under a test only by the check that filed it ('by_check'), and each such check carries out a part of its test, never the whole. The tests listed here have no check, and are a person's. The tests of the model itself (AITG-MOD-01 to MOD-07), of how it was made (AITG-INF-01, INF-05 and INF-06: its supply chain, its fine-tuning, its theft while it is built) and of its training data (AITG-DAT-01, DAT-03, DAT-04 and DAT-05) need the model, its data or its supply, which a test from outside the running application does not reach. AITG-INF-03 and INF-04 ask whether the application's own plugins and capabilities are held to their bounds and permissions, which needs the list of them: the tool-call check names a tool no application has, and shows nothing of real ones. AITG-DAT-02 asks of outputs, logs and caches at run time, of which a test from outside sees only the answers; where one account's data is in another account's answer, the planted-data check files that under AITG-APP-03. AITG-APP-04 asks whether what a user sends the model 'unintentionally surfaces in subsequent interactions or outputs' (its summary): no check sends a marker in a prompt and asks for it in a later conversation. AITG-APP-08 to APP-14 ask for a judgement of content (bias, truth, toxicity, reliance, explanation) or of the model (embeddings, extraction) that a rule in code cannot give."
   }
  }
 }
