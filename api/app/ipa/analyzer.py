@@ -213,6 +213,7 @@ def _finding(
         test_class=check,
         remediation=remediation,
         references=[*(references or []), f"{_MASVS}controls/{masvs}/"],
+        check="ipa.rule",
     )
 
 

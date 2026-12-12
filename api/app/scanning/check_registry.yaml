@@ -1766,7 +1766,43 @@ spec:
       note: "The test case is the rule's: riftscope_test_sources.json names it by rule number (engine zap_active)."
       references:
         - https://www.zaproxy.org/docs/alerts/
+    # ── Mobile and static: read from an uploaded app; nothing is sent ─────
+    - id: apk.rule
+      version: 1
+      test_class: apk
+      title: A rule of the Android checks matched what the package holds
+      cwe_from: the APK rule
+      cvss_from: the check that applies the rule
+      references:
+        - https://mas.owasp.org/MASVS/
+    - id: apk.mobsf_result
+      version: 1
+      test_class: apk
+      title: A result of MobSF's static analysis of the uploaded app
+      cwe_from: MobSF's result (CWE-0 where it names none)
+      cvss_from: "none: no vector is filed"
+      note: MobSF reads Android and iOS packages; both are filed here, as the engine names them (apk_mobsf).
+      references:
+        - https://github.com/MobSF/Mobile-Security-Framework-MobSF
+        - https://mas.owasp.org/MASVS/
+    - id: ipa.rule
+      version: 1
+      test_class: ipa
+      title: A rule of the iOS checks matched what the package holds
+      cwe_from: the iOS rule
+      cvss_from: the check that applies the rule
+      references:
+        - https://mas.owasp.org/MASVS/
     # ── Other: a model's requests, and what a model proposed and a person approved ──
+    - id: model_requests.claim
+      version: 1
+      test_class: model_requests
+      title: A request a model wrote showed what one of the engine's oracles takes as proof
+      cwe_from: the claim the oracle judged
+      cvss_from: the claim the oracle judged
+      note: "The test case is the claim's: riftscope_test_sources.json names it by claim (kind model)."
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/
     - id: model_requests.address_fetched
       version: 1
       test_class: model_requests
@@ -1783,3 +1819,11 @@ spec:
       cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"]
       references:
         - https://cwe.mitre.org/data/definitions/918.html
+    - id: model.app_code_review
+      version: 1
+      test_class: model
+      title: A weakness a model proposed from reading an uploaded app, approved by a person
+      cwe_from: the model's proposal (CWE-0 where it names none)
+      cvss_from: "none: no vector is filed"
+      references:
+        - https://mas.owasp.org/MASVS/

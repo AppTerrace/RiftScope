@@ -800,6 +800,7 @@ class ApkReviewAgent(Agent):
                     engine=ScanEngine.APK,
                     test_class=TEST_CLASS,
                     remediation=str(f.get("remediation", "")),
+                    check="model.app_code_review",
                 )
             )
         new, reopened = apk_service.extend(

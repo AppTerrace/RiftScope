@@ -77,17 +77,9 @@ COMPUTED: dict[str, frozenset[str]] = {
     ),
 }
 
-# Places not yet named. P1-1 names them family by family; the list only ever
-# shrinks, and it is empty when the package is done.
-NOT_YET_NAMED: frozenset[str] = frozenset(
-    {
-        "ai/agents/apk_review.py:ApkReviewAgent.apply",
-        "apk/checks.py:_rule_finding",
-        "apk/mobsf.py:_Reader._add",
-        "ipa/analyzer.py:_finding",
-        "scanning/oracles.py:finding",
-    }
-)
+# Places not yet named. P1-1 named them family by family; the list is empty
+# and stays empty: a new place that makes a finding names its check.
+NOT_YET_NAMED: frozenset[str] = frozenset()
 
 
 def _sites() -> list[tuple[str, int, ast.Call, str]]:
