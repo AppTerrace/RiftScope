@@ -1,4 +1,4 @@
-# 0024. A vendor key endorses role keys; a root-signed list revokes keys and withdraws licenses and travels in bundles; a bundle has a last day of import
+# 0024. A vendor key endorses role keys; a root-signed list revokes keys and withdraws licenses and travels in bundles; a bundle has a last day of import; the vendor's tools sign through a program that holds the key
 
 - Status: accepted (roadmap package P1-12)
 - Date: 2026-12-12
@@ -10,6 +10,8 @@ Two rows of the gap matrix were open on what an installation believes of a file 
 
 - **E11.** One key signed everything: licenses, bundles, packages, the catalog. A key that signs definitions on a server every day was therefore also a key that could issue a license. If it was lost, the only remedy was a new build with another key in it. And a bundle had no end: a bundle made before a release was withdrawn could be handed to an installation a year later and would install.
 - **E12.** A license verified without a network, and nothing could take it back: a license issued by mistake, refunded, or issued by someone who stole the key stayed valid until its own expiry.
+
+The signing interface (`app/offline/signing.py`) had a `KmsSigner` since the first release, and nothing used it: both vendor tools read a private key from a file.
 
 The text this is held against, from NIST SP 800-218, *Secure Software Development Framework (SSDF) Version 1.1*, Table 1, as quoted in record 0020:
 
@@ -55,7 +57,15 @@ A hard requirement from the owner: everything signed the old way, by the vendor 
 3. Expiry is about **import**. Definitions already installed stay in use, as before.
 4. A bundle without `not_after` imports as it always did. A `not_after` that is not a date, or lies before the day the bundle was made, is refused and not read as "no expiry".
 
-### 4. What stays as it was
+### 4. The vendor's tools sign through the signer interface (`api/tools/signers.py`)
+
+1. `riftbundle`, `riftlicense` and the new `rifttrust` take their key one of two ways: `--key file.pem`, or `--sign-command '<program>' --public-key pub.pem`. In the second, the private key stays in a KMS or an HSM: the program is run without a shell, gets the bytes to sign on standard input and answers with the signature. This is the `KmsSigner` that existed, now with something behind it.
+2. Every answer of the program is verified against the public key before it is used. A program bound to another key signs nothing, and the tool says so.
+3. `--certificate` names the role key's certificate; what the tool signs then carries it.
+4. `rifttrust certify` issues a certificate, `rifttrust revoke` signs a list (starting from the last one, with a higher number), `rifttrust show` verifies either against the root's public key.
+5. No KMS product is named or bundled. Which one holds the keys, and the program that reaches it, are the owner's.
+
+### 5. What stays as it was
 
 - Licenses, bundles, packages and catalogs signed by a vendor key itself verify exactly as before. `bundle.verify`, `package.verify_*` and `license.verify` still take one public key, for the tools and for anything that called them that way.
 - A build from before this record reads a bundle that carries `not_after` or a list, when a vendor key signed it: both are fields it reads past. It does not hold the bundle to either.
@@ -65,13 +75,12 @@ A hard requirement from the owner: everything signed the old way, by the vendor 
 
 On the build machine of this work, against a local PostgreSQL, with keys made when each test runs:
 
-- `api/tests/test_key_hierarchy.py`: the hierarchy (roles, forged and altered certificates, a certificate's end, the separation of what a root signs), revocation (a revoked role key, a revoked root, a list from a role key, a forged file in the data directory, lists that only add, a restart), bundles (a v1 and a v2 bundle built the old way import; an expired v1 and v2 bundle is refused, also with the clock set back; a bundle signed by a revoked key is refused; content from a key revoked later stops being used), licenses (one built the old way installs; a withdrawn one falls back to Community with data readable and does not install again; one from a revoked key stops being valid), and the catalog's role.
+- `api/tests/test_key_hierarchy.py`: the hierarchy (roles, forged and altered certificates, a certificate's end, the separation of what a root signs), revocation (a revoked role key, a revoked root, a list from a role key, a forged file in the data directory, lists that only add, a restart), bundles (a v1 and a v2 bundle built the old way import; an expired v1 and v2 bundle is refused, also with the clock set back; a bundle signed by a revoked key is refused; content from a key revoked later stops being used), licenses (one built the old way installs; a withdrawn one falls back to Community with data readable and does not install again; one from a revoked key stops being valid), the catalog's role, and the three tools signing through a program that holds the key.
 - The existing suites for offline import, trust, definitions, online updates, activation, deltas, release integrity and entitlements pass unchanged; they sign the old way with the development key.
 
 ## What this does not do
 
 - **The Update Server does not use any of it yet.** It still signs everything with the keys it has, sets no `not_after` and carries no list. Until it does, the bundles and licenses customers actually receive are as before this record. The formats above are the contract for that change (`docs/licensing.md` §8.3).
-- **The vendor's tools do not issue certificates or lists yet**, and still read their key from a file. That is the next commit of this package.
 - **No role key, root key or list exists.** They are the owner's to make. Nothing here generates a key that stands for the vendor's outside tests.
 - **The lists are in the installation's own data directory.** Whoever can delete files there can make it forget them until the next bundle brings the current list. An installation that never imports a bundle never learns of a revocation. No table was added for this; a copy in the database would survive the loss of the directory and would need a migration.
 - **An installed license is not re-checked against a certificate's end**, only against revocation (decision 1.7).

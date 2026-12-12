@@ -362,7 +362,9 @@ part of its work to other keys, and take things back
   has seen.
 
 Builds from before that record read past `not_after` and `trust_revocations` and
-refuse anything a role key signed.
+refuse anything a role key signed. `api/tools/rifttrust.py` issues certificates and
+lists; `api/tools/signers.py` says how a tool is pointed at a key in a file or behind
+a KMS.
 
 ### 8.4 API
 

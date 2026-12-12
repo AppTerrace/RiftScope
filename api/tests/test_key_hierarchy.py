@@ -8,6 +8,8 @@ vendor key, with the bare 64-byte signature and none of the newer fields.
 import base64
 import json
 import os
+import subprocess
+import sys
 from datetime import date, timedelta
 
 import pytest
@@ -20,6 +22,7 @@ from app.offline import license as lic_mod
 from app.rbac import Role
 from tests import defpack
 
+API_DIR = os.path.join(os.path.dirname(__file__), "..")
 TODAY = date.today()
 
 
@@ -640,3 +643,129 @@ def test_the_catalog_takes_a_catalog_key_and_no_other(root) -> None:
     assert not updates._trusted_signature(
         body, catalog_key.sign(body), catalog_key.key_id(), catalog_key.certificate
     )
+
+
+# ── The vendor's tools, with the key behind a signing program ────────────────
+
+
+SIGNING_PROGRAM = """
+import sys
+from cryptography.hazmat.primitives import serialization
+key = serialization.load_pem_private_key(open(sys.argv[1], "rb").read(), None)
+sys.stdout.buffer.write(key.sign(sys.stdin.buffer.read()))
+"""
+
+
+def _tool(name: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(  # noqa: S603 - this repository's own tool, with the test's arguments
+        [sys.executable, os.path.join(API_DIR, "tools", name), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+def _kms(tmp_path, name: str) -> tuple[signing.LocalSigner, list[str]]:
+    """A key that only a program holds, standing in for a KMS or an HSM: the
+    tools get the program and the public key, never the private key."""
+    signer = signing.LocalSigner.generate()
+    vault = tmp_path / f"{name}-vault"
+    vault.mkdir()
+    (vault / "private.pem").write_bytes(signer.private_key_pem())
+    program = tmp_path / "sign.py"
+    program.write_text(SIGNING_PROGRAM)
+    public = tmp_path / f"{name}-pub.pem"
+    public.write_bytes(signer.public_key_pem())
+    command = f"{sys.executable} {program} {vault / 'private.pem'}"
+    return signer, ["--sign-command", command, "--public-key", str(public)]
+
+
+def test_the_tools_sign_through_a_program_that_holds_the_key(monkeypatch, tmp_path) -> None:
+    root, root_args = _kms(tmp_path, "root")
+    content, content_args = _kms(tmp_path, "content")
+    _built_in(monkeypatch, tmp_path, root)
+    cert = tmp_path / "content-cert.json"
+    done = _tool(
+        "rifttrust.py", "certify", *root_args, "--role-key", str(tmp_path / "content-pub.pem"),
+        "--roles", "bundle,license", "--not-after", _day(365), "-o", str(cert),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    shown = _tool("rifttrust.py", "show", "--pub", str(tmp_path / "root-pub.pem"), str(cert))
+    assert shown.returncode == 0 and content.key_id() in shown.stdout
+
+    listed = tmp_path / "vendor.riftrevocations"
+    done = _tool(
+        "rifttrust.py", "revoke", *root_args, "--number", "2",
+        "--revoke-license", "RS-GONE0001=refund", "-o", str(listed),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+
+    nvd = tmp_path / "nvd.json"
+    nvd.write_bytes(NVD)
+    out = tmp_path / "kms.riftbundle"
+    done = _tool(
+        "riftbundle.py", "pack", "--version", "2026.12.05", *content_args,
+        "--certificate", str(cert), "--nvd", str(nvd), "--valid-days", "30",
+        "--revocations", str(listed), "-o", str(out),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    with bundle.verify(str(out), hierarchy.checker(hierarchy.BUNDLE, at=TODAY)) as vb:
+        assert vb.signed_by == content.key_id()
+        assert vb.manifest["not_after"] == _day(30)
+        assert hierarchy.take_revocations(vb.manifest["trust_revocations"]).licenses == [
+            "RS-GONE0001"
+        ]
+
+    lic = tmp_path / "acme.riftlicense"
+    done = _tool(
+        "riftlicense.py", "issue", *content_args, "--certificate", str(cert), "--org", "Acme",
+        "--edition", "standard", "--expires", _day(365), "--id", "RS-KMS00001", "-o", str(lic),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    status, signed_by = service.verify_license(lic.read_bytes(), TODAY, None, taking=True)
+    assert status.state is lic_mod.LicenseState.VALID and signed_by == content.key_id()
+
+    # The tools' own verify reads a role key's signature against the root.
+    root_pub = str(tmp_path / "root-pub.pem")
+    seen = _tool("riftbundle.py", "verify", "--pub", root_pub, str(out))
+    assert seen.returncode == 0 and f"signed_by={content.key_id()}" in seen.stdout, seen.stderr
+    seen = _tool("riftlicense.py", "verify", "--pub", root_pub, str(lic))
+    assert seen.returncode == 0 and "state=valid" in seen.stdout, seen.stderr
+    other_pub = str(tmp_path / "content-pub.pem")  # a role key is no root
+    assert _tool("riftbundle.py", "verify", "--pub", other_pub, str(out)).returncode == 1
+
+    # The next list starts from the last one and must carry a higher number.
+    again = tmp_path / "next.riftrevocations"
+    low = _tool(
+        "rifttrust.py", "revoke", *root_args, "--number", "2", "--from", str(listed),
+        "-o", str(again),
+    )  # fmt: skip
+    assert low.returncode == 1 and not again.exists()
+    done = _tool(
+        "rifttrust.py", "revoke", *root_args, "--number", "3", "--from", str(listed),
+        "--revoke-key", f"{content.key_id()}=retired", "-o", str(again),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    taken = hierarchy.take_revocations(again.read_bytes())
+    assert taken.keys == [content.key_id()] and hierarchy.license_revoked("RS-GONE0001")
+
+
+def test_a_signing_program_bound_to_another_key_signs_nothing(tmp_path) -> None:
+    _, args = _kms(tmp_path, "root")
+    other = signing.LocalSigner.generate()
+    (tmp_path / "root-pub.pem").write_bytes(other.public_key_pem())  # not the program's key
+    role = tmp_path / "role-pub.pem"
+    role.write_bytes(signing.LocalSigner.generate().public_key_pem())
+    out = tmp_path / "cert.json"
+    done = _tool(
+        "rifttrust.py", "certify", *args, "--role-key", str(role), "--roles", "bundle",
+        "-o", str(out),
+    )  # fmt: skip
+    assert done.returncode == 2 and "did not answer with this public key's signature" in done.stderr
+    assert not out.exists()
+    # Neither key nor program named: the tool says how to name one.
+    done = _tool(
+        "rifttrust.py", "certify", "--role-key", str(role), "--roles", "bundle", "-o", str(out)
+    )
+    assert done.returncode == 2 and "--sign-command" in done.stderr
