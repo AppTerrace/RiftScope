@@ -130,13 +130,19 @@ def read(row: AuditCheckpoint) -> dict[str, Any]:
     return said if isinstance(said, dict) else {}
 
 
+def signature_problem(row: AuditCheckpoint) -> str:
+    """Why a checkpoint's signature is not accepted; "" when it holds: the
+    statement is a checkpoint's, it names a signature algorithm this build
+    knows (its ``alg``, read through the registry of schemes), and the
+    signature is of the statement under the key stored beside it. Whether
+    that key is one to trust is :func:`trusted_fingerprints`."""
+    if read(row).get("what") != WHAT:
+        return installation_key.NOT_OF_STATEMENT
+    return installation_key.problem(row.statement, row.signature, row.public_key)
+
+
 def signature_holds(row: AuditCheckpoint) -> bool:
-    """The signature is of the statement, under the key stored beside it, and
-    the statement is a checkpoint's. Whether that key is one to trust is
-    :func:`trusted_fingerprints`."""
-    return read(row).get("what") == WHAT and installation_key.holds(
-        row.statement, row.signature, row.public_key
-    )
+    return not signature_problem(row)
 
 
 # ── writing one ──────────────────────────────────────────────────────────────
@@ -340,8 +346,8 @@ def standing(db: Session) -> Standing:
         out.count += 1
         said = read(row)
         name = f"Checkpoint {row.seq}"
-        if not signature_holds(row):
-            out.problems.append(f"{name}: its signature is not of its statement.")
+        if unsigned := signature_problem(row):
+            out.problems.append(f"{name}: {unsigned}")
         elif fingerprint(row.public_key) not in trusted:
             out.problems.append(
                 f"{name}: signed with a key this installation does not hold "

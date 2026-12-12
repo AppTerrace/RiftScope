@@ -594,6 +594,7 @@ def check(manifest, file_bytes, fingerprint):  # the manifest, parsed
     key.verify(base64.b64decode(manifest["signature"]),
                manifest["statement"].encode())  # raises if it does not hold
     said = json.loads(manifest["statement"])
+    assert said["alg"] == "ed25519/v1"  # how it says it was signed: check it that way
     assert said["what"] == "riftscope.report-release/v1"
     assert hashlib.sha256(file_bytes).hexdigest() == said["report"]["sha256"]
     return said
