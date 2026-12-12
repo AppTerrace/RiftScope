@@ -309,3 +309,126 @@ def test_an_id_is_registered_once_and_the_file_says_its_version() -> None:
     doc["metadata"]["version"] = "next"
     with pytest.raises(reg.RegistryError, match="definitions version"):
         reg.parse(yaml.safe_dump(doc))
+
+
+# ── What is stored (migration 0089) ──────────────────────────────────────────
+
+
+def _raw(**over) -> RawFinding:
+    from app.enums import Confidence, ScanEngine, Severity
+
+    fields = {
+        "title": "Version disclosure in server header",
+        "description": "d",
+        "severity": Severity.MEDIUM,
+        "confidence": Confidence.HIGH,
+        "cwe": "CWE-200",
+        "owasp_category": "",
+        "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "endpoint": "/",
+        "param": "server",
+        "evidence": "Server: nginx/1.2.3",
+        "engine": ScanEngine.BASELINE,
+        "test_class": "banner_disclosure",
+        "check": "banner_disclosure.version_in_header",
+    }
+    return RawFinding(**{**fields, **over})
+
+
+def _stored(db, target, *raws: RawFinding):
+    from app.scanning import runner
+
+    _new, _reopened, hit = runner.upsert_findings(
+        db,
+        project_id=target.project_id,
+        target_id=target.id,
+        findings=[normalize(r, str(target.id)) for r in raws],
+    )
+    db.flush()
+    return hit
+
+
+def test_a_stored_finding_says_which_check_filed_it_and_in_which_version(
+    db, make_target, monkeypatch
+) -> None:
+    target = make_target()
+    (finding,) = _stored(db, target, _raw())
+    check = reg.get("banner_disclosure.version_in_header")
+    assert check is not None
+    assert finding.check_id == check.id
+    assert finding.check_version == str(check.version)
+    assert finding.definitions_version == reg.definitions_version()
+
+    # Seen again after the check and the definitions changed: the finding
+    # says what the newest run that reported it was.
+    newer = reg.Registry(
+        version="2030.1.1",
+        checks={check.id: reg.Check(**{**check.__dict__, "version": check.version + 1})},
+    )
+    monkeypatch.setattr(reg, "registry", lambda: newer)
+    (again,) = _stored(db, target, _raw())
+    assert again.id == finding.id
+    assert (again.check_version, again.definitions_version) == (
+        str(check.version + 1),
+        "2030.1.1",
+    )
+
+    # A result with no registered check claims none, and takes none away.
+    (once_more,) = _stored(db, target, _raw(check=""))
+    assert once_more.id == finding.id and once_more.check_id == check.id
+    (other,) = _stored(db, target, _raw(check="", param="x-powered-by", title="Other"))
+    assert (other.check_id, other.check_version, other.definitions_version) == ("", "", "")
+
+
+def test_findings_from_before_the_registry_are_told_so(db, make_target) -> None:
+    """Migration 0089's statement, run over rows as the versions before it
+    left them: the check is the stage that filed the finding, its version
+    says there was no registry, and a finding with no stage is left alone."""
+    import importlib.util
+
+    from sqlalchemy import text
+
+    path = APP.parent / "alembic" / "versions" / "0089_finding_check.py"
+    spec = importlib.util.spec_from_file_location("m0089", path)
+    assert spec and spec.loader
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.BEFORE == reg.BEFORE
+
+    target = make_target()
+    old, by_hand, stamped = _stored(
+        db,
+        target,
+        _raw(check=""),
+        _raw(check="", test_class="", param="by-hand", title="Written by a person"),
+        _raw(param="x-powered-by", title="Stamped"),
+    )
+    statement = text(migration.BACKFILL).bindparams(before=migration.BEFORE)
+    db.execute(statement)
+    db.execute(statement)  # twice changes nothing more
+    for row in (old, by_hand, stamped):
+        db.refresh(row)
+    assert (old.check_id, old.check_version, old.definitions_version) == (
+        "banner_disclosure",
+        "before registry",
+        "",
+    )
+    assert (by_hand.check_id, by_hand.check_version) == ("", "")
+    assert stamped.check_id == "banner_disclosure.version_in_header"
+    assert stamped.check_version != "before registry"
+
+
+def test_the_api_and_the_export_show_a_findings_check(client, db, make_user, login, make_target):
+    from app.rbac import Role
+
+    admin = make_user(role=Role.ADMIN)
+    target = make_target()
+    (finding,) = _stored(db, target, _raw())
+    db.commit()
+    login(admin)
+    got = client.get(f"/api/findings/{finding.id}")
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["check_id"] == "banner_disclosure.version_in_header"
+    assert body["check_version"] == "1"
+    assert body["definitions_version"] == reg.definitions_version()

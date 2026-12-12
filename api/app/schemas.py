@@ -1765,6 +1765,12 @@ class FindingOut(BaseModel):
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str
+    # The registered check that filed it, that check's version, and the
+    # version of the check registry it was filed under (docs/checks.md).
+    # "before registry" marks a finding older than the registry.
+    check_id: str = ""
+    check_version: str = ""
+    definitions_version: str = ""
     is_manual: bool
     last_retest_at: datetime | None
     retest_reproduced: bool | None

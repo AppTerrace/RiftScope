@@ -7,6 +7,19 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A finding says which check filed it, and in which version.** Every
+  check of the scan engine is being entered in a registry that ships with
+  the release (`api/app/scanning/check_registry.yaml`), each with an id, a
+  version, its CWE, its CVSS vectors and the WSTG cases it tests. A
+  finding now stores the id of its check, that check's version and the
+  version of the registry it was filed under, and shows them through the
+  API (`check_id`, `check_version`, `definitions_version`). The upgrade
+  adds three columns to `findings` (migration 0089) and tells the findings
+  you already have what can be said of them: their check is the stage that
+  filed them, in version "before registry". The JSON export of a report
+  carries the three keys too and is therefore written in schema version
+  1.1; the 1.0 schema files still ship, unchanged
+  (`docs/report-export.md`, *The versions so far*).
 - **The JSON export of a report has a published schema.** A report
   generated as JSON now says which schema it follows and in which version
   (`meta.schema`, `meta.schema_version`), and the schemas come with the

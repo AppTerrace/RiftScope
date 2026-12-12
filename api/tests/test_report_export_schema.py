@@ -35,6 +35,13 @@ PUBLISHED = {
         "report-delta-export",
         "1.0",
     ): "bcd6aa143fc87bb7d4521dfd18cbbbc20e00bce8a87d0807eeca09238e46d15b",
+    # 1.1: a finding says which check filed it, in which version, under which
+    # definitions (migration 0089).
+    ("report-export", "1.1"): "7db752099c37026b8a66b4381baa0a62f5c679378632be18d841395cc7f98786",
+    (
+        "report-delta-export",
+        "1.1",
+    ): "c779701c1ca80700f593ff59c756a5d5f167c2076eaf863658ab3453f9dbceee",
 }
 
 
@@ -182,7 +189,11 @@ def test_the_schemas_are_served_to_those_who_may_read_reports(client, make_user,
 
 def test_the_document_that_describes_the_export_says_what_the_schema_says() -> None:
     text = DOC.read_text(encoding="utf-8")
+    # The version an export is written in now is described key by key; every
+    # version that was published is listed with what it changed.
     for name, version in sorted(PUBLISHED):
+        assert f"| `{name}` | {version} | " in text, f"{name} {version} is not listed"
+    for name, version in sorted(export_schema.CURRENT.items()):
         which = f"{name} {re.escape(version)}"
         block = re.search(rf"<!-- {which}: [^\n]*-->\n(.*?)<!-- end {which} -->", text, re.S)
         assert block, f"docs/report-export.md has no tables for {name} {version}"

@@ -1,0 +1,2220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "report-export-1.1.schema.json",
+  "title": "Report export, version 1.1",
+  "description": "A report as one JSON document, for a tool that reads it. It is made from the same data as the PDF and the Word report of the same moment, so it describes the same findings. Pictures are left out: a screenshot, an attached picture and the firm's logo are said to exist, with their type, size and digest, and are in the PDF and Word reports. The key sets of the document itself, of meta, project, scope, a target, a finding, a retest and an entry of standards are closed: a key added to one of them is a new minor version of this schema, and a key removed or changed in meaning a new major version. Every other object may gain keys within a version.",
+  "type": "object",
+  "properties": {
+    "acceptances": {
+      "description": "Per finding whose risk is accepted: who accepted it and in what capacity, on whose behalf where that was recorded, when, and until when.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "accepted_at": {
+            "description": "When the audit log recorded the acceptance. Null for one from before acceptances were logged.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accepted_by": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "description": "The client's person the risk was accepted for, as stated to the accepting account. Empty where none was named. Not that person's signature.",
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accepted_at",
+          "accepted_by",
+          "capacity",
+          "on_behalf_of",
+          "ref",
+          "severity",
+          "title",
+          "until"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "attack_paths": {
+      "description": "Findings a follow-up reached, each with what led to it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cve": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "led_by": {
+            "type": "string"
+          },
+          "param": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "target_hostname": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "categories": {
+      "description": "The weaknesses with the most findings.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "cwe": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "worst": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "compliance_frameworks": {
+      "description": "The frameworks the project's findings are mapped to.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "compliance_summary": {
+      "description": "Per control a person approved a mapping to: the findings mapped to it and the worst of them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "control": {
+            "type": "string"
+          },
+          "framework": {
+            "type": "string"
+          },
+          "framework_label": {
+            "type": "string"
+          },
+          "framework_short": {
+            "type": "string"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "worst": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "coverage": {
+      "description": "What was tested: scans, engines, requests, the places known and tested, the model's part, and per target the latest scan.",
+      "type": "object",
+      "properties": {
+        "checks": {
+          "type": "integer"
+        },
+        "design_broken": {
+          "type": "integer"
+        },
+        "design_for_person": {
+          "type": "integer"
+        },
+        "design_held": {
+          "type": "integer"
+        },
+        "design_not_held": {
+          "type": "array",
+          "items": {}
+        },
+        "design_not_tested": {
+          "type": "integer"
+        },
+        "design_rules": {
+          "type": "integer"
+        },
+        "design_tested": {
+          "type": "integer"
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "director_decisions": {
+          "type": "integer"
+        },
+        "engagement_rounds": {
+          "type": "integer"
+        },
+        "engines_used": {
+          "type": "array",
+          "items": {}
+        },
+        "findings_person": {
+          "type": "integer"
+        },
+        "findings_reported": {
+          "type": "integer"
+        },
+        "first_scan_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "impact_sent": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "last_scan_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_proposals": {
+          "type": "integer"
+        },
+        "model_requests": {
+          "type": "integer"
+        },
+        "model_steps": {
+          "type": "integer"
+        },
+        "places_known": {
+          "type": "integer"
+        },
+        "places_not_tested": {
+          "type": "integer"
+        },
+        "places_tested": {
+          "type": "integer"
+        },
+        "places_untested": {
+          "type": "object",
+          "properties": {
+            "by_reason": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "n": {
+                    "type": "integer"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "more": {
+              "type": "integer"
+            },
+            "places": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": true
+        },
+        "requests_latest": {
+          "type": "integer"
+        },
+        "scans_completed": {
+          "type": "integer"
+        },
+        "scheduled_scans": {
+          "type": "integer"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hostname": {
+                "type": "string"
+              },
+              "last_scan_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latest_checks": {
+                "type": "integer"
+              },
+              "latest_intensity": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latest_profile": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latest_requests": {
+                "type": "integer"
+              },
+              "scans": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "engagement_provisions": {
+      "description": "The provisions about the test itself, of the frameworks the project chose, with what the records show of each.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "framework": {
+            "type": "string"
+          },
+          "provisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "string"
+                },
+                "provision": {
+                  "type": "string"
+                },
+                "reach": {
+                  "type": "string"
+                },
+                "records": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "n": {
+                        "type": "integer"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "state": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "subject_is": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "short": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "findings": {
+      "description": "The report's body, in its order: findings observed in the latest scan of their target, and those decided (fixed, accepted, false positive).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "identity": {
+      "description": "The testing firm: its name, contact line, cover text, confidentiality line, signatories, and whether there is a logo.",
+      "type": "object",
+      "properties": {
+        "confidentiality": {
+          "type": "string"
+        },
+        "contact_line": {
+          "type": "string"
+        },
+        "cover_text": {
+          "type": "string"
+        },
+        "firm_name": {
+          "type": "string"
+        },
+        "logo": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "content_type": {
+              "type": "string"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "width": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": true
+        },
+        "signatories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "leads": {
+      "description": "Reported by an engine that was not sure, or written by a person with nothing behind it, and not yet looked at by a person. Counted in none of the figures.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "matrix": {
+      "description": "The open findings by severity and confidence.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer"
+        }
+      }
+    },
+    "meta": {
+      "description": "What this document is: the schema it follows, the tool, the language, when and by whom it was generated, which version of its deliverable it is and which it replaces.",
+      "type": "object",
+      "properties": {
+        "generated_at": {
+          "description": "When the report was generated (ISO 8601, UTC).",
+          "type": "string"
+        },
+        "generated_by": {
+          "description": "The name of the account that generated it.",
+          "type": "string"
+        },
+        "lang": {
+          "description": "The language of the report's text: en or id.",
+          "type": "string",
+          "enum": [
+            "en",
+            "id"
+          ]
+        },
+        "replaces": {
+          "description": "The version before this one: its number, when it was generated, whether it was released, and the SHA-256 of the file its reader was handed. Null for a first version.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "generated_at": {
+              "description": "When it was generated (ISO 8601, UTC).",
+              "type": "string"
+            },
+            "released": {
+              "description": "Whether it was released to its reader.",
+              "type": "boolean"
+            },
+            "sha256": {
+              "description": "The SHA-256 of the file its reader was handed.",
+              "type": "string"
+            },
+            "version": {
+              "description": "Its number.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "generated_at",
+            "released",
+            "sha256",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "report_version": {
+          "description": "Which issue of its deliverable this report is, from 1.",
+          "type": "integer"
+        },
+        "schema": {
+          "description": "The name of this schema.",
+          "const": "report-export"
+        },
+        "schema_version": {
+          "description": "The version of this schema the document follows, as MAJOR.MINOR.",
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "tool": {
+          "description": "The product that wrote the document.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The product's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "generated_at",
+        "generated_by",
+        "lang",
+        "replaces",
+        "report_version",
+        "schema",
+        "schema_version",
+        "tool",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "methodology": {
+      "description": "Per target, the test cases of the method (OWASP WSTG and the API Security Top 10): which were run, which found something, and which are left for a person.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "area_title": {
+                  "type": "string"
+                },
+                "finding_count": {
+                  "type": "integer"
+                },
+                "framework": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "left": {
+                  "type": "string"
+                },
+                "mark": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "refs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "status_label": {
+                  "type": "string"
+                },
+                "tested_by": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "rounds": {
+            "type": "array",
+            "items": {}
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "by_hand": {
+                "type": "integer"
+              },
+              "finding": {
+                "type": "integer"
+              },
+              "incomplete": {
+                "type": "integer"
+              },
+              "not_applicable": {
+                "type": "integer"
+              },
+              "not_tested": {
+                "type": "integer"
+              },
+              "partly": {
+                "type": "integer"
+              },
+              "person": {
+                "type": "integer"
+              },
+              "tested": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          },
+          "target_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "methods": {
+      "description": "The methods the report names (PTES, NIST SP 800-115), each with its version and, per phase, what the engagement has on record.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reach": {
+                  "type": "string"
+                },
+                "records": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "n": {
+                        "type": "integer"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "section": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "short": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "not_observed": {
+      "description": "Findings still open by status that the latest scan of their target did not report again.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "ojk_annex": {
+      "description": "For a bank under OJK: the test's result in the shape the regulator's format asks for. Null otherwise."
+    },
+    "owasp_top10": {
+      "description": "The findings by category of the OWASP Top 10, in the edition the project counts by, with how far each category was tested.",
+      "type": "object",
+      "properties": {
+        "edition": {
+          "type": "string"
+        },
+        "filed": {
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cases": {
+                "type": "object",
+                "properties": {
+                  "not_tested": {
+                    "type": "integer"
+                  },
+                  "partly": {
+                    "type": "integer"
+                  },
+                  "person": {
+                    "type": "integer"
+                  },
+                  "tested": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "open": {
+                "type": "integer"
+              },
+              "refs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "testing": {
+                "type": "string"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "worst": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "tested": {
+          "type": "boolean"
+        },
+        "unfiled": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "project": {
+      "description": "The project the report is of: its name, the client organization, the testing window and who signed the rules of engagement.",
+      "type": "object",
+      "properties": {
+        "criticality": {
+          "description": "How critical the project's owner rated what is tested.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What the project is, in its owner's words.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The project's identifier in the installation.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "organization": {
+          "description": "The client organization.",
+          "type": "string"
+        },
+        "roe_signed_by": {
+          "description": "Who signed the rules of engagement, as recorded. Empty where nobody did.",
+          "type": "string"
+        },
+        "roe_signed_on": {
+          "description": "The day they were signed. Null where they were not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Where the project stands (for example active, closed).",
+          "type": "string"
+        },
+        "window_end": {
+          "description": "The last moment testing is allowed (ISO 8601).",
+          "type": "string"
+        },
+        "window_start": {
+          "description": "The first moment testing is allowed (ISO 8601).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "criticality",
+        "description",
+        "id",
+        "name",
+        "organization",
+        "roe_signed_by",
+        "roe_signed_on",
+        "status",
+        "window_end",
+        "window_start"
+      ],
+      "additionalProperties": false
+    },
+    "regulations": {
+      "description": "Where the frameworks cited were read: the instrument, its number and its source.",
+      "type": "array",
+      "items": {}
+    },
+    "retest_rounds": {
+      "description": "The project's retest rounds, newest first, each as its page gives it: who started it and when, and per finding where its retest stands.",
+      "type": "array",
+      "items": {}
+    },
+    "scope": {
+      "description": "Which of the project's targets this report covers.",
+      "type": "object",
+      "properties": {
+        "all_targets": {
+          "description": "True where the report covers every target of the project.",
+          "type": "boolean"
+        },
+        "targets_in_project": {
+          "description": "How many targets the project has.",
+          "type": "integer"
+        },
+        "targets_in_report": {
+          "description": "How many targets the report covers.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "all_targets",
+        "targets_in_project",
+        "targets_in_report"
+      ],
+      "additionalProperties": false
+    },
+    "standards": {
+      "description": "Every standard and version the report used: the lists findings are mapped to, the methods, and the tables that are the product's own.",
+      "type": "array",
+      "items": {
+        "description": "One standard in one version.",
+        "type": "object",
+        "properties": {
+          "computed": {
+            "description": "How many of those mappings were worked out now and are not on record.",
+            "type": "integer"
+          },
+          "counted_by": {
+            "description": "True on the edition of the Top 10 the report's table counts by.",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The file of this release that carries it.",
+            "type": "string"
+          },
+          "findings": {
+            "description": "How many of the report's findings are mapped to it.",
+            "type": "integer"
+          },
+          "held_to": {
+            "description": "True on a framework the project is held to.",
+            "type": "boolean"
+          },
+          "not_for_classifying": {
+            "description": "How many findings name a weakness the list says not to file a finding under.",
+            "type": "integer"
+          },
+          "not_in_list": {
+            "description": "How many findings name a weakness the installed list does not hold.",
+            "type": "integer"
+          },
+          "note": {
+            "description": "What a reader should know of it.",
+            "type": "string"
+          },
+          "retrieved": {
+            "description": "The day it was fetched from its publisher.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The SHA-256 of that file.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where it was read.",
+            "type": "string"
+          },
+          "standard": {
+            "description": "The standard's identifier in the installation's registry.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version used.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "standard",
+          "title",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "stats": {
+      "description": "Counts over the findings of the report's body: by severity, status and priority, the highest open severity, how many are held back for sign-off or for evidence, and how many leads there are.",
+      "type": "object",
+      "properties": {
+        "awaiting_sign_off": {
+          "type": "integer"
+        },
+        "by_priority": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "by_severity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "by_status": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "by_status_group": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "confirmed": {
+          "type": "integer"
+        },
+        "false_positive": {
+          "type": "integer"
+        },
+        "highest_open_severity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leads": {
+          "type": "integer"
+        },
+        "leads_high": {
+          "type": "integer"
+        },
+        "max_cvss4": {
+          "type": "number"
+        },
+        "no_evidence": {
+          "type": "integer"
+        },
+        "not_observed": {
+          "type": "integer"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "open_by_severity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "remediation_pct": {
+          "type": "number"
+        },
+        "resolved": {
+          "type": "integer"
+        },
+        "risk_accepted": {
+          "type": "integer"
+        },
+        "risk_rating": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "targets": {
+      "description": "The targets the report covers.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "base_url": {
+            "description": "The address testing starts from.",
+            "type": "string"
+          },
+          "hostname": {
+            "description": "Its host name, or the name it was given.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The target's identifier in the installation.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Where the target stands (for example verified).",
+            "type": "string"
+          },
+          "tech_stack": {
+            "description": "The technology it was said to be built on.",
+            "type": "string"
+          },
+          "type": {
+            "description": "What kind of target it is (for example web_app, api).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url",
+          "hostname",
+          "id",
+          "status",
+          "tech_stack",
+          "type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "testers": {
+      "description": "Who tested, as the project lists them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "qualifications": {
+            "type": "string"
+          },
+          "role_in_test": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "testing_duties": {
+      "description": "For each framework the project is held to: under which provision a periodic test is due.",
+      "type": "array",
+      "items": {}
+    },
+    "timeline": {
+      "description": "What happened when: authorization, scans, retests. The newest entries where there are too many, with how many were left out.",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "fill": {},
+              "key": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "who": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "left_out": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "totality": {
+      "description": "Per target, whether its tests ran to the end.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cases": {
+            "type": "object",
+            "properties": {
+              "by_hand": {
+                "type": "integer"
+              },
+              "finding": {
+                "type": "integer"
+              },
+              "incomplete": {
+                "type": "integer"
+              },
+              "not_applicable": {
+                "type": "integer"
+              },
+              "not_tested": {
+                "type": "integer"
+              },
+              "partly": {
+                "type": "integer"
+              },
+              "person": {
+                "type": "integer"
+              },
+              "tested": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "last_scan_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scans": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "writing": {
+      "description": "What a person wrote for the project's reports (executive summary, conclusion, limitations), each with who and when. Null where nobody wrote.",
+      "type": "object",
+      "properties": {
+        "conclusion": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "by": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "executive_summary": {
+          "type": "null"
+        },
+        "limitations": {
+          "type": "null"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "acceptances",
+    "attack_paths",
+    "categories",
+    "compliance_frameworks",
+    "compliance_summary",
+    "coverage",
+    "engagement_provisions",
+    "findings",
+    "identity",
+    "leads",
+    "matrix",
+    "meta",
+    "methodology",
+    "methods",
+    "not_observed",
+    "ojk_annex",
+    "owasp_top10",
+    "project",
+    "regulations",
+    "retest_rounds",
+    "scope",
+    "standards",
+    "stats",
+    "targets",
+    "testers",
+    "testing_duties",
+    "timeline",
+    "totality",
+    "writing"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "finding": {
+      "description": "One finding.",
+      "type": "object",
+      "properties": {
+        "affected": {
+          "description": "The other addresses this finding stands for.",
+          "type": "array",
+          "items": {}
+        },
+        "also_reported_by": {
+          "description": "The other tools that reported it too.",
+          "type": "array",
+          "items": {}
+        },
+        "assignee": {
+          "description": "The name of whoever it is assigned to. Null where nobody.",
+          "type": "null"
+        },
+        "attachments": {
+          "description": "The files a person attached: name, type, size, SHA-256 and caption. Their content is not in this document.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "content_type": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "caption": {
+                "type": "string"
+              },
+              "data": false
+            },
+            "required": [
+              "filename",
+              "content_type",
+              "size",
+              "sha256",
+              "caption"
+            ]
+          }
+        },
+        "attack": {
+          "description": "The MITRE ATT&CK techniques it is mapped to, with their tactics.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "tactics": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "awaiting": {
+          "description": "Why it holds the report back from release: sign_off, evidence, or empty.",
+          "type": "string",
+          "enum": [
+            "",
+            "sign_off",
+            "evidence"
+          ]
+        },
+        "base_url": {
+          "description": "The target's address.",
+          "type": "string"
+        },
+        "check_id": {
+          "description": "The registered check that filed it (docs/checks.md); for a finding from before the registry, the check named in test_class; empty for one a person wrote.",
+          "type": "string"
+        },
+        "check_version": {
+          "description": "That check's version when it filed it; \"before registry\" for a finding older than the registry.",
+          "type": "string"
+        },
+        "compliance": {
+          "description": "The controls a person approved a mapping to, each with its framework and that framework's version.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "control": {
+                "type": "string"
+              },
+              "framework": {
+                "type": "string"
+              },
+              "framework_label": {
+                "type": "string"
+              },
+              "framework_short": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "compliance_text": {
+          "description": "The same on one line.",
+          "type": "string"
+        },
+        "confidence": {
+          "description": "How sure the engine was.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When it was first filed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cve": {
+          "description": "The CVE identifiers it names, separated by a comma and a space. Empty where none.",
+          "type": "string"
+        },
+        "cvss3_by_person": {
+          "description": "Whether the CVSS v3.1 rating is a person's.",
+          "type": "boolean"
+        },
+        "cvss3_score": {
+          "description": "The CVSS v3.1 score: a person's where they gave one, else the engine's.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cvss3_vector": {
+          "description": "The CVSS v3.1 vector.",
+          "type": "string"
+        },
+        "cvss4_score": {
+          "description": "The CVSS v4.0 base score.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cvss4_vector": {
+          "description": "The CVSS v4.0 vector.",
+          "type": "string"
+        },
+        "cwe": {
+          "description": "The weakness, as CWE-<number>. Empty where none is named.",
+          "type": "string"
+        },
+        "cwe_name": {
+          "description": "The weakness's name.",
+          "type": "string"
+        },
+        "cwe_state": {
+          "description": "What the installed CWE list says of using this identifier for a finding.",
+          "type": "string"
+        },
+        "definitions_version": {
+          "description": "The version of the check registry it was filed under; empty where there was none.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What was found.",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "Where it is: a path, an address or a place inside an application.",
+          "type": "string"
+        },
+        "engine": {
+          "description": "The engine that reported it.",
+          "type": "string"
+        },
+        "engine_title": {
+          "description": "The engine's own title, where a person gave the finding another. Empty otherwise.",
+          "type": "string"
+        },
+        "epss": {
+          "description": "EPSS for its CVE: the score, the percentile, the day it was scored and whether that is stale. Null where it names no CVE.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "known": {
+              "type": "boolean"
+            },
+            "cve": {
+              "type": "string"
+            },
+            "score": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "percentile": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "scored_on": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "age_days": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stale": {
+              "type": "boolean"
+            }
+          }
+        },
+        "evidence": {
+          "description": "What the check saw, with secrets and personal data masked.",
+          "type": "string"
+        },
+        "evidence_state": {
+          "description": "What stands behind it: recorded (a kept request, a screenshot or an attached file), described (words only) or none.",
+          "type": "string",
+          "enum": [
+            "recorded",
+            "described",
+            "none"
+          ]
+        },
+        "feed_matched_at": {
+          "description": "Set where it was filed from a newer CVE feed held against a version on record, and not observed by a scan since.",
+          "type": "null"
+        },
+        "fingerprint": {
+          "description": "What makes it the same finding from scan to scan: the same in every export.",
+          "type": "string"
+        },
+        "fix_note": {
+          "description": "What the person who fixed it noted.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The finding's identifier in the installation (UUID).",
+          "type": "string"
+        },
+        "impact": {
+          "description": "A person's account of its impact.",
+          "type": "string"
+        },
+        "is_manual": {
+          "description": "Whether a person wrote it.",
+          "type": "boolean"
+        },
+        "known_exploited": {
+          "description": "Whether one of its CVEs is in CISA's Known Exploited Vulnerabilities catalogue.",
+          "type": "boolean"
+        },
+        "last_seen_at": {
+          "description": "When it was last reported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "led_by": {
+          "description": "What led a follow-up to it. Empty where nothing did.",
+          "type": "string"
+        },
+        "mappings": {
+          "description": "Every mapping it was issued under: the standard, its version, the item, where the mapping came from (origin, basis) and when it was issued. An empty issued_at marks one worked out now and not on record.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "basis": {
+                "type": "string"
+              },
+              "issued_at": {
+                "type": "string"
+              },
+              "item": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string"
+              },
+              "standard": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "mitigation": {
+          "description": "The fix guidance the report prints: where it came from, a short-term step, the permanent fix, a code example and how to verify.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "code_example": {
+              "type": "string"
+            },
+            "code_language": {
+              "type": "string"
+            },
+            "cwe": {
+              "type": "string"
+            },
+            "engine_advice": {
+              "type": "string"
+            },
+            "permanent_fix": {
+              "type": "string"
+            },
+            "references": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "short_term": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "stack": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "verify": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "expect": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "owasp": {
+          "description": "Its category in each edition of the OWASP Top 10 it is filed under, by edition.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "owasp_category": {
+          "description": "The OWASP Top 10 category the engine or a person gave it.",
+          "type": "string"
+        },
+        "owasp_label": {
+          "description": "The same, as a report prints it.",
+          "type": "string"
+        },
+        "owasp_note": {
+          "description": "Where the editions of the Top 10 do not say the same of it, why.",
+          "type": "string"
+        },
+        "param": {
+          "description": "The parameter, header or field it is in. Empty where it is in none.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "The order to fix it in, p1 to p4. Null where none is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proof": {
+          "description": "The requests and answers kept as its proof, masked, each with its digest and whether the stored copy still matches it. Only in a technical report.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "answer": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              },
+              "digest_alg": {
+                "type": "string"
+              },
+              "digest_origin": {
+                "type": "string"
+              },
+              "elapsed_ms": {
+                "type": "integer"
+              },
+              "intact": {
+                "type": "boolean"
+              },
+              "method": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "request": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "sent_at": {
+                "type": "string"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "who": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "ref": {
+          "description": "The finding's reference in this report.",
+          "type": "string"
+        },
+        "references": {
+          "description": "The engine's own references.",
+          "type": "array",
+          "items": {}
+        },
+        "remediation": {
+          "description": "The engine's own advice.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "The same guidance under its earlier name. Kept for readers written against it.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "code_example": {
+              "type": "string"
+            },
+            "code_language": {
+              "type": "string"
+            },
+            "cwe": {
+              "type": "string"
+            },
+            "engine_advice": {
+              "type": "string"
+            },
+            "permanent_fix": {
+              "type": "string"
+            },
+            "references": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "short_term": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "stack": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "verify": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "expect": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "retests": {
+          "description": "Its retests on record, oldest first.",
+          "type": "array",
+          "items": {
+            "description": "One retest.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "outcome",
+              "by",
+              "started_at",
+              "finished_at",
+              "round_id",
+              "round",
+              "status_before",
+              "status_after",
+              "note"
+            ],
+            "properties": {
+              "kind": {
+                "description": "How: engine (its check run again), plan (a scan aimed at it) or person (by hand).",
+                "enum": [
+                  "engine",
+                  "plan",
+                  "person"
+                ]
+              },
+              "outcome": {
+                "description": "fixed (not seen again), still_there, inconclusive, or empty while not known.",
+                "enum": [
+                  "",
+                  "fixed",
+                  "still_there",
+                  "inconclusive"
+                ]
+              },
+              "by": {
+                "description": "The name of who started it or, by hand, who retested. Empty in a report a client viewer generated.",
+                "type": "string"
+              },
+              "started_at": {
+                "description": "When it was started.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finished_at": {
+                "description": "When it ended. Null while it has not.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "round_id": {
+                "description": "The retest round it was part of (UUID). Null where none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "round": {
+                "description": "That round's name.",
+                "type": "string"
+              },
+              "status_before": {
+                "description": "The finding's status before the retest.",
+                "type": "string"
+              },
+              "status_after": {
+                "description": "The finding's status after it. Empty while not known.",
+                "type": "string"
+              },
+              "note": {
+                "description": "By hand: what was done, in the retester's words. Otherwise why there was no verdict, where there was none.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "risk_accepted_until": {
+          "description": "The last day an acceptance of its risk is valid. Null where its risk is not accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "screenshot": {
+          "description": "That the scan's browser took a picture: its type, size and digest. The picture is not in this document. Null where there is none.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "content_type": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer"
+            },
+            "digest": {
+              "type": "string"
+            },
+            "digest_alg": {
+              "type": "string"
+            },
+            "intact": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "data": false
+          }
+        },
+        "severity": {
+          "description": "The rating: critical, high, medium, low or info.",
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "severity_confirmed": {
+          "description": "Whether a person confirmed the rating.",
+          "type": "boolean"
+        },
+        "signed_off_at": {
+          "description": "When a person signed it off. Null where nobody has.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signed_off_by": {
+          "description": "The name of who signed it off.",
+          "type": "string"
+        },
+        "signed_off_origin": {
+          "description": "Where the sign-off came from: person, or migration for one read from the audit log at an upgrade.",
+          "type": "string"
+        },
+        "source_tool": {
+          "description": "The tool an imported finding came from.",
+          "type": "string"
+        },
+        "stack": {
+          "description": "The stack its code examples are written for.",
+          "type": "string"
+        },
+        "status": {
+          "description": "Where it stands in its life cycle.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Steps to see it again, each a sentence and a command, made from the kept requests.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "curl": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "says": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "steps_to_reproduce": {
+          "description": "A person's steps to reproduce it.",
+          "type": "string"
+        },
+        "target_hostname": {
+          "description": "That target's host name.",
+          "type": "string"
+        },
+        "target_id": {
+          "description": "The target it is on (UUID).",
+          "type": "string"
+        },
+        "test_case_id": {
+          "description": "The test case a person filed it under.",
+          "type": "string"
+        },
+        "test_case_titles": {
+          "description": "That case's title, by language.",
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "test_class": {
+          "description": "The check that found it.",
+          "type": "string"
+        },
+        "tester_references": {
+          "description": "References a person added.",
+          "type": "array",
+          "items": {}
+        },
+        "tester_remediation": {
+          "description": "A person's remediation advice.",
+          "type": "string"
+        },
+        "times_seen": {
+          "description": "How many times it was reported.",
+          "type": "integer"
+        },
+        "title": {
+          "description": "The title a reader is shown: a person's, where they gave an engine's finding one.",
+          "type": "string"
+        },
+        "trace": {
+          "description": "The function of the target's description (an API specification) the finding belongs to. Null where it is tied to none.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "function_name": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "source_section": {
+              "type": "string"
+            },
+            "spec_filename": {
+              "type": "string"
+            }
+          }
+        },
+        "triage_note": {
+          "description": "What the person who triaged it noted; for an accepted risk, why it was accepted.",
+          "type": "string"
+        },
+        "unconfirmed": {
+          "description": "Present and true on a lead rated high or critical, which is described in the report's body marked as unconfirmed.",
+          "const": true
+        }
+      },
+      "required": [
+        "affected",
+        "also_reported_by",
+        "assignee",
+        "attachments",
+        "attack",
+        "awaiting",
+        "base_url",
+        "check_id",
+        "check_version",
+        "compliance",
+        "compliance_text",
+        "confidence",
+        "created_at",
+        "cve",
+        "cvss3_by_person",
+        "cvss3_score",
+        "cvss3_vector",
+        "cvss4_score",
+        "cvss4_vector",
+        "cwe",
+        "cwe_name",
+        "cwe_state",
+        "definitions_version",
+        "description",
+        "endpoint",
+        "engine",
+        "engine_title",
+        "epss",
+        "evidence",
+        "evidence_state",
+        "feed_matched_at",
+        "fingerprint",
+        "fix_note",
+        "id",
+        "impact",
+        "is_manual",
+        "known_exploited",
+        "last_seen_at",
+        "led_by",
+        "mappings",
+        "mitigation",
+        "owasp",
+        "owasp_category",
+        "owasp_label",
+        "owasp_note",
+        "param",
+        "priority",
+        "proof",
+        "ref",
+        "references",
+        "remediation",
+        "resolution",
+        "retests",
+        "risk_accepted_until",
+        "screenshot",
+        "severity",
+        "severity_confirmed",
+        "signed_off_at",
+        "signed_off_by",
+        "signed_off_origin",
+        "source_tool",
+        "stack",
+        "status",
+        "steps",
+        "steps_to_reproduce",
+        "target_hostname",
+        "target_id",
+        "test_case_id",
+        "test_case_titles",
+        "test_class",
+        "tester_references",
+        "tester_remediation",
+        "times_seen",
+        "title",
+        "trace",
+        "triage_note"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1165,6 +1165,20 @@ class Finding(TimestampMixin, Base):
     fix_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Which check produced this finding — retest re-runs only this one.
     test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    # The registered check that filed it (app/scanning/check_registry.yaml),
+    # that check's version, and the version of the registry file it was filed
+    # under: what the newest run that reported it says. A finding from before
+    # the registry carries its stage and "before registry"; one a person
+    # wrote carries none.
+    check_id: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default="", index=True
+    )
+    check_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    definitions_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # What stands behind it, and the person who vouched for it (app/signoff.py,
     # ADR 0013). ``evidence_state``: "recorded" (a kept request and answer, a

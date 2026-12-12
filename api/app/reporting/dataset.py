@@ -199,6 +199,11 @@ def _finding_dict(
         # What the remediation advice is tailored with: which check found it,
         # where the target lives, and the stack its code examples are written for.
         "test_class": f.test_class,
+        # The registered check that filed it, its version, and the version of
+        # the definitions it was filed under (docs/checks.md).
+        "check_id": f.check_id,
+        "check_version": f.check_version,
+        "definitions_version": f.definitions_version,
         # The compliance controls a person mapped it to, and the same on one line.
         "compliance": compliance.resolve(f.compliance),
         "compliance_text": compliance.short_text(f.compliance),

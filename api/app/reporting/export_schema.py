@@ -31,7 +31,10 @@ from typing import Any
 
 REPORT, DELTA = "report-export", "report-delta-export"
 # The version each kind of document is written in.
-CURRENT = {REPORT: "1.0", DELTA: "1.0"}
+# 1.1 added three keys to a finding: the check that filed it, that check's
+# version and the definitions version (check_id, check_version,
+# definitions_version).
+CURRENT = {REPORT: "1.1", DELTA: "1.1"}
 
 _DIR = Path(__file__).parent / "schemas"
 _FILE = re.compile(r"^([a-z-]+)-(\d+\.\d+)\.schema\.json$")

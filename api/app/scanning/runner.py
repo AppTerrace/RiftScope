@@ -4510,6 +4510,12 @@ def _refresh(
             existing.test_class = n.test_class
     if now_ >= was:
         existing.evidence = n.evidence
+        if n.check_id and not existing.is_manual:
+            # The run whose evidence the finding shows is the one whose check,
+            # check version and definitions version it names.
+            existing.check_id = n.check_id[:120]
+            existing.check_version = n.check_version[:40]
+            existing.definitions_version = n.definitions_version[:40]
     if "affected" in n.extra:
         # The newest run that reported it says which other addresses it
         # stands for.
@@ -4650,6 +4656,9 @@ def upsert_findings(
                         evidence=n.evidence,
                         engine=n.engine,
                         test_class=n.test_class,
+                        check_id=n.check_id[:120],
+                        check_version=n.check_version[:40],
+                        definitions_version=n.definitions_version[:40],
                         first_scan_id=scan_id,
                         last_scan_id=scan_id,
                         last_seen_at=now,

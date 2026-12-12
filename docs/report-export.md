@@ -14,7 +14,7 @@ The document is made from the same data as the PDF and the Word report generated
 Each document names its schema and the version it follows:
 
 ```json
-"meta": { "schema": "report-export", "schema_version": "1.0", "…": "…" }
+"meta": { "schema": "report-export", "schema_version": "1.1", "…": "…" }
 ```
 
 The schemas are JSON Schema documents (draft 2020-12) and are part of the release, in `api/app/reporting/schemas/`. An installation serves the ones it carries to anyone who may read reports:
@@ -35,6 +35,17 @@ The key sets of some objects are **closed**: the document itself, `meta`, `meta.
 
 A reader should check `meta.schema` and the major part of `meta.schema_version` before it reads anything else, and refuse a major version it does not know.
 
+## The versions so far
+
+The tables at the end of this page describe the version an export is written in now. Every earlier version's schema file still ships and is still served, unchanged.
+
+| Schema | Version | What changed |
+|---|---|---|
+| `report-export` | 1.0 | The first version. |
+| `report-delta-export` | 1.0 | The first version. |
+| `report-export` | 1.1 | A finding gained three keys: `check_id` (the registered check that filed it, see `docs/checks.md`), `check_version` (that check's version when it filed it) and `definitions_version` (the version of the check registry it was filed under). |
+| `report-delta-export` | 1.1 | Its findings follow `report-export` 1.1. Nothing else changed. |
+
 ## Checking a document
 
 Any JSON Schema validator that knows draft 2020-12 will do. With Python's `jsonschema`:
@@ -44,7 +55,7 @@ import json
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-files = ["report-export-1.0.schema.json", "report-delta-export-1.0.schema.json"]
+files = ["report-export-1.1.schema.json", "report-delta-export-1.1.schema.json"]
 schemas = {name: json.load(open(name)) for name in files}
 registry = Registry().with_resources((n, Resource.from_contents(s)) for n, s in schemas.items())
 
@@ -62,9 +73,9 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 - `meta.tool` names the product, also in a report that is delivered under a firm's own name.
 - A schema describes shape, not truth. That a report is the one that was released is shown by its signed manifest (`docs/guide/using.md`, *The manifest of a released report*).
 
-## The report: `report-export` 1.0
+## The report: `report-export` 1.1
 
-<!-- report-export 1.0: written by `python -m app.reporting.export_schema report-export 1.0`; a test holds it to the schema -->
+<!-- report-export 1.1: written by `python -m app.reporting.export_schema report-export 1.1`; a test holds it to the schema -->
 #### Keys of the document
 
 | Key | Holds | Meaning |
@@ -186,6 +197,8 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `attack` | array of object | The MITRE ATT&CK techniques it is mapped to, with their tactics. |
 | `awaiting` | one of "", "sign_off", "evidence" | Why it holds the report back from release: sign_off, evidence, or empty. |
 | `base_url` | string | The target's address. |
+| `check_id` | string | The registered check that filed it (docs/checks.md); for a finding from before the registry, the check named in test_class; empty for one a person wrote. |
+| `check_version` | string | That check's version when it filed it; "before registry" for a finding older than the registry. |
 | `compliance` | array of object | The controls a person approved a mapping to, each with its framework and that framework's version. |
 | `compliance_text` | string | The same on one line. |
 | `confidence` | string | How sure the engine was. |
@@ -199,6 +212,7 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `cwe` | string | The weakness, as CWE-<number>. Empty where none is named. |
 | `cwe_name` | string | The weakness's name. |
 | `cwe_state` | string | What the installed CWE list says of using this identifier for a finding. |
+| `definitions_version` | string | The version of the check registry it was filed under; empty where there was none. |
 | `description` | string | What was found. |
 | `endpoint` | string | Where it is: a path, an address or a place inside an application. |
 | `engine` | string | The engine that reported it. |
@@ -268,11 +282,11 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `status_before` | string | The finding's status before the retest. |
 | `status_after` | string | The finding's status after it. Empty while not known. |
 | `note` | string | By hand: what was done, in the retester's words. Otherwise why there was no verdict, where there was none. |
-<!-- end report-export 1.0 -->
+<!-- end report-export 1.1 -->
 
-## The comparison: `report-delta-export` 1.0
+## The comparison: `report-delta-export` 1.1
 
-<!-- report-delta-export 1.0: written by `python -m app.reporting.export_schema report-delta-export 1.0`; a test holds it to the schema -->
+<!-- report-delta-export 1.1: written by `python -m app.reporting.export_schema report-delta-export 1.1`; a test holds it to the schema -->
 #### Keys of the document
 
 | Key | Holds | Meaning |
@@ -339,4 +353,4 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `severity` | string or null | Its severity then. |
 | `priority` | string or null | Its priority then. |
 | `status` | string or null | Its status then. |
-<!-- end report-delta-export 1.0 -->
+<!-- end report-delta-export 1.1 -->
