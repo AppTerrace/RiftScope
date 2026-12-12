@@ -205,7 +205,12 @@ def _finding(
     cvss: str,
     evidence: str,
     confidence: Confidence = Confidence.HIGH,
+    *,
+    check: str,
 ) -> RawFinding:
+    """``check``: the registered check the caller files it as
+    (app/scanning/check_registry.yaml): what a certificate, a protocol
+    version and a cipher suite show are different things."""
     return RawFinding(
         title=title,
         description=description,
@@ -218,6 +223,7 @@ def _finding(
         endpoint="/",
         param=param,
         evidence=evidence,
+        check=check,
     )
 
 
@@ -356,6 +362,7 @@ def _key_finding(kind: str, bits: int, whose: str, evidence: str) -> RawFinding:
         "CWE-326",
         _CVSS_BROKEN if broken else _CVSS_MITM,
         evidence,
+        check="tls_certificate.weak_key",
     )
 
 
@@ -370,6 +377,7 @@ def _signature_finding(algo: str, whose: str, evidence: str) -> RawFinding:
         "CWE-328",
         _CVSS_MITM,
         evidence,
+        check="tls_certificate.weak_signature",
     )
 
 
@@ -404,6 +412,7 @@ def _judge(
                 "CWE-324",
                 _CVSS_MITM,
                 summary,
+                check="tls_certificate.not_valid_now",
             )
         elif now < not_before:
             out_of_period = True
@@ -416,6 +425,7 @@ def _judge(
                 "CWE-324",
                 _CVSS_MITM,
                 summary,
+                check="tls_certificate.not_valid_now",
             )
         elif not_after - now <= timedelta(days=EXPIRY_WARNING_DAYS):
             days = (not_after - now).days
@@ -429,6 +439,7 @@ def _judge(
                 "CWE-324",
                 _CVSS_SOON,
                 summary,
+                check="tls_certificate.expires_soon",
             )
 
     names = cert.names
@@ -443,6 +454,7 @@ def _judge(
             "CWE-297",
             _CVSS_MITM,
             summary,
+            check="tls_certificate.host_mismatch",
         )
 
     weak_key = cert.weak_key
@@ -485,6 +497,7 @@ def _judge(
                     _CVSS_MITM,
                     f"{verdict}\nin the chain: {_shown(other.subject)}, valid "
                     f"{dates[0]:%Y-%m-%d} to {dates[1]:%Y-%m-%d}",
+                    check="tls_certificate.not_valid_now",
                 )
                 untrusted = False
                 break
@@ -515,6 +528,7 @@ def _judge(
                         "CWE-326",
                         _CVSS_MITM,
                         verdict,
+                        check="tls_certificate.weak_key",
                     )
         elif code == _V_CA_MD_TOO_WEAK:
             untrusted = self_signed
@@ -544,6 +558,7 @@ def _judge(
                         "CWE-328",
                         _CVSS_MITM,
                         verdict,
+                        check="tls_certificate.weak_signature",
                     )
         if untrusted:
             if self_signed or code == _V_SELF_SIGNED:
@@ -576,6 +591,7 @@ def _judge(
                 "CWE-295",
                 _CVSS_MITM,
                 verdict,
+                check="tls_certificate.untrusted_chain",
             )
 
     if weak_hash and not signature_reported:
@@ -680,6 +696,7 @@ def check_tls_certificate(
                         f"{host}:{port} — the default handshake failed: {refused}\n"
                         f"offered every cipher suite, the server chose {shake.cipher} "
                         f"({shake.protocol or 'version not stated'})",
+                        check="tls_certificate.weak_ciphers_only",
                     )
                 ],
                 reported,
@@ -780,6 +797,7 @@ def check_tls_certificate(
                     _CVSS_LEGACY,
                     f"{host}:{port} — a {version} handshake completed"
                     + (f" with {legacy.cipher}" if legacy.cipher else ""),
+                    check="tls_certificate.legacy_protocol",
                 )
             ],
             reported,
@@ -810,6 +828,7 @@ def check_tls_certificate(
                     "CWE-326",
                     _CVSS_BROKEN,
                     f"{host}:{port} — the default handshake failed: {refused}\ncompleted: {spoken}",
+                    check="tls_certificate.legacy_protocol_only",
                 )
             ],
             reported,

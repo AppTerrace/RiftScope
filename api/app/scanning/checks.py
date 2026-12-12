@@ -964,6 +964,7 @@ def check_security_headers(
                     # A distinct fingerprint from the "missing" finding for this header.
                     param=f"{rule.header} (weak value)",
                     evidence=f"{rule.header}: {headers[rule.header][:300]}{via}",
+                    check="security_headers.weak_value",
                 )
             continue
         if rule.header == "content-security-policy" and meta_csp:
@@ -986,6 +987,7 @@ def check_security_headers(
                     param=f"{rule.header} (weak value)",
                     evidence=f'<meta http-equiv="Content-Security-Policy" content="'
                     f'{meta_csp[:300]}">{via}',
+                    check="security_headers.weak_value",
                 )
             continue
         if rule.header not in headers and _site_fact_is_new(
@@ -1005,6 +1007,7 @@ def check_security_headers(
                     f"Response headers present: {', '.join(sorted(headers)) or '(none)'}"
                     + (f" — on {landed}{via}" if landed else "")
                 ),
+                check="security_headers.missing",
             )
 
 
@@ -1133,6 +1136,7 @@ def banner_finding(
             else ""
         ),
         cve=", ".join(cves),
+        check="banner_disclosure.known_vulnerable_version",
     )
 
 
@@ -1194,6 +1198,7 @@ def _catalogue_versions(
             + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
             + (f"\n… and {len(hits) - 8} more" if len(hits) > 8 else ""),
             cve=", ".join(cves),
+            check="banner_disclosure.known_vulnerable_version",
         )
 
 
@@ -1844,6 +1849,7 @@ def check_insecure_cookies(
         param="set-cookie",
         # Names and gaps only; a cookie's value is a credential and stays out.
         evidence="\n".join(_cookie_line(name, ms) + where for name, ms, where in gaps[:20]),
+        check="insecure_cookies.missing_flags",
     )
 
 
@@ -2222,6 +2228,7 @@ def _cors_finding(
         endpoint=urlsplit(base_url).path or "/",
         param=param,
         evidence=evidence,
+        check="cors_misconfig.origin_trusted",
     )
 
 
@@ -2513,6 +2520,7 @@ def check_transport_security(
             param="scheme",
             evidence=f"Target base URL: {parts.scheme}://{parts.netloc}; HTTPS on the same host: "
             + (f"HTTP {tls.status}" if tls is not None else "no answer"),
+            check="transport_security.cleartext_http",
         )
         return
     # Same host, default HTTP port; the egress policy scopes by host.
@@ -2570,6 +2578,7 @@ def check_transport_security(
         param="http-redirect",
         evidence=f"{via}GET {plain[:200]} -> HTTP {resp.status}"
         + (f"; Location: {location[:200]}" if location else "; no redirect"),
+        check="transport_security.no_redirect_to_https",
     )
 
 
@@ -2714,6 +2723,7 @@ def _cross_domain_policies(client: ScopedHttpClient, origin: str) -> Iterator[Ra
             endpoint=path,
             param="cross-domain-policy",
             evidence=f"GET {path} -> HTTP 200\n{found.group(0)[:200]}",
+            check="well_known_files.cross_domain_policy",
         )
 
 
@@ -2754,6 +2764,7 @@ def check_well_known_files(
                     endpoint=path,
                     param="security.txt-expires",
                     evidence=f"GET {path} -> HTTP 200; Expires: {expiry.isoformat()}",
+                    check="well_known_files.security_txt_expired",
                 )
             break
     # No answer at all is not "missing": the target was not reachable.
@@ -2774,6 +2785,7 @@ def check_well_known_files(
             param="security.txt",
             evidence="Neither /.well-known/security.txt nor /security.txt serves a file with a "
             "Contact field.",
+            check="well_known_files.security_txt_missing",
         )
 
     robots = _page(client, origin + "/robots.txt", ctx)
@@ -2801,6 +2813,7 @@ def check_well_known_files(
             param="disallow",
             evidence="\n".join(rules[:15])
             + (f"\n… and {len(rules) - 15} more" if len(rules) > 15 else ""),
+            check="well_known_files.robots_sensitive_paths",
         )
 
 
@@ -2934,6 +2947,7 @@ def check_page_content(
                     endpoint=endpoint,
                     param="mixed-content",
                     evidence="\n".join(f"<{tag}> {url[:200]}" for tag, url in insecure[:10]),
+                    check="page_content.mixed_content",
                 )
 
         host_port = _host_port
@@ -2973,6 +2987,7 @@ def check_page_content(
                 param="subresource-integrity",
                 evidence="\n".join(unpinned[:10])
                 + (f"\n… and {len(unpinned) - 10} more" if len(unpinned) > 10 else ""),
+                check="page_content.no_subresource_integrity",
             )
 
         unprotected: list[str] = []
@@ -3017,6 +3032,7 @@ def check_page_content(
                 param="anti-csrf-token",
                 evidence="\n".join(unprotected[:8])
                 + (f"\n… and {len(unprotected) - 8} more" if len(unprotected) > 8 else ""),
+                check="page_content.form_without_csrf_token",
             )
 
     # Only an authenticated run can say the page was served to a signed-in user.
@@ -3041,6 +3057,7 @@ def check_page_content(
                 endpoint=endpoint,
                 param="cache-control",
                 evidence=f"Cache-Control: {cache_control[:200] or '(not set)'}",
+                check="page_content.cacheable_signed_in_page",
             )
 
 
@@ -3592,6 +3609,7 @@ def check_client_scripts(
                     + ", or remove it if nothing uses it any more. Load the new file with a "
                     "Subresource Integrity attribute when it comes from a CDN."
                 ),
+                check="client_scripts.known_vulnerable_library",
             )
 
     yield from known_vulnerable(libraries)
@@ -3667,6 +3685,7 @@ def check_client_scripts(
                     "your own network. If they are uploaded to an error-reporting service, that "
                     "is enough: the browser does not need them."
                 ),
+                check="client_scripts.source_map",
             )
         )
 
@@ -3705,6 +3724,7 @@ def check_client_scripts(
                 "the server. A key that is meant to be public (a maps or analytics key) "
                 "should be restricted to this site and to the one API it is for."
             ),
+            check="client_scripts.secret",
         )
 
     yield from map_findings

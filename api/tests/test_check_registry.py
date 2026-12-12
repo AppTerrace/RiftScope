@@ -22,7 +22,24 @@ APP = Path(__file__).resolve().parents[1] / "app"
 # Places where the id is not a literal at the call: the function, and the ids
 # it can pass. Each is read here with the reason; a new one is added on
 # purpose, never by letting the test pass.
-COMPUTED: dict[str, frozenset[str]] = {}
+COMPUTED: dict[str, frozenset[str]] = {
+    # One helper builds every TLS finding; each of its callers passes the
+    # check it files as a literal (a certificate out of its period is not a
+    # weak cipher suite).
+    "scanning/tls_check.py:_finding": frozenset(
+        {
+            "tls_certificate.not_valid_now",
+            "tls_certificate.expires_soon",
+            "tls_certificate.host_mismatch",
+            "tls_certificate.untrusted_chain",
+            "tls_certificate.weak_key",
+            "tls_certificate.weak_signature",
+            "tls_certificate.weak_ciphers_only",
+            "tls_certificate.legacy_protocol",
+            "tls_certificate.legacy_protocol_only",
+        }
+    ),
+}
 
 # Places not yet named. P1-1 names them family by family; the list only ever
 # shrinks, and it is empty when the package is done.
@@ -61,27 +78,16 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/cache_deception.py:_kept",
         "scanning/cache_deception.py:_served",
         "scanning/checks.py:_any_parameter_error",
-        "scanning/checks.py:_catalogue_versions",
-        "scanning/checks.py:_cors_finding",
-        "scanning/checks.py:_cross_domain_policies",
         "scanning/checks.py:_reflection_finding",
-        "scanning/checks.py:banner_finding",
         "scanning/checks.py:check_api_exposure",
-        "scanning/checks.py:check_client_scripts",
-        "scanning/checks.py:check_client_scripts.known_vulnerable",
         "scanning/checks.py:check_directory_listing",
         "scanning/checks.py:check_host_discovery",
         "scanning/checks.py:check_host_header",
         "scanning/checks.py:check_http_methods",
         "scanning/checks.py:check_input_reflection",
-        "scanning/checks.py:check_insecure_cookies",
         "scanning/checks.py:check_open_redirect.finding",
-        "scanning/checks.py:check_page_content",
-        "scanning/checks.py:check_security_headers",
         "scanning/checks.py:check_sensitive_files",
-        "scanning/checks.py:check_transport_security",
         "scanning/checks.py:check_verbose_errors",
-        "scanning/checks.py:check_well_known_files",
         "scanning/content_discovery.py:backup_copies",
         "scanning/content_discovery.py:directories_below",
         "scanning/design_checks.py:_only_for_a_role_not_here",
@@ -94,7 +100,6 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/flows.py:_left_out",
         "scanning/flows.py:_twice",
         "scanning/flows.py:_value",
-        "scanning/framing.py:check",
         "scanning/function_writes.py:_escalates",
         "scanning/function_writes.py:_makes_accounts_finding",
         "scanning/function_writes.py:_raises",
@@ -121,7 +126,6 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/resource_limits.py:alias_finding",
         "scanning/resource_limits.py:depth_finding",
         "scanning/resource_limits.py:page_size",
-        "scanning/serialized.py:findings",
         "scanning/session_checks.py:_after_logout",
         "scanning/session_checks.py:_before_the_code",
         "scanning/session_checks.py:_default_sign_in",
@@ -140,11 +144,9 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/signin_tests.py:_password_limit",
         "scanning/signin_tests.py:_reset",
         "scanning/signin_tests.py:_sql_field.finding",
-        "scanning/storage_names.py:check",
         "scanning/tactics.py:nosql_operator",
         "scanning/tactics.py:redirect_allow_list",
         "scanning/tactics.py:sql_error",
-        "scanning/tls_check.py:_finding",
         "scanning/token_attacks.py:_as_another",
         "scanning/token_attacks.py:_finding",
         "scanning/token_attacks.py:_key_address",

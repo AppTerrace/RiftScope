@@ -17,6 +17,41 @@ metadata:
 spec:
   checks:
     # ── Passive: read from the pages a scan has already asked for ─────────
+    - id: security_headers.missing
+      version: 1
+      test_class: security_headers
+      title: A security header a rule asks for is not on the response
+      cwe_from: the header rule
+      cvss_from: the header rule
+      wstg: [WSTG-CONF-02, WSTG-CONF-07, WSTG-CLNT-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/07-Test_HTTP_Strict_Transport_Security
+        - https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html
+    - id: security_headers.weak_value
+      version: 1
+      test_class: security_headers
+      title: A security header is set with a value that gives little of its protection
+      cwe_from: the header rule
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      cvss_from: the header rule; a weakness rated below the rule files the low vector listed
+      wstg: [WSTG-CONF-02, WSTG-CONF-07, WSTG-CLNT-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/07-Test_HTTP_Strict_Transport_Security
+        - https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html
+    - id: security_headers.framed_in_browser
+      version: 1
+      test_class: security_headers
+      title: A page is drawn inside a frame of another site, seen in the scan's browser
+      cwe: [CWE-1021]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"
+      wstg: [WSTG-CLNT-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/09-Testing_for_Clickjacking
+        - https://cwe.mitre.org/data/definitions/1021.html
     - id: banner_disclosure.version_in_header
       version: 1
       test_class: banner_disclosure
@@ -26,3 +61,292 @@ spec:
       wstg: [WSTG-INFO-02]
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server
+    - id: banner_disclosure.known_vulnerable_version
+      version: 1
+      test_class: banner_disclosure
+      title: A product and version the server names has known vulnerabilities (CVE)
+      cwe: [CWE-1395]
+      cvss_from: the CVE's own vector, as the vulnerability feed gives it
+      wstg: [WSTG-INFO-02, WSTG-INFO-08]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/08-Fingerprint_Web_Application_Framework
+        - https://cwe.mitre.org/data/definitions/1395.html
+    - id: insecure_cookies.missing_flags
+      version: 1
+      test_class: insecure_cookies
+      title: A cookie is set without Secure, HttpOnly or SameSite
+      cwe: [CWE-614, CWE-1004, CWE-1275]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-SESS-02, WSTG-SESS-01, WSTG-SESS-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/614.html
+    - id: cors_misconfig.origin_trusted
+      version: 1
+      test_class: cors_misconfig
+      title: "The cross-origin policy trusts an origin it should not: any, null, a look-alike, cleartext"
+      cwe: [CWE-942]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-CLNT-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/07-Testing_Cross_Origin_Resource_Sharing
+        - https://cwe.mitre.org/data/definitions/942.html
+    - id: transport_security.cleartext_http
+      version: 1
+      test_class: transport_security
+      title: The site is served over cleartext HTTP
+      cwe: [CWE-319]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-03, WSTG-ATHN-01, WSTG-SESS-09, WSTG-CONF-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/03-Testing_for_Sensitive_Information_Sent_via_Unencrypted_Channels
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/01-Testing_for_Credentials_Transported_over_an_Encrypted_Channel
+        - https://cwe.mitre.org/data/definitions/319.html
+    - id: transport_security.no_redirect_to_https
+      version: 1
+      test_class: transport_security
+      title: HTTP is served and not redirected to HTTPS
+      cwe: [CWE-319]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-03, WSTG-ATHN-01, WSTG-SESS-09, WSTG-CONF-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/03-Testing_for_Sensitive_Information_Sent_via_Unencrypted_Channels
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/01-Testing_for_Credentials_Transported_over_an_Encrypted_Channel
+        - https://cwe.mitre.org/data/definitions/319.html
+    - id: tls_certificate.not_valid_now
+      version: 1
+      test_class: tls_certificate
+      title: The TLS certificate, or one of its chain, has expired or is not yet valid
+      cwe: [CWE-324]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/324.html
+    - id: tls_certificate.expires_soon
+      version: 1
+      test_class: tls_certificate
+      title: The TLS certificate expires soon
+      cwe: [CWE-324]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/324.html
+    - id: tls_certificate.host_mismatch
+      version: 1
+      test_class: tls_certificate
+      title: The TLS certificate does not match the host name
+      cwe: [CWE-297]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/297.html
+    - id: tls_certificate.untrusted_chain
+      version: 1
+      test_class: tls_certificate
+      title: The TLS certificate's chain is not trusted
+      cwe: [CWE-295]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/295.html
+    - id: tls_certificate.weak_key
+      version: 1
+      test_class: tls_certificate
+      title: A TLS certificate uses a weak key
+      cwe: [CWE-326]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/326.html
+    - id: tls_certificate.weak_signature
+      version: 1
+      test_class: tls_certificate
+      title: A TLS certificate is signed with a weak algorithm
+      cwe: [CWE-328]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/328.html
+    - id: tls_certificate.weak_ciphers_only
+      version: 1
+      test_class: tls_certificate
+      title: No modern cipher suite is accepted
+      cwe: [CWE-327]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/327.html
+    - id: tls_certificate.legacy_protocol
+      version: 1
+      test_class: tls_certificate
+      title: A legacy protocol version (TLS 1.0, 1.1) is accepted
+      cwe: [CWE-326]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/326.html
+    - id: tls_certificate.legacy_protocol_only
+      version: 1
+      test_class: tls_certificate
+      title: Only legacy protocol versions are accepted
+      cwe: [CWE-326]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-CRYP-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security
+        - https://cwe.mitre.org/data/definitions/326.html
+    - id: well_known_files.security_txt_missing
+      version: 1
+      test_class: well_known_files
+      title: No security.txt is published
+      cwe_from: "none: a missing contact file is no weakness (filed as CWE-0)"
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage
+        - https://www.rfc-editor.org/rfc/rfc9116
+    - id: well_known_files.security_txt_expired
+      version: 1
+      test_class: well_known_files
+      title: The published security.txt has expired
+      cwe_from: "none: an expired contact file is no weakness (filed as CWE-0)"
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage
+        - https://www.rfc-editor.org/rfc/rfc9116
+    - id: well_known_files.robots_sensitive_paths
+      version: 1
+      test_class: well_known_files
+      title: robots.txt names paths that look sensitive
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage
+    - id: well_known_files.cross_domain_policy
+      version: 1
+      test_class: well_known_files
+      title: A cross-domain policy file lets any site read the site's answers
+      cwe: [CWE-942]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CONF-08]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/08-Test_RIA_Cross_Domain_Policy
+        - https://cwe.mitre.org/data/definitions/942.html
+    - id: page_content.mixed_content
+      version: 1
+      test_class: page_content
+      title: An HTTPS page loads resources over HTTP
+      cwe: [CWE-319]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"]
+      wstg: [WSTG-CRYP-03, WSTG-ATHN-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/03-Testing_for_Sensitive_Information_Sent_via_Unencrypted_Channels
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/01-Testing_for_Credentials_Transported_over_an_Encrypted_Channel
+        - https://cwe.mitre.org/data/definitions/319.html
+    - id: page_content.no_subresource_integrity
+      version: 1
+      test_class: page_content
+      title: Scripts or styles of another origin are loaded without Subresource Integrity
+      cwe: [CWE-353]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/353.html
+    - id: page_content.form_without_csrf_token
+      version: 1
+      test_class: page_content
+      title: A form that changes state carries no anti-CSRF token
+      cwe: [CWE-352]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-SESS-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery
+        - https://cwe.mitre.org/data/definitions/352.html
+    - id: page_content.cacheable_signed_in_page
+      version: 1
+      test_class: page_content
+      title: "A signed-in page is served without Cache-Control: no-store"
+      cwe: [CWE-525]
+      cvss: ["CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-06, WSTG-SESS-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/04-Testing_for_Exposed_Session_Variables
+        - https://cwe.mitre.org/data/definitions/525.html
+    - id: page_content.serialized_object
+      version: 1
+      test_class: page_content
+      title: A cookie, a hidden field or a link holds a serialized object
+      cwe: [CWE-502]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:L"]
+      references:
+        - https://cwe.mitre.org/data/definitions/502.html
+    - id: client_scripts.known_vulnerable_library
+      version: 1
+      test_class: client_scripts
+      title: A JavaScript library the page loads has known vulnerabilities (CVE)
+      cwe: [CWE-1395]
+      cvss_from: the CVE's own vector, as the vulnerability feed gives it
+      wstg: [WSTG-INFO-08]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/08-Fingerprint_Web_Application_Framework
+        - https://cwe.mitre.org/data/definitions/1395.html
+    - id: client_scripts.source_map
+      version: 1
+      test_class: client_scripts
+      title: A source map of the site's scripts is served
+      cwe: [CWE-540]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-INFO-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage
+        - https://cwe.mitre.org/data/definitions/540.html
+    - id: client_scripts.secret
+      version: 1
+      test_class: client_scripts
+      title: A credential is written into a page, a script or a source map
+      cwe: [CWE-798]
+      cvss_from: the secret rule
+      wstg: [WSTG-INFO-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage
+        - https://cwe.mitre.org/data/definitions/798.html
+    - id: client_scripts.cloud_storage_named
+      version: 1
+      test_class: client_scripts
+      title: The site's pages and scripts name cloud storage addresses
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-CONF-11]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage
+    - id: client_scripts.dangling_host_name
+      version: 1
+      test_class: client_scripts
+      title: A host name the site names does not resolve (possible subdomain takeover)
+      cwe: [CWE-610]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-CONF-10]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover
+        - https://cwe.mitre.org/data/definitions/610.html

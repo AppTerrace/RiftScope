@@ -356,4 +356,5 @@ def findings(
                 "Read from the page as it was served; nothing was sent."
             ),
             remediation=REMEDIATION,
+            check="page_content.serialized_object",
         )
