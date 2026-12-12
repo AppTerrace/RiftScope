@@ -34,6 +34,7 @@ V42_PAGES = {
     "/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods",
     "/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage",
     "/03-Identity_Management_Testing/",
+    "/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema",
     "/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password",
     "/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses",
     "/04-Authentication_Testing/07-Testing_for_Weak_Password_Policy",

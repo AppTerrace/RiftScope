@@ -267,7 +267,9 @@ def test_accounts_that_cannot_sign_in_again_are_not_signed_out() -> None:
         # That is how the target is set up, not something the run was refused.
         refused, setup = [], []
         list(session_checks.check(client, shop.url + "/", accounts, gaps=refused, limits=setup))
-        assert refused == [] and len(setup) == 1
+        # …and so is the malformed session, which needs a logged-in check.
+        assert refused == [] and len(setup) == 2
+        assert "malformed session" in setup[1] and "no account has a logged-in check" in setup[1]
 
 
 # ── the token, read offline ──────────────────────────────────────────────────

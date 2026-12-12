@@ -1396,7 +1396,10 @@ def build_plan(
             "signed out by the target's logout address (a further account if there is one, "
             "else the scan's own — never its running session). Where a one-time code has a "
             "page of its own, only the steps before it are repeated. Tokens are read "
-            "without sending anything"
+            "without sending anything. The logged-in check of one account is asked three "
+            "more times with the cookies or token of its session replaced by nothing, a "
+            "made-up value and 8,192 characters: a signed-in page for any of them is a "
+            "server that fails open"
         )
         notes.append(
             "Session handling: the account's first session is asked once beside the second "

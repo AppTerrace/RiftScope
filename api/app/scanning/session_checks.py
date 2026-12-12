@@ -23,6 +23,10 @@ neither renewed nor ended by it:
     attacker tries first, or with its user name as its password. The default
     sign-ins are never guessed at for the run's own accounts (an account the
     run needs is not the one that gets locked), so this is where it is said.
+  - **A malformed session** (CWE-636): the logged-in check asked with every
+    credential of a session replaced by nothing, a value no session holds
+    and a value far too long; served the signed-in page, the server fails
+    open (app/scanning/session_malformed.py).
 
 Beside these, with what the check already holds: whether an earlier session
 stands unnoticed beside the spare one, how the identifiers of the run's own
@@ -245,11 +249,12 @@ def request_bound(login: int, *, idle: bool = False) -> int:
     with "remember me" ticked, the sign-in's authorization request asked
     again (both keys) — and, where the target's settings name a wait
     (``idle``), a session left alone and asked when the run ends."""
-    from app.scanning import session_lifetime, signin_flow
+    from app.scanning import session_lifetime, session_malformed, signin_flow
 
     return (
         SPARE_LOGINS * login
         + OWN_REQUESTS
+        + session_malformed.REQUEST_BOUND
         + MAX_LOGIN_REDIRECTS
         + session_lifetime.CONCURRENT_REQUESTS
         + session_lifetime.remember_bound(login)
@@ -749,7 +754,9 @@ def _logout_address(session: AuthSession, base_url: str, found: list[str]) -> st
 # remember-me cookie), whether it ends at logout, and whether the one-time
 # code is waited for.
 READ, RENEWAL, LOGOUT, CODE = "read", "renewal", "logout", "code"
-PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE})
+# …and whether a session that cannot be read is refused.
+MALFORMED = "malformed"
+PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE, MALFORMED})
 _PART_OF_TITLE = {
     "Session is not renewed at sign-in": RENEWAL,
     "Session is still accepted after logout": LOGOUT,
@@ -763,6 +770,7 @@ _PART_OF_TITLE = {
     "Session identifier differs in only a few characters between sign-ins": RENEWAL,
     "Session identifier holds the account's name": RENEWAL,
     "Session identifier holds the time it was made": RENEWAL,
+    "Signed-in page is served for a malformed session": MALFORMED,
 }
 
 
@@ -848,6 +856,10 @@ def check(
     # one-time code is left alone too, as a run has always left it.
     if CODE in parts and not stopped:
         yield from _waits_for_the_code(client, base_url, signed, said, setup, tells)
+    if MALFORMED in parts:
+        from app.scanning import session_malformed
+
+        yield from session_malformed.check(client, signed, tells, setup)
 
 
 def _renewed_and_ended(

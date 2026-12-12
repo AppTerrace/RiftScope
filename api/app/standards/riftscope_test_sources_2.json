@@ -195,7 +195,8 @@
     {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-306"], "subtest": "unauthenticated"},
     {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-306"], "note": "Pages behind the login asked for with no session, and the signed-in page asked for before the one-time code."},
     {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-304"]},
-    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-304"], "subtest": "code_step", "note": "…and a one-time code that was made up, sent to the code step."}
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-304"], "subtest": "code_step", "note": "…and a one-time code that was made up, sent to the code step."},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-636"], "note": "The logged-in check of one account, asked with every credential its session carries replaced by nothing, a value no session holds and 8,192 characters: served the signed-in page where no session is refused, the server fails open (scanning/session_malformed.py)."}
    ],
    "cwes": ["CWE-287", "CWE-304", "CWE-306"]
   },
@@ -659,7 +660,8 @@
    "sources": [
     {"kind": "attack", "key": "brute_force", "depth": "partly"},
     {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-347"], "subtest": "forged_token"},
-    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-347", "CWE-321", "CWE-613"], "note": "The token the scan holds, read offline: its signature, its secret, its expiry."}
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-347", "CWE-321", "CWE-613"], "note": "The token the scan holds, read offline: its signature, its secret, its expiry."},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-636"], "note": "The logged-in check of one account, asked with every credential its session carries replaced by nothing, a value no session holds and 8,192 characters: served the signed-in page where no session is refused, the server fails open (scanning/session_malformed.py)."}
    ],
    "cwes": ["CWE-287", "CWE-347", "CWE-1392", "CWE-307", "CWE-321", "CWE-613"]
   },

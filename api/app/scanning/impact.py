@@ -180,8 +180,8 @@ DECLARED: dict[str, Declared] = {
     ),
     TestClass.SESSION_MANAGEMENT: Declared(
         _P,
-        sends="pages asked by GET with an old, a changed and no session; one spare session "
-        "signed out (counted as signs_in)",
+        sends="pages asked by GET with an old, a changed, a malformed and no session; one "
+        "spare session signed out (counted as signs_in)",
     ),
     # ── what Thorough adds ───────────────────────────────────────────────────
     TestClass.DIRECTORY_LISTING: Declared(_P, sends="the directories of the pages read"),

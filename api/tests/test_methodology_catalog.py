@@ -131,6 +131,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "attack:brute_force:partly",
         "attack:api_access_control/forged_token:partly:347",
         "check:session_management:partly:347,321,613",
+        "check:session_management:partly:636",
     ),
     # The cases a class stood for whatever part of it ran (fault 1).
     "WSTG-IDNT-04": (
@@ -147,6 +148,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "check:access_matrix:partly:306",
         "check:session_management:partly:304",
         "attack:brute_force/code_step:partly:304",
+        "check:session_management:partly:636",
     ),
     "WSTG-BUSL-07": (
         "attack:brute_force/lockout:partly:307",

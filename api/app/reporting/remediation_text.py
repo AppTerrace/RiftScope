@@ -401,6 +401,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "400 or 422, with a message about the length; no account is made.",
         "id": "400 atau 422, dengan pesan tentang panjang; tidak ada akun yang dibuat.",
     },
+    # ── A session that cannot be read, taken ─────────────────────────────────
+    "mit.failopen.title": {
+        "en": "Refuse a session that cannot be read",
+        "id": "Tolak sesi yang tidak dapat dibaca",
+    },
+    "mit.failopen.short": {
+        "en": "Make the code that reads the session refuse the request whenever reading it "
+        "fails (401, or the login page), and find the error path that lets it through.",
+        "id": "Buat kode yang membaca sesi menolak permintaan setiap kali pembacaannya gagal "
+        "(401, atau halaman login), lalu temukan jalur kesalahan yang meloloskannya.",
+    },
+    "mit.failopen.permanent": {
+        "en": "Deny by default: let a request through only where a session was read and found "
+        "valid. Catch every error of the code that decodes cookies and tokens and treat it as "
+        "no session; never fall back to a default or a last-known account. Limit the length "
+        "of cookies and headers at the proxy, and test empty, malformed and oversized "
+        "sessions in the application's own tests.",
+        "id": "Tolak secara bawaan: loloskan permintaan hanya jika sesi berhasil dibaca dan "
+        "dinyatakan sah. Tangkap setiap kesalahan kode yang mendekode cookie dan token dan "
+        "perlakukan sebagai tidak ada sesi; jangan pernah beralih ke akun bawaan atau akun "
+        "terakhir yang dikenal. Batasi panjang cookie dan header di proxy, dan uji sesi "
+        "kosong, rusak, dan terlalu panjang dalam pengujian aplikasi itu sendiri.",
+    },
+    "mit.failopen.action": {
+        "en": "Refuse every request whose session cannot be read.",
+        "id": "Tolak setiap permintaan yang sesinya tidak dapat dibaca.",
+    },
+    "mit.failopen.expect": {
+        "en": "401, 403 or a redirect to the login page: the signed-in page is not served.",
+        "id": "401, 403, atau pengalihan ke halaman login: halaman setelah masuk tidak disajikan.",
+    },
     # ── Names that lead nowhere ──────────────────────────────────────────────
     "mit.dangling.title": {
         "en": "Find out what {host} points at, and remove the record or the reference",

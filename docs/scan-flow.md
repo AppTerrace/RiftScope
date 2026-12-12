@@ -858,6 +858,17 @@ says so. No other account's page is ever asked for under such a name.
 
 Evidence names cookies, flags and lengths, never a value.
 
+### A session that cannot be read
+
+`api/app/scanning/session_malformed.py` — part of session handling, GET only.
+
+| What | How it is asked | A finding |
+|---|---|---|
+| A malformed session (CWE-636, OWASP Top 10:2025 A10) | for the first account whose logged-in check refuses a request with no session: the check asked once with the session, then with every cookie, bearer token or header of the session replaced by nothing, by a made-up value (three parts that are not base64 for a token of three parts) and by 8,192 characters, in that order, stopping at the first served | the signed-in page — the account's marker text where its login names one, the session's own answer where it names none — and, asked once more with no session, the check still refuses it. A check that serves a request with no session as well says so and reports nothing. Six requests at most; a key in the address is left alone |
+
+Evidence names the cookies and headers that were replaced and says what
+replaced them, never a value of the session's.
+
 ### The same, for the objects of an API
 
 `api/app/scanning/api_objects.py`

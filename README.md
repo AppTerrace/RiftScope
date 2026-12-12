@@ -1573,7 +1573,12 @@ approved scan, a schedule) is checked again when it starts.
     a new session (CWE-384); whether the session is still accepted after the
     target's own logout link, or the logout address its settings name
     (CWE-613); for a login with a one-time code on a step of its own,
-    whether the signed-in page answers before the code (CWE-304). Tokens are
+    whether the signed-in page answers before the code (CWE-304); whether
+    the logged-in check of one account, asked with every credential of its
+    session replaced by nothing, a made-up value and 8,192 characters, still
+    serves the signed-in page where no session is refused — a server that
+    fails open (CWE-636, OWASP Top 10:2025 A10;
+    `scanning/session_malformed.py`). Tokens are
     read offline: no signature, a signing secret from a short public list,
     no expiry. What cannot be told — no logged-in check, a check a visitor
     without a session passes, no logout address — is said, not guessed.

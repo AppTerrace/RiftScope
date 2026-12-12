@@ -41,7 +41,7 @@ The name is the one the request log and the scan's timeline file its requests un
 | `out_of_band` | `probes` | `changes_state` | the callback listener's address in parameters that take an address; with both keys also of a page named for an action |
 | `graphql` | `probes` | `destructive` | queries by GET with a quote in an argument; with both keys queries by POST and, of the mutations the plan lists, those that make something: sent with marked markup, the callback listener's address or an echo command |
 | `access_matrix` | `probes` | `changes_state` | each page asked as each test account and as nobody, by GET and HEAD; with both keys also the links named for an action |
-| `session_management` | `probes` | – | pages asked by GET with an old, a changed and no session; one spare session signed out (counted as signs_in) |
+| `session_management` | `probes` | – | pages asked by GET with an old, a changed, a malformed and no session; one spare session signed out (counted as signs_in) |
 | `directory_listing` | `probes` | – | the directories of the pages read |
 | `sensitive_files` | `probes` | – | a list of file names sites leave behind |
 | `input_validation` | not run in safe mode | `changes_state` | each approved form once valid, then once for each test of a field |

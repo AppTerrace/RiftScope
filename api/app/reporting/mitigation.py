@@ -1869,6 +1869,45 @@ def _short_password(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _fail_open(f: dict, lang: str, stack: str) -> dict:
+    """A signed-in page served for a malformed session
+    (app/scanning/session_malformed.py)."""
+    named = f.get("param") or ""
+    cookies = re.findall(r"the cookie ([^,\s]+)", named)
+    header = re.search(r"the header ([^,\s]+)", named)
+    if cookies:
+        sent = "Cookie: " + "; ".join(f"{c}=riftscope-not-a-session" for c in cookies)
+    elif header is not None:
+        sent = f"{header.group(1)}: riftscope-not-a-session"
+    else:
+        sent = "Authorization: Bearer riftscope.not-a.token"
+    return _advice(
+        "failopen",
+        lang,
+        code=(
+            "# Deny by default: a session that cannot be read is no session\n"
+            "def signed_in_user(request):\n"
+            "    try:\n"
+            '        claims = verify(request.cookies.get("session", ""))  # raises on anything wrong\n'
+            "    except Exception:\n"
+            "        return None  # never a default or a last-known account\n"
+            '    return load_user(claims["sub"])',
+            "python",
+        ),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema",
+            "https://owasp.org/Top10/2025/A10_2025-Mishandling_of_Exceptional_Conditions/",
+            "https://cwe.mitre.org/data/definitions/636.html",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), f"-H {shlex.quote(sent)} "),
+                t(lang, "mit.failopen.expect"),
+            )
+        ],
+    )
+
+
 def _dangling(f: dict, lang: str, stack: str) -> dict:
     host = f.get("param") or "the name"
     return _advice(
@@ -1989,6 +2028,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         _old_version,
     ),
     (re.compile(r"^Registration accepts a password of", re.I), _short_password),
+    (re.compile(r"^Signed-in page is served for a malformed session", re.I), _fail_open),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

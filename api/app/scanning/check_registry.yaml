@@ -1464,6 +1464,22 @@ spec:
       references:
         - https://www.rfc-editor.org/rfc/rfc6749
         - https://cwe.mitre.org/data/definitions/601.html
+    - id: session_management.malformed_session_accepted
+      version: 1
+      test_class: session_management
+      title: Signed-in page is served for a malformed session
+      cwe: [CWE-636]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://owasp.org/Top10/2025/A10_2025-Mishandling_of_Exceptional_Conditions/
+        - https://cwe.mitre.org/data/definitions/636.html
+      note: >-
+        The logged-in check of one account, asked by GET with every credential
+        its session carries replaced by nothing, a value no session holds and
+        8,192 characters. Reported only where the check refuses no session
+        before and after, and the answer is the signed-in page.
     # ── Destructive classes: only with both keys of the destructive authorization ──
     - id: active_sql_injection.in_parameter
       version: 1
