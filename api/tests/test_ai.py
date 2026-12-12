@@ -194,6 +194,12 @@ def test_the_compose_files_hand_the_ai_settings_to_the_processes_that_ask() -> N
         "RS_AI_LEVEL",
         "RS_AI_BULK_MODEL",
         "RS_AI_MONTHLY_TOKEN_CAP",
+        "RS_AI_RUN_BASE_URL",
+        "RS_AI_RUN_API_KEY",
+        "RS_AI_PLANNING_BASE_URL",
+        "RS_AI_PLANNING_API_KEY",
+        "RS_AI_PROJECT_MONTHLY_TOKEN_CAP",
+        "RS_AI_PROJECT_MONTHLY_COST_CAP",
     )
     root = pathlib.Path(__file__).resolve().parents[2]
     for path, services in (

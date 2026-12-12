@@ -2175,6 +2175,14 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Fixed
 
+- **The root compose file now hands the run and planning seats their own
+  address and key, and the per-project caps.** `compose.yaml` passed
+  `RS_AI_RUN_MODEL` but not `RS_AI_RUN_BASE_URL`, `RS_AI_RUN_API_KEY`,
+  `RS_AI_PLANNING_BASE_URL`, `RS_AI_PLANNING_API_KEY`,
+  `RS_AI_PROJECT_MONTHLY_TOKEN_CAP` or `RS_AI_PROJECT_MONTHLY_COST_CAP` to the
+  API and the worker, so values set in `.env` did not reach them; the Coolify
+  stack already passed them. `.env.example` names them now, and the test of the
+  compose files holds all six.
 - **The round designer could not propose most of the families of tests that
   change state.** The facts a model is sent named each family under a field
   the masking of secrets reads as a key, so the longer names (SQL injection,
