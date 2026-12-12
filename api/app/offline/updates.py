@@ -54,6 +54,7 @@ from app.models import User
 from app.offline import bundle as bundle_mod
 from app.offline import delta as delta_mod
 from app.offline import hierarchy, online, packages, service, signing, trust
+from app.offline import license as lic_mod
 from app.offline import package as package_mod
 
 log = logging.getLogger("riftscope.definitions")
@@ -357,6 +358,13 @@ def _refresh_license(db: Session, actor: User | None, document: bytes) -> tuple[
         return False, "The vendor's server answered with something that is not a license"
     if document.strip() == raw.strip():
         return False, ""
+    if lic_mod.same_license(document, raw):
+        # The same license signed anew (an ML-DSA-65 signature differs at
+        # every signing): nothing to install while the one installed is
+        # accepted. Where it is not, the new file is tried.
+        status = service.license_status(db)
+        if status is not None and status.state != lic_mod.LicenseState.INVALID:
+            return False, ""
     try:
         with db.begin_nested():
             service.install_license(db, document, actor)

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import StrEnum
 
-from app.offline import signing
+from app.offline import schemes, signing
 
 GRACE_DAYS = 14
 # A license is a few hundred bytes; anything much larger is not one.
@@ -141,6 +141,52 @@ def issue(lic: License, signer: signing.Signer) -> bytes:
         **fields,
     }
     return json.dumps(wrapper, indent=2).encode("utf-8")
+
+
+def same_license(a: bytes, b: bytes) -> bool:
+    """True iff two license files are one license from the same keys: the
+    same bytes, or bytes that differ only in a signature of a scheme that
+    signs anew each time.
+
+    ML-DSA-65 is such a scheme: its signature of the same payload is
+    different at every signing (docs/adr/0030-crypto-agility.md). The
+    vendor's server signs a license bound to an installation when it is
+    asked for it, so with a second key it answers two update checks with
+    two files that are one license; installing the second would add a
+    license record and an audit entry at every check. Anything else that
+    differs (the payload, the key, a certificate, which schemes signed, the
+    Ed25519 signature, which one key always makes the same for the same
+    payload) makes them two licenses.
+
+    Neither file is verified here: a caller that goes on to install the
+    second one has it verified then."""
+    if a.strip() == b.strip():
+        return True
+    left = _without_randomized_signatures(a)
+    return left is not None and left == _without_randomized_signatures(b)
+
+
+def _without_randomized_signatures(document: bytes) -> dict | None:
+    """A license file's wrapper with the bytes of every signature of a scheme
+    other than Ed25519 left out; None for what is not a license file."""
+    if len(document) > MAX_LICENSE_BYTES:
+        return None
+    try:
+        wrapper = json.loads(document.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(wrapper, dict):
+        return None
+    held = wrapper.get(signing.WRAPPER_FIELD)
+    if isinstance(held, dict) and isinstance(held.get("signatures"), list):
+        entries = [
+            {k: v for k, v in e.items() if k != "signature" or e.get("alg") == schemes.DEFAULT}
+            if isinstance(e, dict)
+            else e
+            for e in held["signatures"]
+        ]
+        wrapper[signing.WRAPPER_FIELD] = {**held, "signatures": entries}
+    return wrapper
 
 
 def _invalid(message: str) -> LicenseStatus:

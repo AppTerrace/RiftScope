@@ -19,7 +19,7 @@ import pytest
 from app.config import get_settings
 from app.models import AuditLog
 from app.offline import license as lic_mod
-from app.offline import online, packages, service
+from app.offline import online, packages, schemes, service, signing
 from app.rbac import Role
 from app.scanning import cve_feed, header_rules
 from tests import defpack
@@ -379,6 +379,72 @@ def test_a_renewed_license_arrives_with_the_check(admin, db, online_on) -> None:
     r = admin.post("/api/system/definitions/check")
     assert r.status_code == 200 and r.json()["license_refreshed"] is False
     assert r.json()["license_note"]
+
+
+def test_one_license_signed_anew_by_a_randomized_scheme_is_one_license() -> None:
+    ed, ml = defpack.dev_signer(), signing.LocalSigner.generate(schemes.ML_DSA_65)
+    lic = lic_mod.License("RS-SAME01", "Acme Corp", 0, [], "2026-01-01", "2027-01-01")
+    first = lic_mod.issue(lic, signing.MultiSigner([ed, ml]))
+    second = lic_mod.issue(lic, signing.MultiSigner([ed, ml]))
+    # ML-DSA-65 signs differently each time; the Ed25519 signature is the same.
+    assert first != second
+    assert json.loads(first)["signature"] == json.loads(second)["signature"]
+    assert lic_mod.same_license(first, second)
+    assert lic_mod.same_license(lic_mod.issue(lic, ed), lic_mod.issue(lic, ed))
+    # Anything else that differs makes two licenses: one scheme fewer, another
+    # Ed25519 key, another payload, or an Ed25519 signature changed.
+    assert not lic_mod.same_license(first, lic_mod.issue(lic, ed))
+    other_ed = signing.LocalSigner.generate(schemes.ED25519)
+    assert not lic_mod.same_license(first, lic_mod.issue(lic, signing.MultiSigner([other_ed, ml])))
+    later = lic_mod.License("RS-SAME01", "Acme Corp", 0, [], "2026-01-01", "2027-06-01")
+    assert not lic_mod.same_license(first, lic_mod.issue(later, signing.MultiSigner([ed, ml])))
+    changed = json.loads(first)
+    sig = bytearray(base64.b64decode(changed["signature"]))
+    sig[0] ^= 1
+    changed["signature"] = base64.b64encode(bytes(sig)).decode()
+    assert not lic_mod.same_license(first, json.dumps(changed).encode())
+    assert not lic_mod.same_license(first, b"not a license")
+    assert not lic_mod.same_license(b"[]", b"[1]")
+
+
+def test_a_license_the_server_signs_anew_at_each_check_is_installed_once(
+    admin, db, online_on
+) -> None:
+    # With a second key of a randomized scheme the vendor's server answers
+    # each check with another file of the same license (ADR 0030).
+    signer = signing.MultiSigner(
+        [defpack.dev_signer(), signing.LocalSigner.generate(schemes.ML_DSA_65)]
+    )
+    renewed = lic_mod.License(
+        license_id="RS-TEST",
+        org="Acme Corp",
+        target_cap=0,
+        modules=[],
+        issued_at=date.today().isoformat(),
+        expires_at=(date.today() + timedelta(days=730)).isoformat(),
+    )
+    vendor = Vendor(_web_rules("x", 1))
+    vendor.license_raw = lic_mod.issue(renewed, signer)
+    online_on(vendor)
+    assert admin.post("/api/system/definitions/check").json()["license_refreshed"] is True
+    again = lic_mod.issue(renewed, signer)
+    assert again != vendor.license_raw
+    vendor.license_raw = again
+    r = admin.post("/api/system/definitions/check")
+    assert r.status_code == 200 and r.json()["license_refreshed"] is False
+    assert not r.json()["license_note"]
+
+    def installs() -> int:
+        return sum(
+            a.action == "license.install" and a.details.get("via") == "update_check"
+            for a in db.query(AuditLog)
+        )
+
+    assert installs() == 1
+    # The same payload signed by one key fewer is another license.
+    vendor.license_raw = lic_mod.issue(renewed, defpack.dev_signer())
+    assert admin.post("/api/system/definitions/check").json()["license_refreshed"] is True
+    assert installs() == 2
 
 
 def test_a_token_the_vendor_no_longer_knows_is_replaced(admin, db, online_on) -> None:

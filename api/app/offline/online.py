@@ -215,10 +215,14 @@ def activate(db: Session, actor: User) -> lic_mod.LicenseStatus:
         raise unreachable(e) from e
     if len(document) > MAX_ANSWER_BYTES:
         raise OnlineError("The vendor's server answered with something that is not a license")
-    if document.strip() == raw.strip():
+    if lic_mod.same_license(document, raw):
         # The license needs no binding: registered, and nothing to install.
+        # The same license signed anew (an ML-DSA-65 signature differs at
+        # every signing) is not installed either while the one installed is
+        # accepted; where it is not, the new file is tried.
         status = service.license_status(db)
         if status is None:  # it was read a moment ago
             raise OnlineError("The license is no longer installed")
-        return status
+        if document.strip() == raw.strip() or status.state != lic_mod.LicenseState.INVALID:
+            return status
     return service.install_license(db, document, actor)
