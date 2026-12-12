@@ -287,7 +287,13 @@ def _component(f: dict, lang: str) -> dict:
 # writes it now (cookie "sid" lacks …) and as it used to (Set-Cookie sid: missing …).
 _COOKIE_NAME_RE = re.compile(r'^(?:cookie "([^"\n]+)" |Set-Cookie (\S+): missing)', re.M)
 _OWASP_CS = "https://cheatsheetseries.owasp.org/cheatsheets"
-_WSTG = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
+# The guide's pages of the version the methodology cites (v4.2,
+# app/methodology.py): "latest" is the edition in development, whose cases
+# are renumbered and renamed as it is written.
+_WSTG = "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing"
+# A case the guide gained after v4.2 has no page of that version. It is
+# linked where it stands today; that address may move.
+_WSTG_IN_DEVELOPMENT = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
 
 
 def _banner(f: dict, lang: str, stack: str) -> dict:
@@ -915,7 +921,7 @@ def _source_map(f: dict, lang: str, stack: str) -> dict:
             "nginx",
         ),
         references=[
-            f"{_WSTG}/01-Information_Gathering/05-Review_Web_Page_Content_for_Information_Leakage",
+            f"{_WSTG}/01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage",
             "https://cwe.mitre.org/data/definitions/540.html",
         ],
         verify=[
@@ -1552,7 +1558,7 @@ def _oauth_flow(f: dict, lang: str, stack: str) -> dict:
         short_key=f"mit.oauthflow.short_{kind}",
         references=[
             _OAUTH_BCP,
-            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+            f"{_WSTG_IN_DEVELOPMENT}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
         ],
         verify=[
             _step(
@@ -1570,7 +1576,7 @@ def _redirect_uri(f: dict, lang: str, stack: str) -> dict:
         lang,
         references=[
             _OAUTH_BCP,
-            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+            f"{_WSTG_IN_DEVELOPMENT}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
         ],
         verify=[
             _step(

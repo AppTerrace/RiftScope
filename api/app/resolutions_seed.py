@@ -180,7 +180,7 @@ _GUIDES += [
         "code_example": "# nginx: never serve dotfiles or backups\nlocation ~ /\\.(?!well-known) { deny all; }\nlocation ~* \\.(bak|old|swp|sql|zip)$ { deny all; }",
         "code_language": "nginx",
         "references": [
-            "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information",
+            "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information",
             "https://cwe.mitre.org/data/definitions/538.html",
         ],
     },
@@ -456,8 +456,23 @@ _GUIDES += [
 ]
 
 
+# A link this seed used to store, and what it stores now. The testing guide's
+# "latest" address is the edition in development; the seed names the version
+# the methodology cites (tests/test_wstg_links.py). A guide stored before
+# keeps everything else it holds, edited or not: only this one address is
+# replaced, where it still stands exactly as it was seeded.
+_GUIDE = "https://owasp.org/www-project-web-security-testing-guide"
+_PAGE = (
+    "4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/"
+    "04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information"
+)
+_MOVED_LINKS = {f"{_GUIDE}/latest/{_PAGE}": f"{_GUIDE}/v42/{_PAGE}"}
+
+
 def seed_resolutions(db: Session) -> int:
-    """Insert any resolution guides that aren't present yet. Idempotent."""
+    """Insert any resolution guides that aren't present yet. Idempotent.
+
+    A stored guide is left as it is, but for a link listed in _MOVED_LINKS."""
     added = 0
     for g in _GUIDES:
         exists = db.scalar(
@@ -468,6 +483,7 @@ def seed_resolutions(db: Session) -> int:
         if exists is None:
             db.add(ResolutionGuide(**g))
             added += 1
-    if added:
-        db.flush()
+        elif any(link in _MOVED_LINKS for link in exists.references or []):
+            exists.references = [_MOVED_LINKS.get(link, link) for link in exists.references]
+    db.flush()
     return added

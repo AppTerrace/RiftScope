@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 44 | 119 | 34 | 3 | 200 |
+| All rows | 45 | 118 | 34 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 82 | 13 | 95 |
+| P1 | 81 | 13 | 94 |
 | P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
@@ -251,7 +251,7 @@ The product carries its own methodology catalogue: the 97 cases of WSTG v4.2 plu
 | TR2 | A check declares the WSTG case it tests | WSTG v4.2 | partial | `api/app/models.py:1080`, `api/app/routers/findings.py:982`, `api/app/methodology.py:1262` | `Finding.test_case_id` is set only by a person. Otherwise the link is derived from test class, CWE and words in the title: rewording a title can move a finding to another case | M | P1 |
 | TR3 | Editions agree, or the difference is explained | Top 10:2021 and 2025 | partial | `api/app/top10.py:196`, `api/app/scanning/function_writes.py:1486` | The CWE lookup wins over the stored category for 2025, so a lower account creating an admin (CWE-269, A01:2021) shows as A06:2025, and missing authentication (CWE-306) moves from A01:2021 to A07:2025 | S | P1 |
 | TR4 | A Top 10 row distinguishes "tested, nothing found" from "not tested" | Owner goal 1 | missing | `api/app/reporting/html.py:903` | The table counts findings only | S | P1 |
-| TR5 | Reference links point at the version cited | WSTG v4.2 | partial | `api/app/reporting/mitigation.py:290` | The catalogue is pinned to v4.2 but links go to `/latest/`, whose numbering will change with v5 | S | P1 |
+| TR5 | Reference links point at the version cited | WSTG v4.2 | met | `api/app/reporting/mitigation.py:293`, `api/app/resolutions_seed.py:468`, `api/tests/test_wstg_links.py` | Links go to `/v42/`; each of the twenty pages named was fetched there on 12 Dec 2026 and a test holds the list. One case v4.2 does not have (OAuth weaknesses) is linked in the edition in development, by a constant that says so. The one stored resolution guide with such a link is corrected at start | S | P1 |
 
 ## 9. Testing AI targets
 
@@ -471,3 +471,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 12 Dec 2026 | P1-2 (4 of n) | ATK-1, F1a | ATT&CK Enterprise v20.1 is a data file written from MITRE's STIX collection, and `riftscope_attack_crosswalk.json` maps each of the 53 weakness classes to techniques with a reason and MITRE's own sentence behind it (every quote checked against the collection by the script that wrote the file). Techniques are mapping rows: issued with the finding, stored with the version, moved only when it is filed again, left alone by approved controls. Shown in the web tip, printed in both report formats, named among a report's standards with file and digest. A newer ATT&CK moves nothing until a crosswalk is written for it (test). ATK-1 missing → partial |
 | 2026-12-12 | CI-0 | CI-0 | The whole gate on `b19870b`: every step passed but one API test of 5,995, a proxy burst test that passes alone; its own echo server now takes the burst (backlog 128). |
 | 2026-12-12 | P1-2 (5 of n) | D7c, D4d | NIST CSF 2.0 is a framework file written from NIST CSWP 29 (the whole Core, thirteen Subcategories offered for mapping); version 2 of the weakness classes, a second file, places every class under a Subcategory and changes nothing else (the snapshot is compared for the frameworks it was written with). D7c missing → partial. |
+| 2026-12-12 | P1-2 (6 of n) | TR5 | The advice links the testing guide at `/v42/`, the version the methodology cites; twenty pages checked at that address and held by a test; the one case v4.2 lacks is linked in the edition in development and nothing else is. |

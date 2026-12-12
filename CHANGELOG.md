@@ -459,6 +459,14 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A finding's links to the OWASP testing guide go to v4.2, the version
+  the methodology cites.** They went to the guide's "latest" address, which
+  is the edition being written: its cases are renumbered and renamed, and
+  one linked page had already moved. One case the guide gained after v4.2
+  (OAuth weaknesses) has no v4.2 page and is still linked in the edition
+  being written. The one resolution guide that carried such a link is
+  corrected at the next start, on an installation that already holds it
+  too; nothing else of a stored guide is touched.
 - **What the images are built from is named exactly.** Every base image in
   the Dockerfiles and every image in the compose files is named by tag and
   by digest (`docker-compose.offline.yml` keeps `postgres:16` by tag, for an
