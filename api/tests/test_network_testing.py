@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import findings_scope
+from app import findings_scope, methods
 from app.assets import reading
 from app.enums import ProjectStatus, TargetStatus, VerificationMethod, VerificationStatus
 from app.models import ScanRequest, Target, User
@@ -683,3 +683,24 @@ def test_a_later_scan_that_did_not_ask_did_not_look() -> None:
     default = finding("10.0.0.5:21/tcp", "tcp/21:default-credential:admin")
     assert findings_scope.could_reobserve(scan(network_logins=True), default) is True
     assert findings_scope.could_reobserve(scan(service_probes=True), default) is False
+
+
+@pytest.mark.parametrize("lang", ["en", "id"])
+def test_the_report_says_what_was_left_for_a_person(lang) -> None:
+    """SP 800-115 §5.1 and §5.2: offline password cracking and exploitation
+    of a network service beyond a proof are not carried out, and the report's
+    statement of the attack phase says so in both report languages."""
+    records = {name: 1 for name in methods.RECORDS}
+    for method in methods.statement(records, lang):
+        by_key = {phase["key"]: phase for phase in method["phases"]}
+        attack = by_key.get("attack") or by_key["exploitation"]
+        said = attack["limit"]
+        words = {
+            "en": ("offline", "default credential", "for a person to test"),
+            "id": ("luring", "kredensial bawaan", "untuk diuji oleh orang"),
+        }[lang]
+        assert all(word in said for word in words), (method["id"], said)
+        assert attack["state"] == methods.IN_PART  # never stated as carried out in full
+    nist = next(m for m in methods.statement(records, "en") if m["id"] == "nist_sp_800_115")
+    discovery = {p["key"]: p for p in nist["phases"]}["discovery"]["limit"]
+    assert "UDP" in discovery and "ARP is not used" in discovery

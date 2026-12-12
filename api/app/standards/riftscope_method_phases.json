@@ -109,8 +109,8 @@
      "attack_scans"
     ],
     "limit": {
-     "en": "Stops at showing the weakness: at most one harmless fact that shows the impact. No access is kept and no data is taken.",
-     "id": "Berhenti pada pembuktian kelemahan: paling banyak satu fakta tak berbahaya yang menunjukkan dampaknya. Akses tidak dipertahankan dan data tidak diambil."
+     "en": "Stops at showing the weakness: at most one harmless fact that shows the impact. No access is kept and no data is taken. On a network service it stops at one sign-in with a well-known default credential, from a fixed list and only where the engagement authorized state-changing tests. Exploiting a network service beyond that proof, and cracking passwords offline, are not carried out: they are for a person to test.",
+     "id": "Berhenti pada pembuktian kelemahan: paling banyak satu fakta tak berbahaya yang menunjukkan dampaknya. Akses tidak dipertahankan dan data tidak diambil. Pada layanan jaringan, pengujian berhenti pada satu kali masuk dengan kredensial bawaan yang dikenal luas, dari daftar tetap dan hanya bila penugasan mengizinkan pengujian yang mengubah keadaan. Eksploitasi layanan jaringan melampaui bukti itu, dan pemecahan kata sandi secara luring, tidak dilakukan: keduanya untuk diuji oleh orang."
     }
    },
    "post_exploitation": {
@@ -154,8 +154,8 @@
      "cases_tested"
     ],
     "limit": {
-     "en": "On the targets in scope only. A network range is searched by TCP connection only. How far each test case was tested is in the test coverage section.",
-     "id": "Hanya pada target dalam ruang lingkup. Rentang jaringan diperiksa dengan koneksi TCP saja. Sejauh mana tiap kasus uji diuji ada pada bagian cakupan pengujian."
+     "en": "On the targets in scope only. A network range is searched by TCP connection, by one query to a fixed list of UDP services and, where the scanner's host permits it, by ICMP echo; ARP is not used, and a UDP service outside that list is not found. How far each test case was tested is in the test coverage section.",
+     "id": "Hanya pada target dalam ruang lingkup. Rentang jaringan diperiksa dengan koneksi TCP, dengan satu kueri ke daftar tetap layanan UDP dan, bila host pemindai mengizinkan, dengan ICMP echo; ARP tidak digunakan, dan layanan UDP di luar daftar itu tidak ditemukan. Sejauh mana tiap kasus uji diuji ada pada bagian cakupan pengujian."
     }
    },
    "attack": {
@@ -165,8 +165,8 @@
      "attack_scans"
     ],
     "limit": {
-     "en": "Stops at verifying the weakness. What the guide describes beyond that is not done: privileges are not escalated to reach further resources, and no tools are installed on a target.",
-     "id": "Berhenti pada verifikasi kelemahan. Yang diuraikan panduan setelah itu tidak dilakukan: hak akses tidak dinaikkan untuk menjangkau sumber daya lain, dan tidak ada alat yang dipasang pada target."
+     "en": "Stops at verifying the weakness. What the guide describes beyond that is not done: privileges are not escalated to reach further resources, and no tools are installed on a target. On a network service it stops at one sign-in with a well-known default credential, from a fixed list and only where the engagement authorized state-changing tests. Exploiting a network service beyond that proof, and cracking passwords offline, are not carried out: they are for a person to test.",
+     "id": "Berhenti pada verifikasi kelemahan. Yang diuraikan panduan setelah itu tidak dilakukan: hak akses tidak dinaikkan untuk menjangkau sumber daya lain, dan tidak ada alat yang dipasang pada target. Pada layanan jaringan, pengujian berhenti pada satu kali masuk dengan kredensial bawaan yang dikenal luas, dari daftar tetap dan hanya bila penugasan mengizinkan pengujian yang mengubah keadaan. Eksploitasi layanan jaringan melampaui bukti itu, dan pemecahan kata sandi secara luring, tidak dilakukan: keduanya untuk diuji oleh orang."
     },
     "rests_on": [
      "Some exploits enable testers to escalate their privileges on the system or network to gain access to additional resources.",

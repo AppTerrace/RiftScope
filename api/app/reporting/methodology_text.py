@@ -350,10 +350,14 @@ LEFT: dict[str, dict[str, str]] = {
         "tempat data disimpan.",
     ),
     "WSTG-CONF-01": _t(
-        "UDP services, and whether an open service asks for a password: a scan opens a "
-        "connection and reads what is said first.",
-        "Layanan UDP, dan apakah layanan terbuka meminta kata sandi: pemindaian hanya membuka "
-        "koneksi dan membaca apa yang pertama dikatakan.",
+        "Ports outside the plan's list and UDP services outside the few a scan asks; a service "
+        "that answers only inside TLS, which is named by its port; and sign-in beyond a short "
+        "list of default credentials, tried only where state-changing tests are authorized and "
+        "not at SSH, MySQL, SMB or remote desktop.",
+        "Port di luar daftar rencana dan layanan UDP di luar beberapa yang ditanyai pemindaian; "
+        "layanan yang hanya menjawab di dalam TLS, yang dinamai menurut port-nya; dan masuk di "
+        "luar daftar pendek kredensial bawaan, yang hanya dicoba bila pengujian yang mengubah "
+        "keadaan diizinkan, dan tidak pada SSH, MySQL, SMB, atau desktop jarak jauh.",
     ),
     "WSTG-CONF-02": _t(
         "Sample applications, debug switches and settings that show only on the server itself.",
