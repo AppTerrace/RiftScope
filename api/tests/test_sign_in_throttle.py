@@ -232,3 +232,44 @@ def test_the_guide_gives_the_limits_the_code_has_and_every_way_in() -> None:
         compose = (root / name).read_text(encoding="utf-8")
         assert "RS_SIGN_IN_CLIENT_FAILURES:" in compose, name
         assert "RS_SIGN_IN_CLIENT_WINDOW_MINUTES:" in compose, name
+
+
+def test_the_address_counted_is_the_one_the_web_server_saw(
+    client: TestClient, make_user, limit
+) -> None:
+    """The address is read from X-Real-IP, which the shipped web server writes
+    over whatever the client sent; X-Forwarded-For, whose first entry the
+    client writes, changes nothing. That holds while every request passes
+    the web server: no shipped stack publishes the API's own port, and no
+    location that hands requests to the API sets a proxy header of its own
+    (nginx would then drop the inherited ones, X-Real-IP with them)."""
+    import yaml
+
+    limit(3)
+    user = make_user()
+    for n in range(4):
+        r = client.post(
+            "/api/auth/login",
+            json={"email": user.email, "password": _WRONG},
+            headers={"X-Real-IP": "203.0.113.14", "X-Forwarded-For": f"198.51.100.{n}"},
+        )
+        assert r.status_code == (401 if n < 3 else 429)
+
+    root = Path(__file__).resolve().parents[2]
+    stacks = sorted(root.glob("compose*.yaml")) + sorted(
+        (root / "deploy").glob("docker-compose*.yml")
+    )
+    assert len(stacks) >= 4
+    for stack in stacks:
+        services = yaml.safe_load(stack.read_text(encoding="utf-8"))["services"]
+        assert "ports" not in (services.get("api") or {}), stack.name
+    for name in ("web/nginx.conf", "deploy/nginx.conf"):
+        server = (root / name).read_text(encoding="utf-8").split("server {", 1)[1]
+        assert "\n    proxy_set_header X-Real-IP $remote_addr;\n" in server, name
+        blocks = re.findall(r"\n    location [^{]*\{(.*?)\n    \}", server, re.S)
+        proxied = [b for b in blocks if "proxy_pass http://api:8000" in b]
+        assert proxied, name
+        for block in proxied:
+            assert "proxy_set_header" not in block, name
+    guide = re.sub(r"\s+", " ", (root / "deploy" / "README.md").read_text(encoding="utf-8"))
+    assert "No shipped compose file publishes the API's own port" in guide

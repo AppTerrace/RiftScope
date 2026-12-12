@@ -756,9 +756,14 @@ client.
   that nobody can fill it from the sign-in page. What was typed is written
   nowhere.
 - The count by client is kept in the API's memory: restarting the API
-  forgets it. The address is the one the shipped web server saw. Where
-  another proxy stands in front and hands every request on from one address
-  (some platforms do), everyone shares one count: set
+  forgets it. The address is the one the shipped web server saw: it writes
+  it into `X-Real-IP` over whatever the client sent, and `X-Forwarded-For`,
+  whose first entry the client writes, is not read. No shipped compose file
+  publishes the API's own port. Keep it so: a client that reaches the API
+  without passing the web server can name any address there and is not held
+  by this limit (the lock by account still holds). Where another proxy
+  stands in front and hands every request on from one address (some
+  platforms do), everyone shares one count: set
   `RS_SIGN_IN_CLIENT_FAILURES=0` there, which switches this limit off, and
   limit by client at that proxy.
 - **Someone locking a colleague out on purpose.** A person who knows an
