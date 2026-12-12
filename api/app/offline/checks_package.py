@@ -43,8 +43,9 @@ file that does not hold refuses the whole package (code ``validation``, or
 What the reader decides:
 
 * **In use with its release, and only then.** The entries of the release in
-  use describe that release's templates (:func:`sync`). A newer release is
-  the whole set; a withdrawn one takes its entries with it.
+  use describe that release's templates (:func:`sync`), held to the
+  standards this process reads now. A newer release is the whole set; a
+  withdrawn one takes its entries with it.
 * **A scan on other templates is not described.** An operator's upload or a
   mounted directory hides the vendor's templates, and their results are filed
   under the shipped ``nuclei.template`` as before.
@@ -63,13 +64,14 @@ import shutil
 import tempfile
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import yaml
 from sqlalchemy.orm import Session
 
 from app import cwe as cwe_list
-from app import methodology
+from app import methodology, standards_registry
 from app.offline import defs
 from app.offline.defs import DefinitionError
 from app.offline.package import API_VERSION
@@ -365,20 +367,25 @@ def in_use(release_dir: str, release: str) -> Delivered | None:
 
 
 _lock = threading.Lock()
-_mark: tuple[int, str] | None = None
+_mark: tuple[tuple[int, str] | None, tuple[Path, ...]] | None = None
 
 
 def sync(db: Session) -> bool:
     """The check entries of the release in use are the ones in use in this
     process, and no other. Asked where a package is imported or withdrawn,
     where a scan resolves the templates it runs, and where a finding's check
-    is described; one query when nothing changed. Returns whether the set of
-    entries changed."""
+    is described; one query when nothing changed. Where the standards this
+    process reads changed since (a taxonomy release was put in use or
+    withdrawn), the entries are held to every step again, as a process that
+    starts now would hold them. Returns whether the set of entries changed."""
     from app.offline import packages
 
     global _mark
     row = packages.active_one(db, PACKAGE)
-    mark = (row.sequence, row.sha256) if row is not None else None
+    mark = (
+        (row.sequence, row.sha256) if row is not None else None,
+        standards_registry.delivered(),
+    )
     with _lock:
         if mark == _mark:
             return False

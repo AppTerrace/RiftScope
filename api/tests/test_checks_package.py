@@ -20,7 +20,7 @@ import pytest
 import yaml
 from sqlalchemy import func, select
 
-from app import mappings, top10
+from app import mappings, methodology, standards_registry, top10
 from app.config import get_settings
 from app.enums import ScanEngine
 from app.enums import TestClass as _TC  # not a test, whatever its name
@@ -701,3 +701,44 @@ def test_a_release_damaged_on_disk_describes_nothing(admin, db, caplog, monkeypa
     assert directory is not None and delivered_checks.in_use() is None
     assert "are not read" in caplog.text and "RiftScope ships" in caplog.text
     assert _named(db).check == "nuclei.template"
+
+
+def test_the_entries_in_use_are_held_again_to_standards_that_changed(
+    admin, db, tmp_path, caplog, monkeypatch
+) -> None:
+    import json
+
+    assert _one(_import(admin, _release()))["outcome"] == "installed"
+    assert _named(db).check == ADMIN
+    # A newer table of test sources, as a taxonomy release delivers one, that
+    # no longer gives the Nuclei engine WSTG-CONF-05: the case the entry of
+    # the administration console names.
+    table = methodology.crosswalk()
+    case = dict(table.document["cases"]["WSTG-CONF-05"])
+    case["sources"] = [s for s in case["sources"] if s["key"] != "nuclei"]
+    newer = tmp_path / "riftscope_test_sources_newer.json"
+    newer.write_text(
+        json.dumps(
+            {
+                **table.document,
+                "version": str(int(table.version) + 1),
+                "based_on": table.version,
+                "cases": {"WSTG-CONF-05": case},
+            }
+        )
+    )
+    before = standards_registry.delivered()
+    # (the application's logging set-up turns the logger off)
+    monkeypatch.setattr(checks_package.log, "disabled", False)
+    try:
+        standards_registry.deliver((*before, newer))
+        with caplog.at_level(logging.ERROR, logger="riftscope.checks"):
+            # The process held the entries to the table it read before: with
+            # the newer one they no longer hold, and describe nothing.
+            assert _named(db).check == "nuclei.template"
+        assert delivered_checks.in_use() is None
+        assert "does not name the nuclei engine for WSTG-CONF-05" in caplog.text
+    finally:
+        standards_registry.deliver(before)
+    # The newer table is withdrawn: the entries hold again, and are in use.
+    assert _named(db).check == ADMIN

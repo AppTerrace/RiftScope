@@ -43,7 +43,7 @@ Seven steps (`docs/plugin-contract.md`, 1.4). The entry is held to what the test
 
 ### 6. In use only with its release
 
-The entries in use are those of the release of the package in use, and they describe the templates of that release's own directory. A newer release is the whole set, and a withdrawn one takes its entries with it (the pattern of record 0021, part 13). A scan on an operator's templates is described by none. The process that imports is in step at once; a process that runs scans is in step when a scan resolves its templates, which is the moment it fixes what it runs.
+The entries in use are those of the release of the package in use, and they describe the templates of that release's own directory. A newer release is the whole set, and a withdrawn one takes its entries with it (the pattern of record 0021, part 13). A scan on an operator's templates is described by none. The process that imports is in step at once; a process that runs scans is in step when a scan resolves its templates, which is the moment it fixes what it runs. At that moment the entries are also held again to the standards the process reads, so a newer table of test sources that no longer gives the Nuclei engine a case an entry names takes that release's entries out of use, as a restart would.
 
 This is not built on a 30-second poll as the standards are, because the entries matter at one point only, and a scan asks the database for its templates at that point already.
 
