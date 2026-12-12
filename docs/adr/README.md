@@ -64,3 +64,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0057](0057-mobile-apps-from-the-file.md) | A mobile app is analysed from its file and never run; as a target it is not an address, and the gate never opens for it | accepted |
 | [0058](0058-benchmark-as-a-customer.md) | What the engine finds is measured by driving the product over its own API as a customer would, against answer keys, with every unknown finding judged by a person | accepted |
 | [0059](0059-probes-for-an-ai-application.md) | A target is an AI application because a person says so; its probes are fixed texts judged by code, and a finding is filed under the lists for AI applications by the check that filed it | accepted |
+| [0060](0060-plugin-contract.md) | A check can arrive as data in a signed package, an engine adapter is code that ships with the build, and both are held to one written, versioned contract | accepted |
