@@ -17,6 +17,10 @@ What is held here:
   table beside it; no other weakness is filed under any entry;
 - a later edition of the list is filed under by nothing until a table is
   written for it, and then with no change to code.
+
+Version 2 of the table adds the entries and the tests a finding is filed
+under by the check that filed it (the probes for a target declared an AI
+application, roadmap P1-8): tests/test_ai_lists_by_check.py.
 """
 
 from __future__ import annotations
@@ -133,15 +137,19 @@ def test_the_table_says_something_of_every_entry() -> None:
 
 
 def test_a_weakness_is_filed_under_an_entry_only_by_the_table() -> None:
-    assert top10.ai_lists() == (LLM_2026,)
+    assert top10.ai_lists() == (LLM_2026, "asi_2026")
     assert top10.lists()[LLM_2026] == (LLM, "2026")
     assert top10.derived("CWE-1427", "A03:2021")[LLM_2026] == ("LLM01:2026", top10.OURS, "CWE-1427")
     # The lists' own word files nothing: they cite no weakness.
     assert top10.from_cwe("CWE-1427", LLM_2026) == ""
     for other in ("CWE-79", "CWE-200", "CWE-400", "CWE-1426", ""):
         assert LLM_2026 not in top10.derived(other, "")
-    # The agentic list and the guide are filed under by nothing.
-    assert not [key for key in top10.lists() if key.startswith(("asi", "aitg"))]
+    # No weakness is filed under an entry of the agentic list, and the guide
+    # is no list of weaknesses: its tests are a check's, never a weakness's.
+    assert top10.lists()["asi_2026"] == (AGENTIC, "2026")
+    for weakness in ("CWE-1427", "CWE-79", "CWE-863", ""):
+        assert "asi_2026" not in top10.derived(weakness, "")
+    assert not [key for key in top10.lists() if key.startswith("aitg")]
     assert top10.name("LLM08:2026") == "Hidden Context Exposure"
     assert top10.label("LLM01:2026", "id") == "LLM01:2026 Prompt Injection"
 
@@ -182,7 +190,7 @@ def test_a_report_prints_the_entry_and_names_the_list_and_the_table(db, make_tar
     assert named[LLM]["version"] == "2026" and named[LLM]["findings"] == 1
     assert named[LLM]["file"] == "app/standards/owasp_llm_top10_2026.json"
     assert named[LLM]["sha256"] == registry.get(LLM, "2026").sha256
-    assert named[top10.AI_CHOICES]["file"] == "app/standards/riftscope_ai_lists.json"
+    assert named[top10.AI_CHOICES]["file"] == "app/standards/riftscope_ai_lists_2.json"
     for standard in (LLM, top10.AI_CHOICES):
         for lang in ("en", "id"):
             assert firm_text.STRINGS[f"std.note.{standard}"][lang].strip()
@@ -206,12 +214,12 @@ def test_a_later_edition_is_filed_under_by_nothing_until_a_table_is_written(tmp_
         filed = top10.derived("CWE-1427", "A03:2021")
         assert filed[LLM_2026][0] == "LLM01:2026" and "llm_2027" not in filed
     table = _table()
-    table.update(version="2")
+    table.update(version="3")
     table["written_for"][LLM] = "2027"
     table["by_weakness"] = {
         "owasp_llm_top10/2027": {"1427": {"entry": "LLM02:2027", "why": "Renumbered (made up)."}}
     }
-    _write(tmp_path, "riftscope_ai_lists_2.json", table)
+    _write(tmp_path, "riftscope_ai_lists_3.json", table)
     with registry.also_read(tmp_path):
         filed = top10.derived("CWE-1427", "A03:2021")
         assert filed["llm_2027"] == ("LLM02:2027", top10.OURS, "CWE-1427")
@@ -230,9 +238,9 @@ def test_a_later_edition_is_filed_under_by_nothing_until_a_table_is_written(tmp_
 )
 def test_a_table_that_names_no_entry_or_no_reason_is_refused(tmp_path, row) -> None:
     table = _table()
-    table.update(version="2")
+    table.update(version="3")
     table["by_weakness"]["owasp_llm_top10/2026"]["1427"] = row
-    _write(tmp_path, "riftscope_ai_lists_2.json", table)
+    _write(tmp_path, "riftscope_ai_lists_3.json", table)
     with registry.also_read(tmp_path), pytest.raises(registry.RegistryError) as refused:
         top10.derived("CWE-1427", "A03:2021")
-    assert "riftscope_ai_lists_2.json" in str(refused.value)
+    assert "riftscope_ai_lists_3.json" in str(refused.value)

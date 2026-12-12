@@ -118,7 +118,7 @@ def _lists(finding: Finding, api: bool) -> dict[tuple[str, str], tuple[str, str,
     typed = finding.is_manual and not getattr(finding, "source_tool", "")
     out = {}
     for key, (item, how, basis) in top10.derived(
-        finding.cwe, finding.owasp_category, api=api
+        finding.cwe, finding.owasp_category, api=api, check=finding.check_id or ""
     ).items():
         # The stored category of a finding a person typed is what they wrote.
         origin = top10.WRITTEN if typed and how == top10.FILED else how
@@ -139,10 +139,22 @@ def _techniques(finding: Finding) -> dict[tuple[str, str, str], tuple[str, str]]
     return {(read.id, read.version, item): (attack.ORIGIN, basis) for item, basis in found.items()}
 
 
+def _tests(finding: Finding) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """The tests of the AI Testing Guide ``finding`` is filed under, by the
+    check that filed it (app/top10.py, ``ai_tests``):
+    ``{(standard, version, test): (origin, basis)}``."""
+    check = finding.check_id or ""
+    return {
+        row: (top10.OURS, f"{top10.BY_CHECK}{check}"[:64])
+        for row in top10.ai_tests().get(check, ())
+    }
+
+
 def _derived(standard: str, version: str) -> bool:
     """Whether a row of this standard is worked out from the finding's own
-    classification (a Top 10 list, ATT&CK) and not approved by a person."""
-    return (standard, version) in _keys() or standard == ATTACK
+    classification (a Top 10 list, ATT&CK) or from the check that filed it
+    (a test of the AI Testing Guide), and not approved by a person."""
+    return (standard, version) in _keys() or standard in (ATTACK, top10.AITG)
 
 
 def _wanted(finding: Finding, api: bool) -> dict[tuple[str, str, str], tuple[str, str]]:
@@ -153,6 +165,7 @@ def _wanted(finding: Finding, api: bool) -> dict[tuple[str, str, str], tuple[str
         for (standard, version), (item, origin, basis) in _lists(finding, api).items()
     }
     out.update(_techniques(finding))
+    out.update(_tests(finding))
     return out
 
 
@@ -306,7 +319,9 @@ def shown(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> dic
     tables. The API list's is shown on a target that is an API."""
     kept = list(rows)
     if not issued(kept):
-        return top10.shown(finding.cwe, finding.owasp_category, api=api)
+        return top10.shown(
+            finding.cwe, finding.owasp_category, api=api, check=finding.check_id or ""
+        )
     out = {}
     for m in kept:
         key = _keys().get((m.standard, m.version))
@@ -342,7 +357,7 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
                 "issued_at": "",
             }
             for key, (item, _how, basis) in top10.derived(
-                finding.cwe, finding.owasp_category, api=api
+                finding.cwe, finding.owasp_category, api=api, check=finding.check_id or ""
             ).items()
         ]
         out += [
@@ -354,13 +369,16 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
                 "basis": basis,
                 "issued_at": "",
             }
-            for (standard, version, item), (_origin, basis) in _techniques(finding).items()
+            for (standard, version, item), (_origin, basis) in (
+                *_techniques(finding).items(),
+                *_tests(finding).items(),
+            )
         ]
     for m in out:
         if m["standard"] == ATTACK:
             # A technique is an identifier few read: its name goes with it.
             m["title"] = _technique(m["version"], m["item"])["name"]
-        elif m["standard"] == top10.LLM_TOP10:
+        elif m["standard"] in (top10.LLM_TOP10, top10.AGENTIC_TOP10):
             # A list few know by its numbers, renumbered between editions.
             m["title"] = top10.name(m["item"])
     # Where the editions of the Top 10 do not say the same, why.
@@ -472,6 +490,27 @@ def _attack_entry(version: str) -> dict[str, Any]:
     }
 
 
+# The lists and the guide for AI applications: what a finding is filed under
+# by the table of ours that a manifest names beside them.
+_AI = frozenset({top10.LLM_TOP10, top10.AGENTIC_TOP10, top10.AITG})
+
+
+def _guide_entry(version: str) -> dict[str, Any]:
+    """The AI Testing Guide, in the version a finding was filed under."""
+    read = registry.find(top10.AITG, version)
+    if read is None:  # issued under a version that is no longer installed
+        return {"standard": top10.AITG, "version": version, "title": top10.AITG}
+    return {
+        "standard": read.id,
+        "version": read.version,
+        "title": read.title,
+        "source": read.published_at,
+        "retrieved": read.retrieved,
+        "file": read.file,
+        "sha256": read.sha256,
+    }
+
+
 def _ours(standard_id: str) -> dict[str, Any] | None:
     """One of our own files (a crosswalk), in its newest version, as a
     manifest names it."""
@@ -511,6 +550,8 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
                 made = _list_entry(key)
             elif standard == ATTACK:
                 made = _attack_entry(version)
+            elif standard == top10.AITG:
+                made = _guide_entry(version)
             else:
                 made = _framework_entry(standard, version)
             entries[(standard, version)] = {**made, "findings": 0, "computed": 0}
@@ -551,9 +592,9 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
     used = {standard for standard, _version in entries}
     if used & {TOP10, API_TOP10}:
         out += [made for made in [_ours(top10.CHOICES)] if made]
-    if top10.LLM_TOP10 in used:
+    if used & _AI:
         out += [made for made in [_ours(top10.AI_CHOICES)] if made]
-    if used - {TOP10, API_TOP10, top10.LLM_TOP10}:
+    if used - {TOP10, API_TOP10} - _AI:
         out += [made for made in [_ours(compliance.CLASSES)] if made]
     if ATTACK in used:
         out += [made for made in [_ours(attack.CROSSWALK)] if made]

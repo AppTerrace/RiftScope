@@ -65,6 +65,13 @@ CHOICES = "riftscope_top10_choices"
 # that says which weakness is which of its entries: the list cites none.
 LLM_TOP10 = "owasp_llm_top10"
 AI_CHOICES = "riftscope_ai_lists"
+# The list for agentic applications, whose entries carry no year (ASI01),
+# and the AI Testing Guide, whose tests are no list of weaknesses: a finding
+# is filed under an entry or a test of these only by the check that filed it
+# (the same table, ``by_check``).
+AGENTIC_TOP10 = "owasp_agentic_top10"
+AITG = "owasp_aitg"
+BY_CHECK = "check:"  # what the basis of a mapping made by its check begins with
 
 Y2021, Y2025 = "2021", "2025"
 API_2023 = "api_2023"
@@ -95,13 +102,21 @@ def lists() -> dict[str, tuple[str, str]]:
     out = {edition: (TOP10, edition) for edition in editions()}
     out.update({f"api_{version}": (API_TOP10, version) for version in registry.versions(API_TOP10)})
     out.update({f"llm_{version}": (LLM_TOP10, version) for version in registry.versions(LLM_TOP10)})
+    out.update(
+        {f"asi_{version}": (AGENTIC_TOP10, version) for version in registry.versions(AGENTIC_TOP10)}
+    )
     return out
 
 
 def ai_lists() -> tuple[str, ...]:
     """The lists for AI applications a finding can be filed under, each by
-    the key it is shown with (``llm_2026``), oldest first."""
-    return tuple(f"llm_{version}" for version in registry.versions(LLM_TOP10))
+    the key it is shown with (``llm_2026``, ``asi_2026``), oldest first: the
+    list for applications built on a language model, then the list for
+    agentic applications."""
+    return (
+        *(f"llm_{version}" for version in registry.versions(LLM_TOP10)),
+        *(f"asi_{version}" for version in registry.versions(AGENTIC_TOP10)),
+    )
 
 
 def standard(which: str) -> registry.Standard:
@@ -205,6 +220,67 @@ def ai_ours(which: str) -> dict[int, str]:
             )
         out[int(cwe)] = str(entry)
     return out
+
+
+def _ai_table() -> registry.Standard | None:
+    found = registry.versions(AI_CHOICES)
+    return registry.get(AI_CHOICES, found[-1]) if found else None
+
+
+@registry.cached
+def ai_by_check(which: str) -> dict[str, str]:
+    """The entries of a list for AI applications a finding is filed under
+    because of the check that filed it (``by_check`` of the same table):
+    check id → entry. What a check observes on a target declared an AI
+    application says which entry it is, where its weakness alone does not."""
+    table = _ai_table()
+    if table is None:
+        return {}
+    section = (table.document.get("by_check") or {}).get("/".join(lists()[which])) or {}
+    entries = categories(which)
+    out: dict[str, str] = {}
+    for check, row in section.items():
+        entry = row.get("entry") if isinstance(row, dict) else None
+        if entry not in entries or not str(row.get("why") or "").strip():
+            raise registry.RegistryError(
+                f"{table.file}: the check {check} is filed under {entry!r}, which is no entry "
+                f"of {standard(which).title}, or says no reason"
+            )
+        out[str(check)] = str(entry)
+    return out
+
+
+@registry.cached
+def ai_tests() -> dict[str, tuple[tuple[str, str, str], ...]]:
+    """The tests of the AI Testing Guide a finding is filed under because of
+    the check that filed it: check id → ``(standard, version, test)``, for
+    each version of the guide the table has a part for. A test the installed
+    guide does not hold is refused."""
+    table = _ai_table()
+    if table is None:
+        return {}
+    out: dict[str, list[tuple[str, str, str]]] = {}
+    for version in registry.versions(AITG):
+        section = (table.document.get("by_check") or {}).get(f"{AITG}/{version}") or {}
+        held = {
+            case["id"]
+            for area in registry.get(AITG, version).document.get("areas") or []
+            for case in area.get("cases") or []
+        }
+        for check, row in section.items():
+            tests = row.get("tests") if isinstance(row, dict) else None
+            if (
+                not isinstance(tests, list)
+                or not tests
+                or any(test not in held for test in tests)
+                or not str(row.get("why") or "").strip()
+            ):
+                raise registry.RegistryError(
+                    f"{table.file}: the check {check} is filed under {tests!r}, which is no "
+                    f"test of the guide's version {version}, or says no reason"
+                )
+            out.setdefault(str(check), []).extend((AITG, version, str(test)) for test in tests)
+    return {check: tuple(found) for check, found in out.items()}
 
 
 @registry.cached
@@ -388,9 +464,13 @@ def category(cwe: str, owasp_category: str, edition: str) -> str:
 FILED, BY_CWE, CONTINUED, OURS, WRITTEN = "filed", "cwe", "continued", "ours", "person"
 
 
-def derived(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, tuple[str, str, str]]:
+def derived(
+    cwe: str, owasp_category: str, *, api: bool = False, check: str = ""
+) -> dict[str, tuple[str, str, str]]:
     """The categories of :func:`shown`, each with how it was arrived at and
-    from what: ``{list: (category, how, basis)}``."""
+    from what: ``{list: (category, how, basis)}``. ``check``: the registered
+    check that filed the finding, where one did — an entry of a list for AI
+    applications may follow from it."""
     written = (owasp_category or "").strip()
     if written and not _CODE.search(written):
         return {}
@@ -433,21 +513,28 @@ def derived(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, tu
                 ours = number in api_ours(which)
                 out[which] = (filed, OURS if ours else BY_CWE, weakness)
     # A list for AI applications cites no weakness: an entry of one is a
-    # finding's only by our own table, whatever the target.
+    # finding's only by our own table, whatever the target — by the check
+    # that filed it where the table names the check (it observed what the
+    # entry is about), else by its weakness.
     for which in ai_lists():
+        by_check = ai_by_check(which).get(check) if check else None
+        if by_check:
+            out[which] = (by_check, OURS, f"{BY_CHECK}{check}")
+            continue
         entry = ai_ours(which).get(number) if number is not None else None
         if entry:
             out[which] = (entry, OURS, weakness)
     return out
 
 
-def shown(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, str]:
+def shown(cwe: str, owasp_category: str, *, api: bool = False, check: str = "") -> dict[str, str]:
     """The categories a finding is shown with: of 2021 and of 2025, and of
     the API list where ``api`` (its target is an API) — those there are. A
     finding filed under another list altogether (an app's, under the Mobile
     Top 10) is not read as the web lists'."""
     return {
-        key: code for key, (code, _how, _basis) in derived(cwe, owasp_category, api=api).items()
+        key: code
+        for key, (code, _how, _basis) in derived(cwe, owasp_category, api=api, check=check).items()
     }
 
 

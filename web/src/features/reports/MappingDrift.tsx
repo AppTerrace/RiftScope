@@ -16,7 +16,9 @@ const said = (rows: string[]) =>
       row
         .replace(/^owasp_top10 /, "Top 10 ")
         .replace(/^owasp_api_top10 /, "API Top 10 ")
-        .replace(/^owasp_llm_top10 /, "LLM Top 10 "),
+        .replace(/^owasp_llm_top10 /, "LLM Top 10 ")
+        .replace(/^owasp_agentic_top10 /, "Agentic Top 10 ")
+        .replace(/^owasp_aitg /, "AI Testing Guide "),
     )
     .join(", ") || "nothing";
 

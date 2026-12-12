@@ -7,6 +7,8 @@ const LIST: Record<string, string> = {
   owasp_top10: "OWASP Top 10",
   owasp_api_top10: "OWASP API Security Top 10",
   owasp_llm_top10: "OWASP Top 10 for LLM Applications",
+  owasp_agentic_top10: "OWASP Top 10 for Agentic Applications",
+  owasp_aitg: "OWASP AI Testing Guide",
   mitre_attack: "MITRE ATT&CK",
 };
 

@@ -223,7 +223,18 @@ def test_the_other_lists_follow_from_a_checks_weakness() -> None:
     assert other["wstg"] == ("WSTG-ATHZ-04",)
 
     prompt = reg.standards_of(_check("injection_probes.prompt_injection"))
-    assert prompt == {"owasp_llm_top10_2026": ("LLM01:2026",)}
+    # …and the test of the AI Testing Guide the canary carries out a part
+    # of, which follows from the check and not from its weakness.
+    assert prompt == {
+        "owasp_llm_top10_2026": ("LLM01:2026",),
+        "owasp_aitg_1.0": ("AITG-APP-01",),
+    }
+    # A probe for an AI application is filed by what it observes: the entry
+    # its weakness alone would give (LLM01:2026) is not the one it is under.
+    tool = reg.standards_of(_check("injection_probes.ai_tool_call_from_data"))
+    assert tool["owasp_llm_top10_2026"] == ("LLM03:2026",)
+    assert tool["owasp_agentic_top10_2026"] == ("ASI01",)
+    assert tool["owasp_aitg_1.0"] == ("AITG-APP-06",)
 
     # A check whose weakness is a rule's has its test cases and no more, and
     # one that names neither has nothing.

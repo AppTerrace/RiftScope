@@ -113,4 +113,30 @@ describe("FiledUnder", () => {
     );
     expect(howFiled(mapping({ origin: "migration" }))).toBe("worked out at an upgrade, from that release's tables");
   });
+
+  it("names the agentic list and the AI Testing Guide, and says a mapping made by its check is one", async () => {
+    const user = userEvent.setup();
+    const check = "check:injection_probes.ai_tool_call_from_data";
+    render(
+      <FiledUnder
+        finding={{
+          mappings: [
+            mapping({ standard: "owasp_agentic_top10", version: "2026", item: "ASI01", origin: "ours", basis: check }),
+            mapping({ standard: "owasp_aitg", version: "1.0", item: "AITG-APP-06", origin: "ours", basis: check }),
+          ],
+          compliance: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "How this finding is mapped to standards" }));
+    expect(await screen.findByText(/OWASP Top 10 for Agentic Applications 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/OWASP AI Testing Guide 1\.0/)).toBeInTheDocument();
+    expect(howFiled(mapping({ origin: "ours", basis: check }))).toBe(
+      "from the check that filed it (injection_probes.ai_tool_call_from_data), by RiftScope's own table",
+    );
+    expect(howFiled(mapping({ origin: "computed", basis: check, issued_at: "" }))).toBe(
+      "not on record: worked out now, from the check that filed it (injection_probes.ai_tool_call_from_data), " +
+        "by RiftScope's own table",
+    );
+  });
 });

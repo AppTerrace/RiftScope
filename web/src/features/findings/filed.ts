@@ -7,6 +7,12 @@ export function howFiled(m: FindingMapping): string {
     const how = `from its weakness class (${m.basis.slice(6).replace(/_/g, " ")}), by RiftScope's own table`;
     return m.origin === "computed" ? `not on record: worked out now, ${how}` : how;
   }
+  if (m.basis.startsWith("check:")) {
+    // An entry of a list for AI applications, or a test of the AI Testing
+    // Guide: by our own table, from what the check that filed it observes.
+    const how = `from the check that filed it (${m.basis.slice(6)}), by RiftScope's own table`;
+    return m.origin === "computed" ? `not on record: worked out now, ${how}` : how;
+  }
   switch (m.origin) {
     case "filed":
       return "as the check filed it";

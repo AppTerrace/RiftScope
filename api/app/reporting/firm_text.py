@@ -346,13 +346,32 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Daftar ini tidak menyebut kelemahan untuk entrinya. Temuan dicatat pada suatu "
         "entri berdasarkan tabel produk ini sendiri, dan pemetaannya menyatakan hal itu.",
     },
+    "std.note.owasp_agentic_top10": {
+        "en": "The list names no weakness for its entries. A finding is filed under an entry "
+        "only where the check that filed it observed what an agent did, by this product's "
+        "own table, and its mapping says so.",
+        "id": "Daftar ini tidak menyebut kelemahan untuk entrinya. Temuan dicatat pada suatu "
+        "entri hanya jika pemeriksaan yang mencatatnya mengamati apa yang dilakukan agen, "
+        "berdasarkan tabel produk ini sendiri, dan pemetaannya menyatakan hal itu.",
+    },
+    "std.note.owasp_aitg": {
+        "en": "A finding is filed under a test of the guide by the check that filed it. "
+        "Each such check carries out a part of its test from outside the application, "
+        "never the whole test; the tests no check is named for are a person's.",
+        "id": "Temuan dicatat pada suatu pengujian dalam panduan berdasarkan pemeriksaan "
+        "yang mencatatnya. Setiap pemeriksaan itu melaksanakan sebagian pengujiannya dari "
+        "luar aplikasi, tidak pernah seluruhnya; pengujian yang tidak disebut untuk "
+        "pemeriksaan mana pun adalah tugas orang.",
+    },
     "std.note.riftscope_ai_lists": {
         "en": "Not OWASP's table: the lists for AI applications cite no weakness, so which "
-        "weakness is filed under which entry is this product's own choice, each with its "
-        "reason.",
+        "weakness is filed under which entry — and, where the weakness alone does not say, "
+        "which check is filed under which entry or test of the guide — is this product's "
+        "own choice, each with its reason.",
         "id": "Bukan tabel OWASP: daftar untuk aplikasi AI tidak menyebut kelemahan, sehingga "
-        "kelemahan mana yang dicatat pada entri mana adalah pilihan produk ini sendiri, "
-        "masing-masing dengan alasannya.",
+        "kelemahan mana yang dicatat pada entri mana — dan, jika kelemahan saja tidak "
+        "menentukannya, pemeriksaan mana yang dicatat pada entri atau pengujian mana dalam "
+        "panduan — adalah pilihan produk ini sendiri, masing-masing dengan alasannya.",
     },
     "std.note.riftscope_test_sources": {
         "en": "Not a standard's table: this product's own reading of which of its checks "

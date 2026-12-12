@@ -285,7 +285,10 @@ def standards_of(check: Check) -> dict[str, tuple[str, ...]]:
       alone): the Top 10 of 2025, the API Security Top 10, the lists for AI
       applications. The key is the standard and its version as the registry
       of standards names them: ``owasp_top10_2025``, ``owasp_api_top10_2023``,
-      ``owasp_llm_top10_2026``;
+      ``owasp_llm_top10_2026``. An entry of a list for AI applications, and
+      a test of the AI Testing Guide (``owasp_aitg_1.0``), may follow from
+      the check itself where the table of ours names it
+      (``riftscope_ai_lists``, ``by_check``);
     - MITRE ATT&CK, by the class of the weakness (app/attack.py,
       ``of_finding``): ``mitre_attack``;
     - and under ``wstg`` the test cases the entry itself names.
@@ -313,11 +316,14 @@ def standards_of(check: Check) -> dict[str, tuple[str, ...]]:
     lists = top10.lists()
     stored = top10.stored_edition()
     for weakness in check.cwe:
-        for key, (item, _how, _basis) in top10.derived(weakness, "", api=True).items():
+        derived = top10.derived(weakness, "", api=True, check=check.id)
+        for key, (item, _how, _basis) in derived.items():
             if key != stored:
                 add("_".join(lists[key]), item)
         for technique in attack.of_finding(weakness, mobile=check.test_class in _APPS):
             add(attack.ATTACK, technique)
+    for standard, version, test in top10.ai_tests().get(check.id, ()):
+        add(f"{standard}_{version}", test)
     for case in check.wstg:
         add(WSTG, case)
     return {key: tuple(items) for key, items in found.items() if items}
