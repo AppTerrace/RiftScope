@@ -153,7 +153,7 @@ export const SCAN_STATUS: Record<ScanStatus, { label: string; tone: "accent" | "
 };
 
 export const SCAN_PROFILE: Record<import("./types").ScanProfile, { label: string; hint: string }> = {
-  quick: { label: "Quick", hint: "Report High/Critical findings only" },
+  quick: { label: "Quick", hint: "Report High/Critical findings only (CVSS 7.0 and above)" },
   full: { label: "Full", hint: "Report findings at every severity" },
   focus: { label: "Focus", hint: "Scope to approved spec functions" },
 };

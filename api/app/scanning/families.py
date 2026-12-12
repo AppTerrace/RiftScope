@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.enums import DestructiveClass, TestClass
+from app.enums import DestructiveClass, ScanIntensity, TestClass
 from app.scanning import api_attacks, destructive, graphql_mutations, input_tests, planner
 
 # What a family is made of.
@@ -92,7 +92,7 @@ _ALL: tuple[Family, ...] = (
         "Active checks on each page. GET only; nothing is changed",
         # Read where the planner keeps them, so a check moved to another
         # intensity is not described by the old one here.
-        checks=tuple(planner._ACTIVE_CHECKS),
+        checks=tuple(planner._INTENSITY_CHECKS[ScanIntensity.ACTIVE]),
     ),
     Family(
         ENUMERATION,

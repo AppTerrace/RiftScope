@@ -131,6 +131,7 @@ from app.scanning import (
     nuclei,
     place_probes,
     places,
+    profiles,
     prototype_pollution,
     ranking,
     render,
@@ -158,7 +159,13 @@ from app.scanning.crawl import (
 )
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
-from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
+from app.scanning.normalize import (
+    NormalizedFinding,
+    RawFinding,
+    cvss_score,
+    normalize,
+    storable,
+)
 from app.scanning.policy import EgressContext, normalize_host, scope_ports
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.stages import RunStages
@@ -562,6 +569,25 @@ def _build_auth_session(target: Target) -> AuthSession | None:
 
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
     return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
+
+
+def _kept(rf: RawFinding, floor: Severity, cvss_floor: float | None) -> bool:
+    """Whether the scan's profile keeps a finding. The plan's floor is a CVSS
+    base score (app/scanning/profiles.py): a finding is held to the score of
+    the vector its check filed, and one that carries no vector to its label.
+    A plan made before the floor was a score has none, and is read by label
+    as it was approved."""
+    if cvss_floor is None:
+        return _meets_floor(rf.severity, floor)
+    score = cvss_score((rf.cvss_vector or "").strip())
+    return profiles.keeps(cvss_floor, score or 0.0, score is not None, rf.severity)
+
+
+def _cvss_floor(scan: Scan) -> float | None:
+    value = (scan.plan or {}).get("cvss_floor")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 _CONFIDENCE_RANK = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
@@ -2042,6 +2068,7 @@ def _run_scan(
         raw_pairs.append((rf, func_id))
 
     floor = Severity(scan.severity_floor)
+    cvss_floor = _cvss_floor(scan)
 
     def stored_form(rf: RawFinding, func_id: uuid.UUID | None) -> NormalizedFinding:
         """A finding as the store takes it: normalized, masked, its proof cut
@@ -2098,11 +2125,7 @@ def _run_scan(
         try:
             save_checkpoint(
                 stage_key,
-                [
-                    stored_form(rf, func_id)
-                    for rf, func_id in fresh
-                    if _meets_floor(rf.severity, floor)
-                ],
+                [stored_form(rf, func_id) for rf, func_id in fresh if _kept(rf, floor, cvss_floor)],
             )
         except Exception:
             log.exception("could not checkpoint stage %s of scan %s", stage_key, scan_id)
@@ -3749,7 +3772,7 @@ def _run_scan(
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
     for rf, func_id in raw_pairs:
-        if not _meets_floor(rf.severity, floor):
+        if not _kept(rf, floor, cvss_floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
             continue
         normalized.append(stored_form(rf, func_id))

@@ -39,6 +39,7 @@ from app.scanning import (
     netscan,
     nuclei,
     plan_basis,
+    profiles,
     render,
     runner,
     wordlists,
@@ -154,7 +155,7 @@ def _crawls(body: ScanStartIn) -> bool:
     first page alone."""
     if body.crawl is not None:
         return body.crawl
-    return get_settings().scan_full_crawls and body.profile == ScanProfile.FULL
+    return get_settings().scan_full_crawls and profiles.get(body.profile).crawls == "default"
 
 
 def _renders(body: ScanStartIn) -> bool:

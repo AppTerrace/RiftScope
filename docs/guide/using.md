@@ -128,7 +128,7 @@ Start one from **Scans** or from the target's page.
 
 | Choice | Meaning |
 |---|---|
-| **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
+| **Profile** | *Quick* reports High and Critical findings only: those whose CVSS base score is 7.0 or more (a finding that carries no CVSS vector is kept by its label). *Full* reports every severity. *Focus* tests the API functions you approved from a specification. What each profile keeps, and which checks each intensity runs, ship as a data file (`api/app/scanning/profiles.yaml`). |
 | **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate, crawls further, and looks for what no page links to: folders beneath the ones found, copies left beside the files read, and parameter names a page reads without showing them. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, a sign-in in a browser, HTTP Digest, or a client certificate. Further accounts let the scan test what one user can see of another's. |

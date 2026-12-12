@@ -627,6 +627,16 @@ built before versions were released is in `README.md`, *Build phases*.
   against are written in `docs/security/`.
 
 ### Changed
+- **A Quick scan keeps findings by their CVSS base score.** Quick used to
+  keep what a check labelled High or Critical. It now keeps a finding
+  whose CVSS base score is 7.0 or more, the score from which CVSS rates a
+  finding High; a finding that carries no vector (some results of Nuclei
+  and ZAP) is still kept by its label. For the built-in checks whose
+  label and vector are written out in the code the two agree, so their
+  findings are kept as before. A plan approved before the upgrade runs as
+  it was approved. What each profile keeps and which checks each
+  intensity runs are now a data file that ships with the release
+  (`api/app/scanning/profiles.yaml`).
 - **A finding's links to the OWASP testing guide go to v4.2, the version
   the methodology cites.** They went to the guide's "latest" address, which
   is the edition being written: its cases are renumbered and renamed, and

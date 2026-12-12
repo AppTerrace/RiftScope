@@ -12,7 +12,7 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -51,6 +51,7 @@ from app.scanning import (
     netscan,
     place_probes,
     places,
+    profiles,
     proof,
     prototype_pollution,
     resource_limits,
@@ -96,71 +97,44 @@ from app.scanning.transport import (
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
-# intensity -> which baseline checks run
-# Passive = reads of the base URL's response only, nothing crafted.
-_PASSIVE_CHECKS = [
-    TestClass.SECURITY_HEADERS,
-    TestClass.BANNER_DISCLOSURE,
-    TestClass.INSECURE_COOKIES,
-    # (The one check here whose impact class is ``probes``: the page asked
-    # with an Origin header of another site. app/scanning/impact.py.)
-    TestClass.CORS_MISCONFIG,
-    TestClass.TRANSPORT_SECURITY,
-    # Handshakes only: reads the certificate and which protocol versions answer.
-    TestClass.TLS_CERTIFICATE,
-    # The two files a site publishes for crawlers and researchers.
-    TestClass.WELL_KNOWN_FILES,
-    # Reads the page already fetched: sends nothing of its own.
-    TestClass.PAGE_CONTENT,
-    # The script files the page itself loads, from the target only: what a
-    # browser fetches on its first visit, nothing crafted.
-    TestClass.CLIENT_SCRIPTS,
-]
-# Active = passive plus benign probes that send crafted parameters/paths.
-_ACTIVE_CHECKS = [
-    *_PASSIVE_CHECKS,
-    TestClass.VERBOSE_ERRORS,
-    TestClass.INPUT_REFLECTION,
-    TestClass.OPEN_REDIRECT,
-    TestClass.HTTP_METHODS,
-    TestClass.API_EXPOSURE,
-    # One GET with forwarded-host headers naming a host of ours.
-    TestClass.HOST_HEADER,
-    # The parameters a page is known to take: arithmetic in template syntax,
-    # a line break, a path to a world-readable file.
-    TestClass.INJECTION_PROBES,
-    # An address of the callback listener handed to the target. Planned only
-    # while a callback address is configured.
-    TestClass.OUT_OF_BAND,
-    # The fields of a GraphQL endpoint's query type, each with a quote in a
-    # string argument. Queries only, by GET.
-    TestClass.GRAPHQL,
-    # What one account of the target, and nobody, reaches of what another is
-    # shown; and how a session is renewed and ended. GET, and the logins of
-    # the accounts. Planned only for a target the scan signs in to.
-    TestClass.ACCESS_MATRIX,
-    TestClass.SESSION_MANAGEMENT,
-]
-# Thorough = active plus wider enumeration (directories, sensitive files).
-_THOROUGH_CHECKS = [
-    *_ACTIVE_CHECKS,
-    TestClass.DIRECTORY_LISTING,
-    TestClass.SENSITIVE_FILES,
-]
 
-_INTENSITY_CHECKS: dict[ScanIntensity, list[TestClass]] = {
-    ScanIntensity.PASSIVE: _PASSIVE_CHECKS,
-    ScanIntensity.ACTIVE: _ACTIVE_CHECKS,
-    ScanIntensity.THOROUGH: _THOROUGH_CHECKS,
-    ScanIntensity.SAFE: _ACTIVE_CHECKS,  # back-compat alias for ACTIVE
-}
+# Which built-in checks an intensity runs, and what a profile keeps, are data:
+# app/scanning/profiles.yaml, read by app/scanning/profiles.py. Passive reads
+# what the site serves; Active adds probes that carry made-up parameters and
+# paths; Thorough adds wider enumeration.
+class _ChecksByIntensity(Mapping[ScanIntensity, list[TestClass]]):
+    """``_INTENSITY_CHECKS[intensity]`` as the profiles file has it now."""
 
-# profile -> only findings at or above this severity are kept
-_PROFILE_FLOOR: dict[ScanProfile, Severity] = {
-    ScanProfile.QUICK: Severity.HIGH,
-    ScanProfile.FULL: Severity.INFO,
-    ScanProfile.FOCUS: Severity.INFO,
-}
+    def __getitem__(self, intensity: ScanIntensity) -> list[TestClass]:
+        return profiles.checks_of(intensity)
+
+    def __iter__(self) -> Iterator[ScanIntensity]:
+        return iter(ScanIntensity)
+
+    def __len__(self) -> int:
+        return len(ScanIntensity)
+
+
+_INTENSITY_CHECKS = _ChecksByIntensity()
+
+
+def _keeps_note(profile: ScanProfile) -> str:
+    """What a plan says of the findings its profile keeps."""
+    kept = profiles.get(profile)
+    if kept.keeps_everything:
+        return "report all severities"
+    return (
+        f"keep findings with a CVSS base score of {kept.keeps_cvss_at_least:g} or more"
+        + (" (High and Critical)" if kept.keeps_cvss_at_least == profiles.HIGH_FROM else "")
+        + "; a finding with no vector is kept by its label, High or above"
+    )
+
+
+def _floor(profile: ScanProfile) -> Severity:
+    """The profile's floor as a label: for the notes of a plan, and for what
+    is held to a label (app/scanning/profiles.py)."""
+    return profiles.get(profile).severity_floor
+
 
 # The header-reading checks all look at one shared GET of the page.
 _PAGE_CHECKS = frozenset(
@@ -511,6 +485,10 @@ class ScanPlan:
     rate_per_second: float
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped_endpoints: list[dict] = field(default_factory=list)
+    # The lowest CVSS base score a finding is kept at (the profile's, from
+    # app/scanning/profiles.yaml); 0.0 keeps everything. ``severity_floor``
+    # is the same floor as a label, for what is held to a label.
+    cvss_floor: float = 0.0
     # Destructive classes, only populated when a destructive scan is authorized.
     destructive_classes: list[DestructiveClass] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -621,6 +599,7 @@ class ScanPlan:
             "test_classes": [t.value for t in self.test_classes],
             "impact": self.impact,
             "severity_floor": self.severity_floor.value,
+            "cvss_floor": self.cvss_floor,
             "scope_hosts": self.scope_hosts,
             "estimated_requests": self.estimated_requests,
             "rate_per_second": self.rate_per_second,
@@ -992,14 +971,13 @@ def build_plan(
         wanted = set(only_checks)
         selected = [c for c in BASELINE_TEST_CLASSES if c in wanted]
     else:
-        # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
-        selected = list(_INTENSITY_CHECKS[intensity])
+        selected = profiles.checks_of(intensity)
     # A Quick scan keeps High and Critical findings only. A check none of
     # whose rules is rated above Medium can add nothing to it, so its requests
     # are not sent — unless a person asked for that check by name.
     below_floor = (
         [c for c in selected if c in NEVER_ABOVE_MEDIUM]
-        if only_checks is None and _PROFILE_FLOOR[profile] == Severity.HIGH
+        if only_checks is None and _floor(profile) == Severity.HIGH
         else []
     )
     selected = [c for c in selected if c not in below_floor]
@@ -1007,7 +985,7 @@ def build_plan(
     # ask addresses of their own choosing — fixed paths under the origin, the
     # usual places of an API description — are not part of it unless they
     # were asked for by name, or the plan was told not to stay (``focus_only``).
-    stays = bool(focus_only and profile == ScanProfile.FOCUS and scoped_endpoints)
+    stays = bool(focus_only and profiles.get(profile).functions_only and scoped_endpoints)
     off_scope = (
         [c for c in selected if c in FOCUS_LEAVES_OUT] if stays and only_checks is None else []
     )
@@ -1034,10 +1012,10 @@ def build_plan(
     # keys. Asked for without them, ZAP reads passively — the caller has
     # refused the request before it got here; this is the second lock.
     run_zap_active = run_zap and zap_active and destructive
-    floor = _PROFILE_FLOOR[profile]
+    floor = _floor(profile)
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
-    run_crawl = crawl and profile != ScanProfile.FOCUS
+    run_crawl = crawl and profiles.get(profile).crawls != "never"
     # Rendering is a way of crawling: without a crawl there are no pages to render.
     run_render = render and run_crawl and render_available
     # How far the crawl reads is the intensity's (Scan configuration).
@@ -1198,8 +1176,7 @@ def build_plan(
         method_note = "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     selection = "custom selection" if only_checks is not None else "intensity"
     notes = [
-        f"{profile.value.title()} profile — "
-        + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
+        f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"{normalize_intensity(intensity).value.title()} {selection} — "
         f"{len(checks)} check types at {rate:g} requests/second",
         method_note,
@@ -2077,6 +2054,7 @@ def build_plan(
         model_tokens=MODEL_TOKENS if model_requests else 0,
         test_classes=checks,
         severity_floor=floor,
+        cvss_floor=profiles.get(profile).keeps_cvss_at_least,
         scope_hosts=[target.hostname.lower()],
         estimated_requests=est,
         rate_per_second=rate,
@@ -2221,7 +2199,7 @@ def _range_plan(
     no application, no page, no login — so nothing of one is in the plan."""
     network = netscan.parse_network(target.base_url)
     addresses = len(netscan.range_hosts(network))
-    floor = _PROFILE_FLOOR[profile]
+    floor = _floor(profile)
     tsettings = target_settings.load(target)
     asked_rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     rate = tsettings.cap_rate(asked_rate)
@@ -2229,8 +2207,7 @@ def _range_plan(
     # Every address may turn out to be a host: the bound a reviewer approves.
     services = addresses * len(port_list)
     notes = [
-        f"{profile.value.title()} profile — "
-        + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
+        f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"Network range {network} — {addresses} address(es), at {rate:g} connection "
         "attempt(s)/second for the whole range",
         f"Network scan: TCP connections only. {_TCP_NOTE} No web check, crawl, login or "
@@ -2263,6 +2240,7 @@ def _range_plan(
     return ScanPlan(
         test_classes=[TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES],
         severity_floor=floor,
+        cvss_floor=profiles.get(profile).keeps_cvss_at_least,
         scope_hosts=[str(network)],
         estimated_requests=discovery + services,
         rate_per_second=rate,
