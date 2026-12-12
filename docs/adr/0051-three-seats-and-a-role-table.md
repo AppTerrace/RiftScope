@@ -16,7 +16,7 @@ The owner decided on 27 November 2026 between one model, a free choice for every
 2. Every role has a default seat and a default effort, in one table in code (`api/app/ai/routing.py:96`). An administrator may move a role to another seat; the move is stored and audited. "The table is data a person can read: no model picks a model" (`api/app/ai/routing.py:25`).
 3. Every caller that asks a model asks through one function, which finds the role's seat (`api/app/ai/routing.py:357`). Each stored answer names its model and its seat.
 4. Where a model declines a request, the next seat up is asked once, where it holds another model. After that the caller's built-in form answers. "A run never waits on a model" (`api/app/ai/routing.py:28`).
-5. What the layer spent is counted in money, from a price for each model that an administrator can change (`api/app/ai/pricing.py:1`), and the month's cap is in money (`api/app/config.py:445`). The plan gives the reason: "Without this a cap means nothing once models differ in price by forty times" (section 4, decision 6). The cap in tokens stays beside it (`api/app/config.py:455`).
+5. What the layer spent is counted in money, from a price for each model that an administrator can change (`api/app/ai/pricing.py:1`), and the month's cap is in money (`api/app/config.py:475`). The plan gives the reason: "Without this a cap means nothing once models differ in price by forty times" (section 4, decision 6). The cap in tokens stays beside it (`api/app/config.py:485`).
 6. The seats say which model answers. Whether a model answers at all is the level's to say (record 0050).
 
 ## Consequences

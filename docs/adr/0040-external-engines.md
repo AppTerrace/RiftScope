@@ -13,7 +13,7 @@ No document says why the engines are run as programs and not linked or kept runn
 ## Decision
 
 1. Each engine is an adapter with one interface: `is_available` and `run` (`api/app/scanning/engines.py:219`). `run` returns an `EngineResult`: the findings in the shape the built-in checks use, whether the engine was there, and what it left out (`api/app/scanning/engines.py:115`).
-2. An engine is started as a child process for one scan and exits when it is done, with a fixed argument list and no shell: Nuclei (`api/app/scanning/engines.py:670`), ZAP (`api/app/scanning/engines.py:1074`). ZAP is not kept running between scans (`api/app/config.py:166`).
+2. An engine is started as a child process for one scan and exits when it is done, with a fixed argument list and no shell: Nuclei (`api/app/scanning/engines.py:670`), ZAP (`api/app/scanning/engines.py:1074`). ZAP is not kept running between scans (`api/app/config.py:196`).
 3. The engine is given the address of a local forward proxy and no other way out. The proxy asks the same policy as the scan's client for every request (`api/app/scanning/egress_proxy.py:1`; record 0034).
 4. Nuclei is held to its HTTP templates. Its other protocols "open their own sockets and do not go through an HTTP proxy" (`api/app/scanning/engines.py:15`).
 5. The settings that change nothing on the target are the default. Without the scan's destructive authorization, Nuclei runs only templates whose requests are GET, HEAD or OPTIONS, and ZAP runs its spider and its passive scanner and no active scan (`api/app/scanning/engines.py:9`; record 0035).

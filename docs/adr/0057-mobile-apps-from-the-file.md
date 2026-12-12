@@ -16,7 +16,7 @@ For Android no document gives a reason for analysing the file only. The reason i
 2. A mobile app target is "a file that was analysed, not an address. Nothing that sends traffic may act on it, whatever state it is in, so the gate never opens" (`api/app/gate.py:43`, `api/app/gate.py:149`).
 3. The built-in checks run at upload and take seconds. The stages that take minutes are a job for the executor that also runs scans (`api/app/apk/pipeline.py:1`; record 0037): MobSF's static analysis, decompiling, and a review by the AI layer that proposes findings for a person to approve (record 0049).
 4. Each of those stages is optional. One that is not configured is left out, and the analysis says so.
-5. MobSF is another program and is not behind the scope proxy. It sits on a network of its own with no route out, and its lookups of the hosts an app names are switched off (`compose.yaml:378`, `compose.yaml:420`).
+5. MobSF is another program and is not behind the scope proxy. It sits on a network of its own with no route out, and its lookups of the hosts an app names are switched off (`compose.yaml:397`, `compose.yaml:439`).
 6. The addresses an app names are not tested because the app names them. A person may import them into the Function Catalog of one of the project's own web or API targets, and they are tested there, through that target's gate (`api/app/apk/endpoints.py:12`).
 7. An app's findings pass the same normalizing step and are stored, tracked and reported as every other finding is (record 0041).
 8. Mobile analysis is a licensed feature (`api/app/entitlements.py:77`).

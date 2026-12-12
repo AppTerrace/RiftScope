@@ -13,7 +13,7 @@ The opening comment of the permission module gives the reason for its form: "Kee
 ## Decision
 
 1. There are five roles: Admin, Lead, Tester, Developer and Client viewer (`api/app/rbac.py:10`). A person has one.
-2. Code never asks for a role. It asks for a permission (`api/app/rbac.py:18`), and one table says which role holds which (`api/app/rbac.py:58`). A route names the permission it needs (`api/app/deps.py:94`).
+2. Code never asks for a role. It asks for a permission (`api/app/rbac.py:18`), and one table says which role holds which (`api/app/rbac.py:58`). A route names the permission it needs (`api/app/deps.py:186`).
 3. The table is enforced by the API. The web application reads it to hide what a person cannot do, and decides nothing (`README.md:168`).
 4. Which rows a person may see is a second question, answered in one module (`api/app/scoping.py:1`). A person pinned to an organization sees that organization's projects only. A Client viewer with no organization sees nothing (`api/app/scoping.py:39`). The other roles with no organization see every organization.
 5. Everything reached through a project or a target is fetched through that module's functions (`api/app/scoping.py:128`, `api/app/scoping.py:139`), "so both rules hold for findings, scans, reports and the rest without each of them asking".

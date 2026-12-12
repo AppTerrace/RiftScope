@@ -6,12 +6,12 @@
 
 ## Context
 
-A scan runs for minutes or hours; the API answers requests. The deployment guide names what running both in one process costs: "restarting the api ends the scans it was running" (`deploy/README.md:835`). That is the reason on record for a second process. No document says why its queue is rows of the one database and not a broker. That reason is not on record.
+A scan runs for minutes or hours; the API answers requests. The deployment guide names what running both in one process costs: "restarting the api ends the scans it was running" (`deploy/README.md:912`). That is the reason on record for a second process. No document says why its queue is rows of the one database and not a broker. That reason is not on record.
 
 ## Decision
 
 1. An approved scan does not start by itself. A dispatcher starts it when fewer scans run than the configured limit, no other scan runs on the same target, the kill switch is not engaged, and the target still passes the gate at that moment (`api/app/scanning/dispatch.py:3`). Until then it is `queued`, oldest approval first.
-2. The same code runs in one of two places, chosen by `RS_SCAN_WORKER` (`api/app/config.py:233`). `embedded`: the API dispatches and runs scans in its own threads. `external`: the API only marks scans queued, and `python -m app.worker` claims and runs them (`api/app/worker.py:1`). The repository's `compose.yaml` runs the worker (`compose.yaml:195`).
+2. The same code runs in one of two places, chosen by `RS_SCAN_WORKER` (`api/app/config.py:263`). `embedded`: the API dispatches and runs scans in its own threads. `external`: the API only marks scans queued, and `python -m app.worker` claims and runs them (`api/app/worker.py:1`). The repository's `compose.yaml` runs the worker (`compose.yaml:214`).
 3. The two processes share no memory. The queue is claimed with `SELECT … FOR UPDATE SKIP LOCKED` under one advisory lock, so two executors cannot both take the last slot (`api/app/scanning/dispatch.py:248`). A stop of one scan is a column the API sets and the executor reads at its next poll; the kill switch is a row (record 0038).
 4. An executor reports itself on every poll (`scan_executors`, `api/app/models.py:846`). One that has been silent for 90 seconds (the default) is taken for lost; its scans are closed as interrupted, by any other executor or by the API.
 5. Each stage of a run writes down what it found when it ends (`scan_checkpoints`, `api/app/models.py:917`), so whoever closes out a scan whose executor died stores what was found up to the last finished stage.

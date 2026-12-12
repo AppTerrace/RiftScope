@@ -17,7 +17,7 @@ The deployment guide states the decision in its first lines (`deploy/README.md:3
 3. Import checks the signature over the manifest before anything is unpacked, unpacks only the files the manifest lists, checks each file's size and hash, and refuses an older version than the one installed (`api/app/offline/bundle.py:422`).
 4. The running product holds the vendor's public key only. It verifies and never signs (`deploy/README.md:12`).
 5. The images hold everything needed at run time, the browser for rendering reports and the fonts included. The host that runs them pulls nothing (`deploy/README.md:86`).
-6. One setting, `RS_AIR_GAPPED`, marks an installation as air-gapped (`api/app/config.py:162`). With it set, no call is made to the Update Server whatever else is configured (`api/app/offline/online.py:62`), a hosted model is refused (`api/app/ai/providers/__init__.py:112`), and a self-hosted model at a public address is refused (`api/app/ai/providers/__init__.py:126`).
+6. One setting, `RS_AIR_GAPPED`, marks an installation as air-gapped (`api/app/config.py:192`). With it set, no call is made to the Update Server whatever else is configured (`api/app/offline/online.py:62`), a hosted model is refused (`api/app/ai/providers/__init__.py:112`), and a self-hosted model at a public address is refused (`api/app/ai/providers/__init__.py:126`).
 7. Where there is a network, contact with the vendor happens only when an administrator asked for it: activating a license, checking for definitions, or switching automatic updates on. Automatic is never the default (`docs/licensing.md`, section 8.2).
 
 ## Consequences

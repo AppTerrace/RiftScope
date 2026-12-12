@@ -8,7 +8,7 @@
 
 The fourth of the README's invariants is "Scope enforced below the AI — an egress proxy constrains the engine; it cannot reach anything the proxy does not allow" (`README.md:38`). The plans written later take it as given: "Every request through the scope guard, the connection pinned to the address that was judged" (`docs/plan-2026-11-26-flexible-attacker.md`, section 3), and "A model-written request has no other door" (`docs/plan-2026-11-27-model-attacker.md`, section 3).
 
-Two reasons are written down. The policy is one pure function "so it can be exhaustively tested" (`api/app/scanning/policy.py:3`). A request connects to the exact address the policy judged, with no second DNS lookup, "so a rebinding name cannot swap in an internal address" (`README.md:329`).
+Two reasons are written down. The policy is one pure function "so it can be exhaustively tested" (`api/app/scanning/policy.py:3`). A request connects to the exact address the policy judged, with no second DNS lookup, "so a rebinding name cannot swap in an internal address" (`README.md:332`).
 
 ## Decision
 
