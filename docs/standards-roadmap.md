@@ -314,3 +314,36 @@ Sizes, as estimates only: P0 is two S, nine M and two L packages plus one M to L
 - **P1-1 touches about 168 emit sites.** Done family by family with snapshot tests of today's findings, so a regression shows as a changed snapshot.
 - **Standards move during the build.** WSTG v5, SSDF v1.2, SARIF 2.2, CycloneDX 2.0 and a possible PCI DSS revision are all in progress. The registry (P1-2) is what makes each a data update; until it lands, a new version means a code change.
 - **Texts I could not read.** PCI DSS 11.4, ISO Annex A and PP 33/2026 are built only from the text you supply.
+
+## 11. Where Phase 3 stopped (12 December 2026)
+
+The matrix's rows say, at HEAD, what each requirement has and what it still lacks. This section says what is left, and what waits for you.
+
+**Built.** Every P0 and every P1 package. Of P2: P2-1, P2-2, P2-3 without M13, P2-4 and P2-5, and P2-7 in part (C9 and D10 are met; M-115-5 stays partial). Open rows: P0, 26 partial; P1, 79 partial; P2, 13 partial and 14 missing. No P0 or P1 row is missing.
+
+**Not built.** P2-6, AI targets, second set. Thirteen of the fourteen missing rows wait on it: LLM04, LLM05, LLM07 and LLM09 of 2026, and ASI02 to ASI10.
+
+**Waiting for your approval.** M13 (P2-3): the target type from a database enum to a text column checked against the registry. It was asked for twice during the build and not answered. Row PL1, the fourteenth missing row, stays missing until it is.
+
+**Measured once, not finished.** P1-5 ran OWASP Benchmark once, with each round stopped at 15 minutes, so its injection tests hardly ran (row B5b). A run without that limit is still owed, and no target has a baseline entry or floors yet.
+
+**Defaults chosen during the build, for you to confirm or change.** Each is a setting.
+
+| Where | What was chosen | Setting |
+|---|---|---|
+| Sessions (P1-10) | A session ends after 60 minutes without use, and after 8 hours at most | `RS_SESSION_IDLE_MINUTES`, `RS_SESSION_TTL_MINUTES` |
+| Sign-in (P1-10) | 30 failed sign-ins per client address in 15 minutes; people behind one address share the count; off in the Coolify stack | `RS_SIGN_IN_CLIENT_FAILURES`, `RS_SIGN_IN_CLIENT_WINDOW_MINUTES` |
+| Passwords (P1-10) | The system check warns until an operator's password list is installed | `RS_PASSWORD_LIST_DIR` |
+| Uploads (P1-10) | No scanner is shipped; an operator's command runs on each upload, with no limit on how many run at once | `RS_UPLOAD_SCAN_COMMAND` |
+| SSH services (P2-2) | The scanner's own identification line is not sent unless switched on | `RS_SCAN_SSH_IDENTIFICATION` |
+| Signatures (P2-1) | Ed25519 alone, until an installation asks for ML-DSA-65 beside it | `RS_SIGNATURE_SCHEMES` |
+
+**Missing in the ASVS annex.** V6.5.2: recovery codes are stored as SHA-256, not with a password hash. V16.1.1: there is no inventory of the logs.
+
+**Session records.** Records of a session that ended more than 30 days ago are removed at that account's next sign-in. An account that never signs in again keeps them until it is erased. A periodic removal would close that.
+
+**Update Server, second signing key.** As built: once a second key is set, a revocation list must carry both signatures; a role's first key stays Ed25519; `GET /v1/keys` lists the Ed25519 keys only; the second key is read from a file, not from a variable; the console's pages were not changed for it. The Update Server does not yet build or check the check entries (`checks.yaml`) that P2-3 lets a release of the Nuclei templates carry.
+
+**Dates.** The 28 entries of `deploy/image-scan-exceptions.yaml` end on 31 January 2027.
+
+**What only you can supply** (section 3) is all still open, and the documents mark the gaps `[OWNER TO FILL]`: `SECURITY.md`, `.github/CODEOWNERS`, and in `docs/security/` the key-management policy, the cryptographic inventory, the threat model, the design reviews and the secure-development document.
