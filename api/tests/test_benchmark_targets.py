@@ -342,7 +342,9 @@ def as_this_suite(monkeypatch):
     monkeypatch.setattr(riftscope.httpx, "Client", client)
 
 
-CHOSEN = "Benchmark-reviewer-2026-own"
+# Not made of the account's name or address: a chosen password that is, is
+# refused (app/password_policy.py).
+CHOSEN = "Orchard-lantern-47-quiet-harbour"
 
 
 def test_the_reviewer_chooses_a_password_before_the_benchmark_signs_in(
