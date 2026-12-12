@@ -467,6 +467,132 @@ class TcpProbe:
 # Production opens the connection itself; tests inject a stand-in.
 TcpSender = Callable[[str, int, float, float], tuple[str, bytes]]
 
+# ── A service asked something (``tcp_dialogue``, ``udp_query``, ``icmp_sweep``) ──
+# How long one conversation with a TCP service may take in all, and how long
+# one read of it waits: a greeting and its answer, or one sign-in.
+TCP_DIALOGUE_TIMEOUT = 8.0
+TCP_READ_WAIT = 2.0
+TCP_DIALOGUE_BYTES = 4096
+# What one UDP query showed.
+UDP_ANSWERED = "answered"  # a datagram came back
+UDP_CLOSED = "closed"  # the host said the port is not served (ICMP port unreachable)
+UDP_SILENT = "silent"  # nothing came back: no service, a filter, or one that ignores this query
+UDP_REFUSED = "refused"  # the egress policy refused it: nothing was sent
+UDP_WAIT = 2.0
+UDP_REPLY_BYTES = 2048
+# What an ICMP echo showed.
+ICMP_ANSWERED = "answered"
+ICMP_SILENT = "silent"
+ICMP_REFUSED = "refused"
+ICMP_WAIT = 2.0
+
+
+@dataclass
+class UdpProbe:
+    """One UDP port of one host, as one query found it."""
+
+    host: str
+    port: int
+    state: str
+    reply: bytes = b""
+    address: str = ""
+    detail: str = ""
+
+
+@dataclass
+class Dialogue:
+    """One conversation with a TCP service: how the connection ended up
+    (``TCP_OPEN``: it was accepted and the conversation ran), what the
+    conversation returned, and why not where it did not run."""
+
+    host: str
+    port: int
+    state: str
+    result: Any = None
+    detail: str = ""
+
+
+class Wire:
+    """An accepted TCP connection, for the length of one conversation: what
+    is sent and read is held to one deadline, and a read that gets nothing
+    in its time returns nothing instead of raising."""
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+        self.sent = 0
+
+    def _left(self, wait: float) -> float:
+        return max(0.05, min(wait, self._deadline - time.monotonic()))
+
+    def send(self, data: bytes) -> bool:
+        try:
+            self._sock.settimeout(self._left(TCP_READ_WAIT))
+            self._sock.sendall(data)
+        except OSError:
+            return False
+        self.sent += len(data)
+        return True
+
+    def read(self, wait: float = TCP_READ_WAIT, limit: int = TCP_DIALOGUE_BYTES) -> bytes:
+        """What the service says next, waiting ``wait`` at most: b"" for
+        silence, and for a connection the service closed."""
+        if time.monotonic() >= self._deadline:
+            return b""
+        try:
+            self._sock.settimeout(self._left(wait))
+            return self._sock.recv(limit)
+        except OSError:
+            return b""
+
+    def read_until(
+        self, done: Callable[[bytes], bool], wait: float = TCP_READ_WAIT, limit: int = 65536
+    ) -> bytes:
+        """Read until ``done`` says the answer is whole, the service falls
+        silent or closes, or ``limit`` bytes are read."""
+        got = b""
+        while len(got) < limit and not done(got):
+            more = self.read(wait)
+            if not more:
+                break
+            got += more
+        return got
+
+
+def icmp_socket() -> tuple[socket.socket | None, bool, str]:
+    """A socket an ICMP echo can be sent from, as (socket, whether it is a
+    raw one, why there is none). The kernel's unprivileged echo socket is
+    asked for first (``net.ipv4.ping_group_range``), then a raw socket, which
+    takes a privilege (CAP_NET_RAW) the scanner does not usually run with."""
+    why = ""
+    for kind, raw in ((socket.SOCK_DGRAM, False), (socket.SOCK_RAW, True)):
+        try:
+            sock = socket.socket(socket.AF_INET, kind, socket.IPPROTO_ICMP)
+        except OSError as e:
+            why = why or str(e)
+            continue
+        sock.setblocking(False)
+        return sock, raw, ""
+    return None, False, why or "no ICMP socket"
+
+
+def _icmp_checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\x00"
+    total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2))
+    total = (total >> 16) + (total & 0xFFFF)
+    total += total >> 16
+    return ~total & 0xFFFF
+
+
+def icmp_echo_request(ident: int, seq: int) -> bytes:
+    """An ICMP echo request (RFC 792): type 8, code 0, with sixteen bytes of
+    data that say what sent it."""
+    body = b"riftscope-echo.."
+    head = bytes([8, 0, 0, 0]) + ident.to_bytes(2, "big") + seq.to_bytes(2, "big")
+    check = _icmp_checksum(head + body)
+    return head[:2] + check.to_bytes(2, "big") + head[4:] + body
+
 
 @dataclass
 class _Flight:
@@ -3257,20 +3383,51 @@ class ScopedHttpClient:
         and the port, which must be one the plan lists (``ports``) or one the
         scan may reach anyway — then the rate limiter. Returns (the address
         to dial or "", the address as logged, why it was refused)."""
+        return self._vet_port(host, port, ports, rate_key, "tcp", "TCP")
+
+    def _vet_port(
+        self,
+        host: str,
+        port: int | None,
+        ports: frozenset[int],
+        rate_key: str | None,
+        scheme: str,
+        method: str,
+        what: str = "",
+        impact: Impact | None = None,
+    ) -> tuple[str, str, list[str]]:
+        """What :meth:`_vet_tcp` says, for anything sent to a port of a host
+        (or, with no port, to the host: an ICMP echo): a TCP connection, a
+        conversation over one, a UDP query. ``what`` is what is sent, in a
+        word, for the request log — never a password. ``impact`` is the class
+        it is sent under where that is not the check's own: a sign-in with a
+        guessed password is ``destructive``, and is refused in a scan that
+        does not hold both keys whatever its plan says."""
         self._halt_guard()
-        logged = f"tcp://{f'[{host}]' if ':' in host else host}:{port}"
+        at = f"[{host}]" if ":" in host else host
+        logged = f"{scheme}://{at}" + (f":{port}" if port is not None else "")
+        logged += f"#{what}" if what else ""
         ips = self._addresses(host)
         ctx = self.ctx
-        if ctx.allowed_ports is not None:
+        if ctx.allowed_ports is not None and port is not None:
             ctx = replace(ctx, allowed_ports=ctx.allowed_ports | ports)
         decision = evaluate(ctx, host, ips, self.now(), port)
+        said = impact.value if impact is not None else ""
         if not decision.allowed:
-            self._record(RequestRecord(logged, "TCP", False, None, decision.reasons))
+            self._record(RequestRecord(logged, method, False, None, decision.reasons, impact=said))
             return "", logged, decision.reasons
+        if impact in WRITES and not self.ctx.allow_destructive:
+            why = "the scan does not hold the destructive authorization"
+            self._record(RequestRecord(logged, method, False, None, [why], impact=said))
+            return "", logged, [why]
+        was = self._impact_now
+        self._impact_now = impact if impact is not None else was
         try:
-            self._carried("TCP", logged)
+            self._carried(method, logged)
         except ImpactRefused as e:
             return "", logged, [str(e)]
+        finally:
+            self._impact_now = was
         # One clock for the whole sweep when the caller names one: a sweep of
         # a range is paced as a whole, not once per address.
         self.rate_limiter.acquire(rate_key or host, interrupt=self.halt_check)
@@ -3418,6 +3575,209 @@ class ScopedHttpClient:
             )
         )
         return TcpProbe(flight.host, flight.port, state, banner, flight.address, why)
+
+    def _no_side_door(self, what: str) -> None:
+        if self.sender is not None or self.tcp_sender is not None:
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door.
+            raise RuntimeError(f"no {what} sender is configured for this client")
+
+    def tcp_dialogue(
+        self,
+        host: str,
+        port: int,
+        talk: Callable[[Wire], Any],
+        *,
+        ports: frozenset[int],
+        what: str,
+        rate_key: str | None = None,
+        method: str = "TCP-PROBE",
+        impact: Impact | None = None,
+        timeout: float = TCP_DIALOGUE_TIMEOUT,
+    ) -> Dialogue:
+        """One conversation with the service on a TCP port: a connection is
+        opened to the vetted address, ``talk`` is handed it for ``timeout``
+        seconds at most, and it is closed.
+
+        Vetted like a connection attempt of a sweep (:meth:`_vet_port`), with
+        ``impact`` where what is sent is of another class than the check's
+        own. Written to the request log under ``method``, with ``what`` — the
+        greeting sent, or the account a sign-in was tried as; never a
+        password — after the address."""
+        self._no_side_door("TCP")
+        address, logged, why = self._vet_port(
+            host, port, ports, rate_key, "tcp", method, what, impact
+        )
+        if not address:
+            return Dialogue(host, port, TCP_REFUSED, detail="; ".join(why))
+        said = impact.value if impact is not None else ""
+        t0 = time.monotonic()
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        state, result, detail = TCP_FILTERED, None, ""
+        try:
+            sock.settimeout(min(TCP_CONNECT_TIMEOUT, timeout))
+            try:
+                sock.connect((address, port))
+            except ConnectionRefusedError:
+                state, detail = TCP_CLOSED, "closed"
+            except OSError as e:
+                detail = str(e) or "no answer"
+            else:
+                state = TCP_OPEN
+                result = talk(Wire(sock, t0 + timeout))
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+        elapsed = int((time.monotonic() - t0) * 1000)
+        self._record(
+            RequestRecord(
+                logged,
+                method,
+                True,
+                0 if state == TCP_OPEN else None,
+                [] if state == TCP_OPEN else [detail or state],
+                elapsed,
+                answered=state in (TCP_OPEN, TCP_CLOSED),
+                impact=said,
+            )
+        )
+        return Dialogue(host, port, state, result, detail)
+
+    def udp_query(
+        self,
+        host: str,
+        port: int,
+        payload: bytes,
+        *,
+        ports: frozenset[int],
+        what: str,
+        rate_key: str | None = None,
+        method: str = "UDP",
+        impact: Impact | None = None,
+        wait: float = UDP_WAIT,
+    ) -> UdpProbe:
+        """One datagram to a UDP port of a host, and what came back within
+        ``wait`` seconds from that address and port. Vetted and logged as
+        :meth:`tcp_dialogue` is. Silence is not an answer either way: a UDP
+        service that does not know the query says nothing, and so does a
+        filter."""
+        self._no_side_door("UDP")
+        address, logged, why = self._vet_port(
+            host, port, ports, rate_key, "udp", method, what, impact
+        )
+        if not address:
+            return UdpProbe(host, port, UDP_REFUSED, detail="; ".join(why))
+        said = impact.value if impact is not None else ""
+        t0 = time.monotonic()
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_DGRAM)
+        state, reply, detail = UDP_SILENT, b"", "no answer"
+        try:
+            # Connected: only this address and port is heard, and the host's
+            # "port unreachable" comes back as a refusal.
+            sock.connect((address, port))
+            sock.settimeout(wait)
+            sock.send(payload)
+            reply = sock.recv(UDP_REPLY_BYTES)
+            state, detail = UDP_ANSWERED, ""
+        except ConnectionRefusedError:
+            state, detail = UDP_CLOSED, "port unreachable"
+        except TimeoutError:
+            pass
+        except OSError as e:
+            detail = str(e) or "no answer"
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+        elapsed = int((time.monotonic() - t0) * 1000)
+        self._record(
+            RequestRecord(
+                logged,
+                method,
+                True,
+                0 if state == UDP_ANSWERED else None,
+                [] if state == UDP_ANSWERED else [detail],
+                elapsed,
+                answered=state in (UDP_ANSWERED, UDP_CLOSED),
+                impact=said,
+            )
+        )
+        return UdpProbe(host, port, state, reply, address, detail)
+
+    def icmp_sweep(
+        self, hosts: Iterable[str], *, rate_key: str | None = None, wait: float = ICMP_WAIT
+    ) -> tuple[dict[str, str], str]:
+        """An ICMP echo request to each host, and which of them answered:
+        ({host: ``ICMP_ANSWERED`` / ``ICMP_SILENT`` / ``ICMP_REFUSED``}, why
+        none was sent). Each is vetted like a connection attempt (scope,
+        window, addresses; there is no port) and written to the request log
+        (method ``ICMP``). Where this process may open no ICMP socket nothing
+        is sent, and the second value says why. IPv4 only."""
+        self._no_side_door("ICMP")
+        sock, raw, why = icmp_socket()
+        if sock is None:
+            return {}, why
+        ident = os.getpid() & 0xFFFF
+        seen: dict[str, str] = {}
+        sent: dict[str, tuple[str, str, float]] = {}  # address -> host, logged, when
+
+        def drain() -> None:
+            while True:
+                try:
+                    data, peer = sock.recvfrom(1024)
+                except OSError:
+                    return
+                if raw:
+                    data = data[(data[0] & 0x0F) * 4 :] if data else b""
+                    if len(data) < 8 or int.from_bytes(data[4:6], "big") != ident:
+                        continue
+                # Type 0 is the echo reply; the request itself is heard on a
+                # raw socket of the same host, and is not one.
+                if len(data) >= 8 and data[0] == 0 and peer[0] in sent:
+                    host = sent[peer[0]][0]
+                    seen[host] = ICMP_ANSWERED
+
+        try:
+            for seq, host in enumerate(hosts):
+                address, logged, refused = self._vet_port(
+                    host, None, frozenset(), rate_key, "icmp", "ICMP"
+                )
+                if not address or ":" in address:
+                    seen[host] = ICMP_REFUSED
+                    continue
+                seen[host] = ICMP_SILENT
+                try:
+                    sock.sendto(icmp_echo_request(ident, seq & 0xFFFF), (address, 0))
+                except OSError as e:
+                    self._record(RequestRecord(logged, "ICMP", True, None, [str(e)], 0))
+                    continue
+                sent[address] = (host, logged, time.monotonic())
+                drain()
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline and any(
+                seen[h] == ICMP_SILENT for h, _l, _t in sent.values()
+            ):
+                self._halt_guard()
+                time.sleep(0.05)
+                drain()
+        finally:
+            sock.close()
+            now = time.monotonic()
+            for host, logged, when in sent.values():
+                answered = seen.get(host) == ICMP_ANSWERED
+                self._record(
+                    RequestRecord(
+                        logged,
+                        "ICMP",
+                        True,
+                        0 if answered else None,
+                        [] if answered else ["no answer"],
+                        int((now - when) * 1000),
+                        answered=answered,
+                    )
+                )
+        return seen, ""
 
     @property
     def answered(self) -> bool:
