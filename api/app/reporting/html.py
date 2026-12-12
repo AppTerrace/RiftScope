@@ -1392,12 +1392,29 @@ def _acceptances(dataset: dict, lang: str) -> str:
             f'<td style="white-space:nowrap">{_e(_fmt_dt(row.get("accepted_at")))}</td>'
             f'<td style="white-space:nowrap">{_e(_fmt_dt(row["until"]))}</td></tr>'
         )
+    docs = ""
+    for row in rows:
+        for file in row.get("documents") or []:
+            docs += (
+                f'<tr><td class="ref">{_e(row["ref"])}</td><td class="t">{_e(file["filename"])}</td>'
+                f'<td class="mono">{_e(file["sha256"])}</td>'
+                f'<td style="white-space:nowrap">{_e(_fmt_dt(file.get("on_file_since")))}</td></tr>'
+            )
+    if docs:
+        docs = (
+            f'<p class="note"><b>{_e(t(lang, "accept.docs.head"))}.</b> '
+            f"{_e(t(lang, 'accept.docs.text'))}</p>"
+            f'<div class="tw"><table class="tbl"><thead><tr><th>{_e(t(lang, "fld.ref"))}</th>'
+            f"<th>{_e(t(lang, 'accept.docs.col.file'))}</th><th>SHA-256</th>"
+            f"<th>{_e(t(lang, 'accept.docs.col.since'))}</th></tr></thead>"
+            f"<tbody>{docs}</tbody></table></div>"
+        )
     return (
         '<div class="sec-gap"></div>'
         + _sec("", t(lang, "sec.acceptances"), _plural(lang, len(rows), "n.finding"))
         + f'<p class="note">{_e(t(lang, "accept.text"))}</p>'
         f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div>"
+        f"<tbody>{body}</tbody></table></div>" + docs
     )
 
 

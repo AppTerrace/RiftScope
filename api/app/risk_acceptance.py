@@ -63,6 +63,44 @@ def entries(db: Session, finding_ids: list[Any]) -> dict[str, AuditLog]:
     return {row.entity_id: row for row in rows}
 
 
+def documents(db: Session, finding_ids: list[Any]) -> dict[str, list[dict[str, Any]]]:
+    """The signed acceptances on file for each finding (attachments of kind
+    ``acceptance``), oldest first: name, type, size, SHA-256 and when each
+    was put on file. Never the bytes."""
+    from app import attachments
+    from app.models import FindingAttachment
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    if not finding_ids:
+        return out
+    rows = db.execute(
+        select(
+            FindingAttachment.finding_id,
+            FindingAttachment.filename,
+            FindingAttachment.content_type,
+            FindingAttachment.size,
+            FindingAttachment.sha256,
+            FindingAttachment.created_at,
+        )
+        .where(
+            FindingAttachment.finding_id.in_(finding_ids),
+            FindingAttachment.kind == attachments.ACCEPTANCE,
+        )
+        .order_by(FindingAttachment.created_at, FindingAttachment.id)
+    )
+    for row in rows:
+        out.setdefault(str(row.finding_id), []).append(
+            {
+                "filename": row.filename,
+                "content_type": row.content_type,
+                "size": row.size,
+                "sha256": row.sha256,
+                "on_file_since": row.created_at.isoformat() if row.created_at else None,
+            }
+        )
+    return out
+
+
 def record(db: Session, finding: Finding, *, now: datetime | None = None) -> dict[str, str]:
     """The signed statement of ``finding``'s acceptance. Raises
     :class:`NotAccepted` where its risk is not accepted now, and
@@ -107,6 +145,11 @@ def record(db: Session, finding: Finding, *, now: datetime | None = None) -> dic
         # an export or a forwarded copy of the log holds the same. None for
         # an acceptance from before acceptances were logged.
         "audit": {"accepted": {"id": entry.id, "hash": entry.hash} if entry is not None else None},
+        # The client's own signed acceptance, where one is on file: named by
+        # digest, so that the document someone holds can be told to be the
+        # one this statement was made about. This installation's signature
+        # covers the digest; it says nothing of the signature in the document.
+        "documents": documents(db, [finding.id]).get(str(finding.id), []),
         "alg": installation_key.ALG,
     }
     text = json.dumps(statement, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

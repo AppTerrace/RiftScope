@@ -1361,11 +1361,16 @@ class FindingMapping(Base):
 
 
 class FindingAttachment(Base):
-    """A file a person attached to a finding as evidence: a screenshot, a
-    document, a recording of traffic. Stored as the project's documents are
-    (bytes and their SHA-256), never changed once written."""
+    """A file a person attached to a finding: as evidence (a screenshot, a
+    document, a recording of traffic), or the client's signed acceptance of
+    its risk. Stored as the project's documents are (bytes and their
+    SHA-256), never changed once written."""
 
     __tablename__ = "finding_attachments"
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('evidence', 'acceptance')", name="ck_finding_attachment_kind"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
@@ -1384,6 +1389,12 @@ class FindingAttachment(Base):
     # (``finding_retests``); null: the finding's own evidence.
     retest_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # What the file is (app/attachments.py): ``evidence`` of the finding, or
+    # ``acceptance``, a document in which the client accepts its risk. An
+    # acceptance is kept on file and is not evidence that the finding exists.
+    kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="evidence", server_default="evidence"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

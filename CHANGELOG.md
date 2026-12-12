@@ -8,6 +8,16 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **The client's signed acceptance of a risk can be kept with the finding.**
+  When attaching a file to a finding you can now say that it is the
+  client's signed acceptance of the risk (a PDF, or a picture of the
+  document). It is kept on file and marked as such; it does not count as
+  evidence of the finding and is not printed among its evidence. Reports
+  list it under *Accepted risks* with its SHA-256 and the day it was put on
+  file, and the installation's signed statement of the acceptance names it
+  by the same digest. The product does not verify whose signature the
+  document carries. The upgrade adds one column to `finding_attachments`
+  (migration 0093); every file attached before is evidence, as it was.
 - **A new version of a standard can arrive as data.** The Update Server's
   `taxonomy` package now carries published standards as files (a new CWE
   list, a new ATT&CK version, a new edition of a Top 10), and RiftScope reads

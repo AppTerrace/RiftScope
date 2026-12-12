@@ -347,10 +347,16 @@ async def add_attachment(
     file: Annotated[UploadFile, File()],
     caption: Annotated[str, Form(max_length=attachments.MAX_CAPTION)] = "",
     mask: Annotated[bool, Form()] = False,
+    kind: Annotated[str, Form(max_length=20)] = attachments.EVIDENCE,
 ) -> FindingAttachmentOut:
     """Attach a file to a finding as evidence: a PNG or JPEG picture, a PDF,
     a plain-text file or a HAR recording, within the size of a document and
     the number a finding takes.
+
+    ``kind``: ``evidence`` (the default), or ``acceptance`` for a document in
+    which the client accepts the finding's risk (a PDF or a picture). An
+    acceptance is kept on file and named with the acceptance in reports; it
+    is not evidence of the finding, and is not printed among its evidence.
 
     ``mask``: mask secrets and personal data in the file before it is
     stored (app/attachments.py ``mask``), for a plain-text file or a HAR
@@ -368,9 +374,20 @@ async def add_attachment(
             http.HTTP_409_CONFLICT,
             f"A finding takes {attachments.MAX_PER_FINDING} attachments: remove one first",
         )
+    if kind not in attachments.KINDS:
+        raise HTTPException(
+            http.HTTP_422_UNPROCESSABLE_CONTENT,
+            "kind is evidence, or acceptance for the client's signed acceptance of the risk",
+        )
     row = await attachments.read(file, caption, actor)
+    if kind == attachments.ACCEPTANCE and row.content_type not in attachments.ACCEPTANCE_TYPES:
+        raise HTTPException(
+            http.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "A signed acceptance is put on file as a PDF, or as a PNG or JPEG picture of it",
+        )
     masked = await run_in_threadpool(attachments.mask, row) if mask else None
     row.finding_id = finding.id
+    row.kind = kind
     db.add(row)
     signoff.refresh(db, [finding])
     audit.record(
@@ -389,6 +406,7 @@ async def add_attachment(
             "size": row.size,
             "sha256": row.sha256,
             "caption": row.caption,
+            "kind": row.kind,
             # Counts by kind, where masking was asked for: never a value.
             **({"masked": masked} if masked is not None else {}),
         },

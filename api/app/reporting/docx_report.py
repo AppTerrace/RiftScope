@@ -2049,6 +2049,26 @@ def _acceptances(ctx: _Ctx, dataset: dict) -> None:
         colours=[_sev(row["severity"])[0] for row in rows],
         mono_first=True,
     )
+    # The client's signed acceptances on file, each by its digest.
+    files = [
+        [row["ref"], file["filename"], file["sha256"], _fmt_dt(file.get("on_file_since"))]
+        for row in rows
+        for file in row.get("documents") or []
+    ]
+    if files:
+        _body(doc, f"{t(lang, 'accept.docs.head')}. {t(lang, 'accept.docs.text')}", after=8)
+        _plain_table(
+            ctx,
+            [1000, 2600, 4300, W - 7900],
+            [
+                t(lang, "fld.ref"),
+                t(lang, "accept.docs.col.file"),
+                "SHA-256",
+                t(lang, "accept.docs.col.since"),
+            ],
+            files,
+            mono_first=True,
+        )
 
 
 def _testers(ctx: _Ctx, dataset: dict) -> None:

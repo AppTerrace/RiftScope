@@ -315,6 +315,7 @@ def acceptances(db: Session, findings: list[dict]) -> list[dict]:
     from app import risk_acceptance
 
     logged = risk_acceptance.entries(db, list(rows))
+    documents = risk_acceptance.documents(db, list(rows))
     out = []
     for f in accepted:
         row = rows.get(f["id"])
@@ -332,6 +333,9 @@ def acceptances(db: Session, findings: list[dict]) -> list[dict]:
                 "until": row.risk_accepted_until.isoformat()
                 if row is not None and row.risk_accepted_until
                 else None,
+                # The client's signed acceptance, where one was put on file:
+                # each by name, digest and the moment it was put on file.
+                "documents": documents.get(f["id"], []),
             }
         )
     return out

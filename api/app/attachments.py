@@ -75,6 +75,16 @@ def kind_of(filename: str, data: bytes) -> str | None:
     return None
 
 
+# What an attached file is. An acceptance is the client's own document saying
+# it accepts the finding's risk: kept on file with the acceptance, never
+# counted as evidence of the finding (app/signoff.py) and never printed among
+# its evidence.
+EVIDENCE, ACCEPTANCE = "evidence", "acceptance"
+KINDS = (EVIDENCE, ACCEPTANCE)
+# A signed document is a PDF or a picture of one: not a traffic recording.
+ACCEPTANCE_TYPES = (PDF, PNG, JPEG)
+
+
 async def read(upload: UploadFile, caption: str, actor: User) -> FindingAttachment:
     """An uploaded file as an attachment not yet tied to a finding: read
     within the cap, typed by its content, hashed."""

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app import (
     APP_VERSION,
+    attachments,
     compliance,
     evidence_integrity,
     exploitation,
@@ -367,9 +368,14 @@ def _attach_files(db: Session, rows: list[dict]) -> None:
     by_id = {uuid.UUID(d["id"]): d for d in rows}
     if not by_id:
         return
+    # A client's signed acceptance of the risk is not evidence of the finding:
+    # it is named with the acceptance (reporting/firm.py ``acceptances``).
     files = db.scalars(
         select(FindingAttachment)
-        .where(FindingAttachment.finding_id.in_(list(by_id)))
+        .where(
+            FindingAttachment.finding_id.in_(list(by_id)),
+            FindingAttachment.kind == attachments.EVIDENCE,
+        )
         .order_by(FindingAttachment.finding_id, FindingAttachment.created_at, FindingAttachment.id)
     ).all()
     figures: dict[uuid.UUID, dict] = {}

@@ -85,6 +85,26 @@ STRINGS: dict[str, dict[str, str]] = {
     "accept.col.behalf": {"en": "On behalf of", "id": "Atas nama"},
     "accept.col.when": {"en": "Accepted on", "id": "Diterima pada"},
     "accept.col.until": {"en": "Until", "id": "Hingga"},
+    "accept.docs.head": {
+        "en": "Signed acceptances on file",
+        "id": "Dokumen penerimaan bertanda tangan yang tersimpan",
+    },
+    "accept.docs.text": {
+        "en": (
+            "A document in which the client accepts the risk, as it was put on file. It is "
+            "named here by its SHA-256 so that a copy can be compared with it. It was not "
+            "examined as evidence of the finding, and whose signature it carries was not "
+            "verified by this report."
+        ),
+        "id": (
+            "Dokumen tempat klien menerima risiko, sebagaimana disimpan. Dokumen disebut di "
+            "sini dengan SHA-256-nya agar salinannya dapat dibandingkan. Dokumen ini tidak "
+            "diperiksa sebagai bukti temuan, dan tanda tangan di dalamnya tidak diverifikasi "
+            "oleh laporan ini."
+        ),
+    },
+    "accept.docs.col.file": {"en": "Document", "id": "Dokumen"},
+    "accept.docs.col.since": {"en": "On file since", "id": "Tersimpan sejak"},
     "accept.lead": {"en": "Of the risk acceptances:", "id": "Dari penerimaan risiko tersebut:"},
     "accept.by": {
         "en": "{n} accepted by {name} ({role}).",

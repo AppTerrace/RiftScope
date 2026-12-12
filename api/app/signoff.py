@@ -43,14 +43,16 @@ NO_EVIDENCE, NO_SIGN_OFF = "evidence", "sign_off"
 
 # The evidence state of finding ``f``, from what is stored. What a retest
 # kept, and a file attached to a retest, is evidence of the retest — which
-# may be that the finding was not seen again — not of the finding.
+# may be that the finding was not seen again — not of the finding. A client's
+# signed acceptance of the risk is not evidence of the finding either.
 STATE_SQL = """
 CASE
   WHEN EXISTS (SELECT 1 FROM finding_exchanges e
                WHERE e.finding_id = f.id AND e.role <> 'retest')
     OR EXISTS (SELECT 1 FROM finding_screenshots s WHERE s.finding_id = f.id)
     OR EXISTS (SELECT 1 FROM finding_attachments a
-               WHERE a.finding_id = f.id AND a.retest_id IS NULL)
+               WHERE a.finding_id = f.id AND a.retest_id IS NULL
+                 AND a.kind = 'evidence')
   THEN 'recorded'
   WHEN btrim(f.evidence) <> '' OR btrim(f.steps_to_reproduce) <> '' THEN 'described'
   ELSE 'none'

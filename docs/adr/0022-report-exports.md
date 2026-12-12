@@ -56,7 +56,7 @@ An acceptance was a status with an end date, the accepting account and a free-te
 
 ### What part 3 does not do
 
-- **It is not the client's signature.** The statement says what an account of the installation recorded. A client's own signed acceptance cannot be put on file yet: a file attached to a finding counts as evidence of the finding (`signoff.STATE_SQL`), and telling an acceptance document from evidence needs a column or a table that does not exist. That is a schema migration, which the owner approves first. Until then the guide tells the firm to have the client sign and keep that document with the statement. Row D9 stays partial for this reason.
+- **It is not the client's signature, and the client's document is not verified.** The statement says what an account of the installation recorded. Since migration 0093 a client's own signed acceptance can be put on file with the finding (an attachment of kind `acceptance`, a PDF or a picture): it does not count as evidence of the finding (`signoff.STATE_SQL`), is not printed among the finding's evidence, and is named with the acceptance in the reports and in the signed statement by its SHA-256 (`acceptances[].documents`, `documents` in the statement). Whose signature the document carries is not checked by the product: a person reads it.
 - An acceptance made before acceptances were logged has a statement without an audit entry (`audit.accepted` is null), and nothing to be held against.
 
 ## Part 4. The Word report has what the PDF has, and both give the CVSS 3 rating with its vector (D5a, D4b)

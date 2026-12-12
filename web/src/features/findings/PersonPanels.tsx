@@ -116,6 +116,8 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
   const [caption, setCaption] = useState("");
   // Asked for per file, and off until asked: evidence is kept as it was made.
   const [mask, setMask] = useState(false);
+  // The client's signed acceptance of the risk: on file, not evidence.
+  const [acceptance, setAcceptance] = useState(false);
   const [removing, setRemoving] = useState<FindingAttachment | null>(null);
   const key = ["finding", f.id, "attachments"];
   const query = useQuery({
@@ -134,10 +136,12 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
         caption: caption.trim(),
         // A picture or a PDF cannot be masked by the server and is sent as it is.
         ...(mask && canBeMasked(picked.name) ? { mask: "true" } : {}),
+        ...(acceptance ? { kind: "acceptance" } : {}),
       }),
     onSuccess: (a) => {
       changed();
       setCaption("");
+      setAcceptance(false);
       const masked =
         a.masked != null
           ? ` · ${a.masked.toLocaleString("en")} ${a.masked === 1 ? "value" : "values"} masked`
@@ -212,6 +216,11 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
                   {a.retest_id && (
                     <Badge tone="outline" className="mb-0.5">
                       Retest evidence
+                    </Badge>
+                  )}
+                  {a.kind === "acceptance" && (
+                    <Badge tone="outline" className="mb-0.5">
+                      Signed acceptance · not evidence
                     </Badge>
                   )}
                   {a.caption && <p className="text-sm break-words text-fg">{a.caption}</p>}
@@ -292,6 +301,26 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
               <p>
                 A picture or a PDF cannot be masked here and is stored as it was sent: mask it before
                 attaching. In a HAR, a body recorded encoded (base64) is not read.
+              </p>
+            </InfoTip>
+          </div>
+          <div className="flex basis-full items-center gap-2">
+            <Checkbox
+              id="attachment-acceptance"
+              checked={acceptance}
+              onCheckedChange={(checked) => setAcceptance(checked === true)}
+            />
+            <label htmlFor="attachment-acceptance" className="text-sm text-fg">
+              This is the client&rsquo;s signed acceptance of the risk
+            </label>
+            <InfoTip label="About a signed acceptance">
+              <p>
+                A PDF, or a picture of the document, in which the client accepts this finding&rsquo;s risk.
+                It is kept on file and named with the acceptance in reports, by its SHA-256.
+              </p>
+              <p>
+                It is not evidence that the finding exists: it does not count toward the finding&rsquo;s
+                evidence and is not printed among it. Whose signature it carries is not verified here.
               </p>
             </InfoTip>
           </div>
