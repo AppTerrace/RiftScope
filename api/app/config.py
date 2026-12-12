@@ -140,11 +140,23 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
     # ── Phase 7: on-prem & offline ──────────────────────────────────────────
-    # The vendor Ed25519 public key(s) that verify licenses and content bundles:
-    # one PEM block, or several while a key is rotated. Used only when the build
-    # has no key of its own under api/vendor-keys (app/offline/trust.py). Unset,
-    # with no built-in key, nothing verifies and the install runs as Community.
+    # The vendor public key(s) that verify licenses and content bundles: one PEM
+    # block, or several while a key is rotated or while two signature schemes
+    # are in use (Ed25519, ML-DSA-65; the scheme is read from each key). Used
+    # only when the build has no key of its own under api/vendor-keys
+    # (app/offline/trust.py). Unset, with no built-in key, nothing verifies and
+    # the install runs as Community.
     vendor_public_key: str = ""
+    # The signature schemes a license, bundle, definition package, catalog or
+    # revocation list must each carry a valid signature of, from a trusted key
+    # of that scheme: a comma-separated list from app/offline/schemes.py
+    # (ed25519, ml-dsa-65). The default is what every release has done. With
+    # "ed25519,ml-dsa-65" a document needs both signatures, and one signed with
+    # Ed25519 alone is refused, the installed license included: set it only
+    # once the vendor signs with both and a key of each scheme is trusted here
+    # (docs/adr/0030-crypto-agility.md). A name this build does not know stops
+    # the API from starting.
+    signature_schemes: str = "ed25519"
     # Trust DEV_VENDOR_PUBLIC_KEY too. Development only: its private half is in
     # the repository (deploy/dev-keys), so anyone can sign a license with it.
     trust_dev_vendor_key: bool = False

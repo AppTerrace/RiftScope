@@ -1,7 +1,10 @@
 """Signed license files.
 
 A license is a small payload — org, edition, limits, issue/expiry dates —
-signed with the vendor's Ed25519 key and verified fully offline. An expired
+signed with the vendor's key and verified fully offline. The ``signature``
+field is the Ed25519 signature every build reads; a license signed with
+another scheme, or with two, carries them in ``riftsig``
+(app/offline/signing.py, docs/adr/0030-crypto-agility.md). An expired
 license keeps working for a grace period (14 days by default) so a key rotation
 or a clock skew does not halt an air-gapped assessment. What a license allows is
 decided in app/entitlements.py; docs/licensing.md is the contract with the
@@ -13,8 +16,6 @@ license issued for a newer build still installs here.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import re
 from dataclasses import dataclass, field
@@ -125,16 +126,20 @@ def issue(lic: License, signer: signing.Signer) -> bytes:
     """Vendor-side: produce a signed .riftlicense file. A role key's
     certificate goes in the wrapper beside its signature
     (app/offline/hierarchy.py); a build from before role keys reads past it
-    and refuses the license, as it would any key it does not know."""
+    and refuses the license, as it would any key it does not know.
+
+    A signer of one Ed25519 key writes what was always written. With a key of
+    another scheme, or several keys, the wrapper gains ``riftsig``: every
+    signature with its scheme. ``signature`` stays the Ed25519 one, so a build
+    from before schemes had identifiers still reads the license by it."""
     payload = _canon(lic.payload())
-    signature = signer.sign(payload)
+    fields = signing.wrapper_fields(signer.signatures(payload))
     wrapper: dict = {
         "payload": payload.decode("utf-8"),
-        "signature": base64.b64encode(signature).decode("ascii"),
+        **({"signature": fields.pop("signature")} if "signature" in fields else {}),
         "key_id": signer.key_id(),
+        **fields,
     }
-    if signer.certificate is not None:
-        wrapper["certificate"] = signer.certificate
     return json.dumps(wrapper, indent=2).encode("utf-8")
 
 
@@ -267,17 +272,19 @@ def verify(
         return _invalid("License file is malformed")
     if not isinstance(wrapper, dict):
         return _invalid("License file is malformed")
-    payload_str, signature_b64 = wrapper.get("payload"), wrapper.get("signature")
-    if not isinstance(payload_str, str) or not isinstance(signature_b64, str):
+    payload_str = wrapper.get("payload")
+    if not isinstance(payload_str, str):
         return _invalid("License file is malformed")
     try:
-        signature = base64.b64decode(signature_b64, validate=True)
-    except (binascii.Error, ValueError):
+        # The ``riftsig`` envelope where the license has one (each signature
+        # with its scheme), otherwise its ``signature``: Ed25519.
+        signature = signing.sealed_in(wrapper)
+    except ValueError:
         return _invalid("License file is malformed")
 
     not_trusted = "License signature does not verify against the trusted vendor key"
     if isinstance(public_key_pem, bytes):
-        ok = signing.verify(public_key_pem, payload_str.encode("utf-8"), signature)
+        ok = signing.verify_sealed(public_key_pem, payload_str.encode("utf-8"), signature)
         signed_by, refusal = (signing.key_id(public_key_pem) if ok else ""), not_trusted
     else:
         hint = wrapper.get("key_id")

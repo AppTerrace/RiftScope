@@ -8,7 +8,8 @@ the releases the vendor has withdrawn, followed by the packages themselves.
 
 Both are laid out like the v1 content bundle (``offline/bundle.py``), so the
 same rules apply and the same code enforces them: a gzipped tar whose first two
-entries are a canonical JSON document and its Ed25519 signature; nothing else
+entries are a canonical JSON document and its signature (``.sig``: a bare
+Ed25519 signature or an envelope, app/offline/signing.py); nothing else
 is read until that signature verifies; after it, only the files the signed
 document lists are extracted, each held to its declared size and hash.
 

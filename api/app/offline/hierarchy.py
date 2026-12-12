@@ -17,6 +17,14 @@ inside a bundle (or as a file of its own) and is kept in the offline data
 directory as it was signed. Lists only add: what one list revokes stays
 revoked here whatever a later list says.
 
+**Schemes.** A key is of one signature scheme (``app/offline/schemes.py``),
+read from the key itself. A root endorses role keys of its own scheme only:
+an Ed25519 root does not vouch for an ML-DSA-65 key, or the second scheme
+would be worth no more than the first. Which schemes a document must be
+signed with is ``RS_SIGNATURE_SCHEMES``; with two, a document needs a valid
+signature of each, from a root or a role key of that scheme
+(docs/adr/0030-crypto-agility.md).
+
 Three limits are worth knowing before relying on this:
 
 - the lists live in the installation's own data directory. Whoever can delete
@@ -46,11 +54,8 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from app.config import Settings, get_settings
-from app.offline import signing, trust
+from app.offline import schemes, signing, trust
 from app.offline.signing import SignatureRefused
 
 log = logging.getLogger("riftscope.trust")
@@ -67,7 +72,19 @@ LIST_FORMAT = "riftrevocations/1"
 # The manifest field a bundle carries the vendor's current list in.
 BUNDLE_FIELD = "trust_revocations"
 
+# A certificate's signed text: the role key's PEM and a few short fields. An
+# ML-DSA-65 public key is 1,952 bytes (FIPS 204, Table 2): 1,974 as
+# SubjectPublicKeyInfo, 2,632 characters of base64 on 42 lines, 2,727 as a PEM
+# block, and 2,769 once each line break is two characters inside a JSON
+# string. The fields around it (format, key id, roles, two dates) are under
+# 250. 4,096 holds that, as it held an Ed25519 key's 113-character block.
 MAX_CERT_BYTES = 4096
+# The certificate as it is kept on disk: the signed text once more escaped as
+# a JSON string (one more character for each quote and backslash of its own:
+# under 100 more), the root's signature in base64 (an ML-DSA-65 signature is
+# 3,309 bytes, 4,412 characters), the root's key id and the scheme's name.
+# 3,100 + 4,412 + 100 is under 8,192, which is what was already read.
+MAX_CERT_FILE_BYTES = 2 * MAX_CERT_BYTES
 MAX_LIST_BYTES = 256 * 1024
 MAX_REVOKED = 2000
 MAX_REASON = 300
@@ -112,17 +129,16 @@ class RoleKey:
     not_after: date | None
     root_key_id: str
     document: dict = field(compare=False, hash=False, repr=False)
+    # The signature scheme the key is of, read from the key. It is also its
+    # root's: a root endorses keys of its own scheme only.
+    scheme: str = schemes.DEFAULT
 
 
 def normal_pem(public_key_pem: bytes) -> bytes:
-    """An Ed25519 public key as the library writes it, so its id does not
-    depend on how the PEM was pasted. Raises ValueError for anything else."""
-    key = serialization.load_pem_public_key(public_key_pem)
-    if not isinstance(key, Ed25519PublicKey):
-        raise ValueError("not an Ed25519 public key")
-    return key.public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    """A public key of a scheme this build knows, as the library writes it,
+    so its id does not depend on how the PEM was pasted. Raises ValueError
+    for anything else."""
+    return schemes.read_public_key(public_key_pem)[1]
 
 
 def issue_certificate(
@@ -133,8 +149,15 @@ def issue_certificate(
     issued_at: date | None = None,
     not_after: date | None = None,
 ) -> dict:
-    """Vendor-side: a root's certificate for a role key."""
-    pem = normal_pem(public_key_pem)
+    """Vendor-side: a root's certificate for a role key. The root signs with
+    its key of the role key's scheme; it has to hold one."""
+    scheme, pem = schemes.read_public_key(public_key_pem)
+    signer = root.for_scheme(scheme)
+    if signer is None:
+        raise ValueError(
+            f"A root endorses keys of its own scheme: this is a {scheme} key, and the root "
+            f"key given is not a {scheme} root"
+        )
     wanted = sorted(set(roles))
     if not wanted or any(r not in ROLES for r in wanted):
         raise ValueError(f"A role key needs one or more of: {', '.join(ROLES)}")
@@ -151,17 +174,31 @@ def issue_certificate(
     if not_after is not None:
         body["not_after"] = not_after.isoformat()
     text = _canon(body)
-    return {
+    document = {
         "certificate": text.decode("utf-8"),
-        "signature": base64.b64encode(root.sign(_signed_bytes(CERT_FORMAT, text))).decode("ascii"),
-        "key_id": root.key_id(),
+        "signature": base64.b64encode(signer.sign(_signed_bytes(CERT_FORMAT, text))).decode(
+            "ascii"
+        ),
+        "key_id": signer.key_id(),
     }
+    if scheme != schemes.DEFAULT:
+        # The scheme of the root's signature travels with it. Ed25519 is what
+        # a certificate that names none means, and is written as it always was.
+        document["alg"] = scheme
+    return document
 
 
 def _root_signed(
-    fmt: str, text: object, signature: object, hint: object, roots: list[trust.TrustedKey]
+    fmt: str,
+    text: object,
+    signature: object,
+    hint: object,
+    roots: list[trust.TrustedKey],
+    scheme: str = schemes.DEFAULT,
 ) -> tuple[bytes, str] | None:
-    """(the signed document, the id of the root that signed it), or None."""
+    """(the signed document, the id of the root that signed it), or None.
+    Only roots of ``scheme``, the scheme the signature says it is of, are
+    asked."""
     if not isinstance(text, str) or not isinstance(signature, str):
         return None
     try:
@@ -169,10 +206,19 @@ def _root_signed(
     except (binascii.Error, ValueError):
         return None
     body = text.encode("utf-8")
-    for root in trust.ordered(roots, hint if isinstance(hint, str) else None):
-        if signing.verify(root.pem, _signed_bytes(fmt, body), sig):
+    of_scheme = [r for r in roots if r.scheme == scheme]
+    for root in trust.ordered(of_scheme, hint if isinstance(hint, str) else None):
+        if schemes.verify(root.pem, _signed_bytes(fmt, body), sig, scheme):
             return body, root.key_id
     return None
+
+
+def _unknown_scheme(alg: object) -> SignatureRefused:
+    return SignatureRefused(
+        "scheme",
+        f"carries a signature of a scheme this RiftScope does not know ({str(alg)[:40]}); it "
+        f"knows {', '.join(schemes.known())}. Upgrade RiftScope first",
+    )
 
 
 def read_certificate(document: object, roots: list[trust.TrustedKey]) -> RoleKey:
@@ -184,8 +230,11 @@ def read_certificate(document: object, roots: list[trust.TrustedKey]) -> RoleKey
     text = document.get("certificate")
     if not isinstance(text, str) or len(text) > MAX_CERT_BYTES:
         raise bad
+    alg = document.get("alg", schemes.DEFAULT)
+    if not schemes.is_known(alg):
+        raise _unknown_scheme(alg)
     signed = _root_signed(
-        CERT_FORMAT, text, document.get("signature"), document.get("key_id"), roots
+        CERT_FORMAT, text, document.get("signature"), document.get("key_id"), roots, alg
     )
     if signed is None:
         raise SignatureRefused(
@@ -209,9 +258,17 @@ def read_certificate(document: object, roots: list[trust.TrustedKey]) -> RoleKey
         public = cert.get("public_key")
         if not isinstance(public, str):
             raise ValueError("no public key")
-        pem = normal_pem(public.encode("ascii"))
+        scheme, pem = schemes.read_public_key(public.encode("ascii"))
         if cert.get("key_id") != signing.key_id(pem):
             raise ValueError("key id does not match the key")
+        if scheme != alg:
+            # No endorsement across schemes: the key would be believed on the
+            # strength of a signature of another kind.
+            raise SignatureRefused(
+                "certificate",
+                f"came with a certificate in which a {alg} vendor key endorses a {scheme} "
+                "key; a vendor key endorses keys of its own scheme only",
+            )
         roles = cert.get("roles")
         if (
             not isinstance(roles, list)
@@ -238,7 +295,9 @@ def read_certificate(document: object, roots: list[trust.TrustedKey]) -> RoleKey
             "certificate": text,
             "signature": document.get("signature"),
             "key_id": root_id,
+            **({"alg": alg} if alg != schemes.DEFAULT else {}),
         },
+        scheme=scheme,
     )
 
 
@@ -249,10 +308,12 @@ def read_certificate(document: object, roots: list[trust.TrustedKey]) -> RoleKey
 class RevocationList:
     sequence: int
     issued_at: date
-    signed_by: str  # the root's key id
+    signed_by: str  # the root's key id (of several, the first required scheme's)
     keys: dict[str, str]  # key id -> reason
     licenses: dict[str, str]  # license id -> reason
     raw: bytes  # the signed file, as it is kept
+    # Every root whose signature on it verified: scheme -> key id.
+    signers: dict[str, str] = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def digest(self) -> str:
@@ -296,10 +357,18 @@ def issue_revocations(
         ],
     }
     text = _canon(body)
+    # A list carries no certificate: it is a root's to sign, and a reader
+    # holds its signatures against roots only.
+    parts = [
+        signing.Part(part.alg, part.signature)
+        for part in root.signatures(_signed_bytes(LIST_FORMAT, text))
+    ]
+    # One Ed25519 root: ``signature``, as every list so far. A root of another
+    # scheme, or one of each: the ``riftsig`` envelope says which is which.
     wrapper = {
         "list": text.decode("utf-8"),
-        "signature": base64.b64encode(root.sign(_signed_bytes(LIST_FORMAT, text))).decode("ascii"),
         "key_id": root.key_id(),
+        **signing.wrapper_fields(parts),
     }
     return _canon(wrapper)
 
@@ -320,10 +389,59 @@ def _entries(raw: object, id_field: str, pattern: re.Pattern[str]) -> dict[str, 
     return out
 
 
-def read_revocations(raw: bytes | dict, roots: list[trust.TrustedKey]) -> RevocationList:
+def _list_signers(wrapper: dict, body: bytes, roots: list[trust.TrustedKey]) -> dict[str, str]:
+    """The roots whose signatures on a list verify: scheme -> key id. A list
+    is a root's to sign, so a signature's certificate counts for nothing. A
+    signature of a scheme no root here is of cannot be judged and is left
+    out; one that a root of its scheme should have made and did not is a
+    list that was changed. Raises RevocationListError."""
+    not_signed = RevocationListError(
+        "The revocation list is not signed by a vendor key this installation trusts. Only "
+        "a root key revokes; a role key does not"
+    )
+    try:
+        parts = signing.open_signature(signing.sealed_in(wrapper))
+    except ValueError as e:
+        raise not_signed from e
+    except SignatureRefused as e:
+        if "newer form" in e.reason:
+            raise RevocationListError(f"The revocation list {e.reason}") from e
+        raise not_signed from e
+    signed = _signed_bytes(LIST_FORMAT, body)
+    hint = wrapper.get("key_id")
+    for part in parts:
+        if not schemes.is_known(part.alg):
+            raise RevocationListError(f"The revocation list {_unknown_scheme(part.alg).reason}")
+    out: dict[str, str] = {}
+    for part in parts:
+        of_scheme = [r for r in roots if r.scheme == part.alg]
+        if not of_scheme:
+            continue
+        for root in trust.ordered(of_scheme, hint if isinstance(hint, str) else None):
+            if schemes.verify(root.pem, signed, part.signature, part.alg):
+                out[part.alg] = root.key_id
+                break
+        else:
+            raise not_signed
+    if not out:
+        raise not_signed
+    return out
+
+
+def read_revocations(
+    raw: bytes | dict,
+    roots: list[trust.TrustedKey],
+    required: tuple[str, ...] | None = None,
+) -> RevocationList:
     """A revocation list, once a root's signature on it verifies. ``raw`` is
     the signed file, or the same wrapper as a bundle's manifest holds it.
-    Raises RevocationListError."""
+
+    ``required`` is the schemes the list must be signed with, by a root of
+    each: what the configuration asks of a list that is being taken
+    (``take_revocations``). None asks for one root's signature of any scheme
+    this build knows: a list this installation already keeps is read that
+    way, so that asking for more in configuration later never gives back
+    what a list took away. Raises RevocationListError."""
     unreadable = RevocationListError("The revocation list cannot be read")
     if isinstance(raw, dict):
         wrapper: object = raw
@@ -342,15 +460,24 @@ def read_revocations(raw: bytes | dict, roots: list[trust.TrustedKey]) -> Revoca
         raise RevocationListError("The revocation list is too large")
     if not isinstance(wrapper, dict):
         raise unreadable
-    signed = _root_signed(
-        LIST_FORMAT, wrapper.get("list"), wrapper.get("signature"), wrapper.get("key_id"), roots
-    )
-    if signed is None:
+    text = wrapper.get("list")
+    if not isinstance(text, str):
         raise RevocationListError(
             "The revocation list is not signed by a vendor key this installation trusts. Only "
             "a root key revokes; a role key does not"
         )
-    body, root_id = signed
+    body = text.encode("utf-8")
+    signers = _list_signers(wrapper, body, roots)
+    if required is not None:
+        missing = [name for name in required if name not in signers]
+        if missing:
+            raise RevocationListError(
+                f"The revocation list has no {' and no '.join(missing)} signature of a vendor "
+                f"key this installation trusts, and this installation requires one "
+                f"(RS_SIGNATURE_SCHEMES is {','.join(required)})"
+            )
+    order = [*(required or ()), *signers]
+    root_id = next(signers[name] for name in order if name in signers)
     try:
         doc = json.loads(body)
         if not isinstance(doc, dict):
@@ -375,7 +502,7 @@ def read_revocations(raw: bytes | dict, roots: list[trust.TrustedKey]) -> Revoca
         raise
     except (ValueError, TypeError, RecursionError) as e:
         raise unreadable from e
-    return RevocationList(sequence, issued, root_id, keys, licenses, raw)
+    return RevocationList(sequence, issued, root_id, keys, licenses, raw, signers)
 
 
 # ── What this installation knows ─────────────────────────────────────────────
@@ -441,7 +568,9 @@ def _apply(lists: list[RevocationList]) -> tuple[dict, dict, list[RevocationList
     licenses: dict[str, Revoked] = {}
     applied: list[RevocationList] = []
     for lst in sorted(lists, key=lambda x: (x.sequence, x.digest)):
-        if lst.signed_by in keys and keys[lst.signed_by].sequence < lst.sequence:
+        # Left out when every root that signed it had been revoked before it.
+        signers = set(lst.signers.values()) or {lst.signed_by}
+        if all(k in keys and keys[k].sequence < lst.sequence for k in signers):
             continue
         for key_id, reason in lst.keys.items():
             keys.setdefault(key_id, Revoked(reason, lst.sequence, lst.issued_at))
@@ -485,7 +614,7 @@ def state(settings: Settings | None = None) -> State:
     revoked_keys, revoked_licenses, applied = _apply(lists)
     role_keys: dict[str, RoleKey] = {}
     for name, _, _ in stamp[3]:
-        raw = _read(os.path.join(certs_dir, name), MAX_CERT_BYTES * 2)
+        raw = _read(os.path.join(certs_dir, name), MAX_CERT_FILE_BYTES)
         if raw is None:
             continue
         try:
@@ -549,13 +678,20 @@ def take_revocations(raw: bytes | dict, settings: Settings | None = None) -> Tak
     before = state(s)
     if not before.roots:
         raise RevocationListError("This installation trusts no vendor key")
-    lst = read_revocations(raw, list(before.roots))
-    earlier = before.revoked_keys.get(lst.signed_by)
-    if earlier is not None and earlier.sequence < lst.sequence:
-        raise RevocationListError(
-            f"The revocation list was signed with key {lst.signed_by}, which the vendor "
-            f"revoked {earlier.why()}"
-        )
+    try:
+        required = _required(s)
+    except SignatureRefused as e:
+        raise RevocationListError(f"The revocation list {e.reason}") from e
+    lst = read_revocations(raw, list(before.roots), required)
+    # A signature the configuration asks for counts only from a root that no
+    # earlier list had revoked.
+    for scheme in required:
+        earlier = before.revoked_keys.get(lst.signers[scheme])
+        if earlier is not None and earlier.sequence < lst.sequence:
+            raise RevocationListError(
+                f"The revocation list was signed with key {lst.signers[scheme]}, which the "
+                f"vendor revoked {earlier.why()}"
+            )
     name = f"{lst.sequence:08d}-{lst.digest[:16]}.json"
     path = os.path.join(store_dir(s), _LISTS, name)
     if not os.path.exists(path):
@@ -602,34 +738,15 @@ def license_revoked(license_id: str, settings: Settings | None = None) -> Revoke
 
 
 def open_signature(signature: bytes, certificate: object) -> tuple[bytes, object]:
-    """(the bare signature, the certificate that came with it or None). A
-    ``.sig`` file holds either the 64 bytes of an Ed25519 signature or an
-    envelope with the signature and the signing key's certificate. Length
-    tells them apart, not the first byte: one bare signature in 256 starts
-    with the brace a JSON envelope starts with."""
-    if len(signature) == signing.SIGNATURE_BYTES or not signature.startswith(b"{"):
-        return signature, certificate
-    unreadable = SignatureRefused("signature", "has a signature that cannot be read")
-    try:
-        envelope = json.loads(signature.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError) as e:
-        raise unreadable from e
-    if not isinstance(envelope, dict):
-        raise unreadable
-    fmt = envelope.get("format")
-    if fmt != signing.SIGNATURE_FORMAT:
-        if isinstance(fmt, str) and fmt.startswith("riftsig/"):
-            raise SignatureRefused(
-                "signature",
-                f"is signed in a newer form ({fmt}) than this RiftScope reads; upgrade "
-                "RiftScope first",
-            )
-        raise unreadable
-    try:
-        raw = base64.b64decode(envelope.get("signature") or "", validate=True)
-    except (binascii.Error, ValueError, TypeError) as e:
-        raise unreadable from e
-    return raw, envelope.get("certificate")
+    """(the bare Ed25519 signature, the certificate that came with it or
+    None) of a ``.sig`` file that holds one Ed25519 signature, bare or in a
+    ``riftsig/1`` envelope. Kept for callers that read only that; what reads
+    every form is ``signing.open_signature``. Raises SignatureRefused, also
+    for an envelope that holds anything else."""
+    parts = signing.open_signature(signature, certificate)
+    if len(parts) != 1 or parts[0].alg != schemes.DEFAULT:
+        raise SignatureRefused("signature", signing.UNREADABLE)
+    return parts[0].signature, parts[0].certificate
 
 
 def _usable(st: State, key: RoleKey, role: str, at: date | None) -> None:
@@ -663,6 +780,164 @@ NO_ROOT = "cannot be verified: this installation trusts no vendor key"
 NOT_TRUSTED = "has a signature that does not verify against a trusted vendor key"
 
 
+def _required(settings: Settings) -> tuple[str, ...]:
+    """The schemes ``RS_SIGNATURE_SCHEMES`` requires. The API does not start
+    with a setting that cannot be read (``trust.problem``); a tool or a test
+    that got this far with one is refused here, with the same words."""
+    try:
+        return trust.required_schemes(settings)
+    except ValueError as e:
+        raise SignatureRefused(
+            "scheme", f"cannot be verified: RS_SIGNATURE_SCHEMES cannot be used: {e}"
+        ) from e
+
+
+def _not_trusted(scheme: str, plain: bool) -> SignatureRefused:
+    """No trusted key of ``scheme`` made the signature. Said as it always
+    was while Ed25519 is all there is to speak of."""
+    if plain:
+        return SignatureRefused("signature", NOT_TRUSTED)
+    return SignatureRefused(
+        "signature",
+        f"has {_a(scheme)} signature that does not verify against a trusted vendor key",
+    )
+
+
+def _a(scheme: str) -> str:
+    return f"an {scheme}" if scheme[:1] in "aeiou" else f"a {scheme}"
+
+
+def _verify_part(
+    st: State,
+    s: Settings,
+    role: str,
+    data: bytes,
+    part: signing.Part,
+    hint: str | None,
+    at: date | None,
+    plain: bool,
+) -> str:
+    """One signature against the keys of its scheme: a root, or a role key a
+    root of that scheme endorsed for ``role``. The id of the key that made
+    it. Raises SignatureRefused."""
+    scheme = part.alg
+    if part.certificate is not None:
+        key = read_certificate(part.certificate, list(st.roots))
+        if key.scheme != scheme or not schemes.verify(key.pem, data, part.signature, scheme):
+            # A license re-encoded as a key keeps no certificate; one that
+            # came with the wrong certificate is not a root's either.
+            raise _not_trusted(scheme, plain)
+        _usable(st, key, role, at)
+        _remember(key, st, s)
+        return key.key_id
+    for root in trust.ordered([r for r in st.roots if r.scheme == scheme], hint):
+        if schemes.verify(root.pem, data, part.signature, scheme):
+            said = st.revoked_keys.get(root.key_id)
+            if said is not None:
+                raise SignatureRefused(
+                    "revoked",
+                    f"was signed with vendor key {root.key_id}, which the vendor revoked "
+                    f"{said.why()}",
+                )
+            return root.key_id
+    seen = [k for k in st.role_keys.values() if k.scheme == scheme]
+    for key in sorted(seen, key=lambda k: k.key_id != hint):
+        if schemes.verify(key.pem, data, part.signature, scheme):
+            _usable(st, key, role, at)
+            return key.key_id
+    raise _not_trusted(scheme, plain)
+
+
+@dataclass(frozen=True)
+class Accepted:
+    """A signed document this installation accepts."""
+
+    # The key that stands for the document where one id is kept (a license
+    # record, an imported bundle): the signer of the first required scheme.
+    key_id: str
+    # Every signature that was verified: scheme -> the id of its key.
+    signers: dict[str, str]
+
+
+def verify_all(
+    role: str,
+    data: bytes,
+    signature: bytes,
+    *,
+    certificate: object = None,
+    hint: str | None = None,
+    at: date | None = None,
+    settings: Settings | None = None,
+) -> Accepted:
+    """Whether what was signed over ``data`` is accepted here for ``role``,
+    and by which keys. Raises SignatureRefused.
+
+    ``signature`` is what a ``.sig`` file holds: a bare Ed25519 signature, a
+    ``riftsig/1`` envelope, or a ``riftsig/2`` envelope with one signature
+    per scheme (``signing.open_signature``). The rule:
+
+    - every scheme ``RS_SIGNATURE_SCHEMES`` lists must have a signature that
+      verifies under a key of that scheme which is trusted for ``role`` and
+      not revoked: a root, or a role key a root of the same scheme endorsed;
+    - a signature of a scheme this build does not know refuses the document:
+      it cannot be told what it would have said;
+    - a signature of a scheme that is known and not required is verified when
+      a trusted key of that scheme exists, and then has to hold; without such
+      a key it is passed over. It never stands in for a required one.
+
+    With the default setting (``ed25519``) this is what every release has
+    done. ``at`` is the day a new document is being taken: then a certificate
+    past its end is refused too. Leave it out for a document already
+    installed, which a certificate's end does not undo.
+    """
+    s = settings or get_settings()
+    st = state(s)
+    if not st.roots:
+        raise SignatureRefused("signature", NO_ROOT)
+    required = _required(s)
+    parts = signing.open_signature(signature, certificate)
+    for part in parts:
+        if not schemes.is_known(part.alg):
+            raise _unknown_scheme(part.alg)
+    # Ed25519 alone, asked for and given: the words every release has used.
+    plain = required == (schemes.DEFAULT,) and [p.alg for p in parts] == [schemes.DEFAULT]
+    signers: dict[str, str] = {}
+    for part in parts:
+        if part.alg not in required and all(r.scheme != part.alg for r in st.roots):
+            continue
+        signers[part.alg] = _verify_part(st, s, role, data, part, hint, at, plain)
+    missing = [name for name in required if name not in signers]
+    if missing:
+        raise _missing(missing, required, signers, st)
+    return Accepted(signers[required[0]], signers)
+
+
+def _missing(
+    missing: list[str], required: tuple[str, ...], signers: dict[str, str], st: State
+) -> SignatureRefused:
+    """Why a document that lacks a required scheme's signature is refused,
+    said so that whoever reads it knows which of three things to change."""
+    setting = f"RS_SIGNATURE_SCHEMES is {','.join(required)}"
+    lacks = " and no ".join(missing)
+    keyless = [name for name in missing if all(r.scheme != name for r in st.roots)]
+    has = ", ".join(f"a valid {name} signature (key {key})" for name, key in signers.items())
+    if has:
+        reason = (
+            f"has {has} and no {lacks} signature. It is refused only because this "
+            f"installation's configuration now requires more than it was signed with "
+            f"({setting}): ask the vendor for one signed with each of these schemes, or "
+            "change the setting"
+        )
+    else:
+        reason = f"has no {lacks} signature, which this installation requires ({setting})"
+    if keyless:
+        reason += (
+            f". This installation also trusts no {' and no '.join(keyless)} vendor key, so "
+            "nothing can meet that setting here"
+        )
+    return SignatureRefused("scheme", reason)
+
+
 def verify(
     role: str,
     data: bytes,
@@ -673,44 +948,11 @@ def verify(
     at: date | None = None,
     settings: Settings | None = None,
 ) -> str:
-    """Whether ``signature`` over ``data`` is one this installation accepts for
-    ``role``; the id of the key that made it. Raises SignatureRefused.
-
-    A root's signature is accepted for every role. A role key's is accepted
-    when a root that is not revoked endorsed it for this role and the key
-    itself is not revoked. ``at`` is the day a new document is being taken:
-    then a certificate past its end is refused too. Leave it out for a
-    document already installed, which a certificate's end does not undo.
-    """
-    s = settings or get_settings()
-    st = state(s)
-    if not st.roots:
-        raise SignatureRefused("signature", NO_ROOT)
-    sig, cert = open_signature(signature, certificate)
-    if cert is not None:
-        key = read_certificate(cert, list(st.roots))
-        if not signing.verify(key.pem, data, sig):
-            # A license re-encoded as a key keeps no certificate; one that
-            # came with the wrong certificate is not a root's either.
-            raise SignatureRefused("signature", NOT_TRUSTED)
-        _usable(st, key, role, at)
-        _remember(key, st, s)
-        return key.key_id
-    for root in trust.ordered(list(st.roots), hint):
-        if signing.verify(root.pem, data, sig):
-            said = st.revoked_keys.get(root.key_id)
-            if said is not None:
-                raise SignatureRefused(
-                    "revoked",
-                    f"was signed with vendor key {root.key_id}, which the vendor revoked "
-                    f"{said.why()}",
-                )
-            return root.key_id
-    for key in sorted(st.role_keys.values(), key=lambda k: k.key_id != hint):
-        if signing.verify(key.pem, data, sig):
-            _usable(st, key, role, at)
-            return key.key_id
-    raise SignatureRefused("signature", NOT_TRUSTED)
+    """``verify_all``, answering with the one key id a record keeps: the
+    signer of the first required scheme. Raises SignatureRefused."""
+    return verify_all(
+        role, data, signature, certificate=certificate, hint=hint, at=at, settings=settings
+    ).key_id
 
 
 def checker(role: str, at: date | None = None, settings: Settings | None = None) -> signing.Check:
@@ -768,14 +1010,21 @@ def main(argv: list[str] | None = None) -> int:
         for root in st.roots:
             said = st.revoked_keys.get(root.key_id)
             print(
-                f"root {root.key_id} ({root.source})" + (f": REVOKED {said.why()}" if said else "")
+                f"root {root.key_id} ({root.source}, {root.scheme})"
+                + (f": REVOKED {said.why()}" if said else "")
             )
         for key in st.role_keys.values():
             said = st.revoked_keys.get(key.key_id)
             print(
-                f"role key {key.key_id} for {', '.join(sorted(key.roles))}, endorsed by "
-                f"{key.root_key_id}" + (f": REVOKED {said.why()}" if said else "")
+                f"role key {key.key_id} ({key.scheme}) for {', '.join(sorted(key.roles))}, "
+                f"endorsed by {key.root_key_id}" + (f": REVOKED {said.why()}" if said else "")
             )
+        try:
+            print(f"signatures required: {', '.join(trust.required_schemes())}")
+        except ValueError as e:
+            print(f"signatures required: RS_SIGNATURE_SCHEMES cannot be used: {e}")
+        for scheme in trust.scheme_gaps():
+            print(f"no trusted vendor key is of the required scheme {scheme}: nothing verifies")
         print(
             f"revocation list: {st.sequence or 'none seen'}; {len(st.revoked_keys)} key(s) and "
             f"{len(st.revoked_licenses)} license(s) revoked"

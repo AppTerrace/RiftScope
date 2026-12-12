@@ -6,6 +6,13 @@ sent in an email or a ticket and pasted into RiftScope. Nothing new is signed:
 the key carries the same signature over the same payload bytes, and RiftScope
 verifies it exactly as it verifies a ``.riftlicense`` file, fully offline.
 
+The prefix and the version byte are the form's identifier, and the form fixes
+the scheme: ``RSK1`` version 1 is one Ed25519 signature of 64 bytes, and has
+no room for a scheme's name, a second signature or a certificate. A key
+therefore cannot meet an installation that requires another scheme
+(``RS_SIGNATURE_SCHEMES``); such a license travels as a file. A form that
+could would be a new prefix (docs/adr/0030-crypto-agility.md, open points).
+
 An **activation request** is what an installation that cannot reach the Update
 Server sends to the vendor to have its license bound to it. It is not signed
 (an installation holds no key); its checksum catches a mistyped one.
@@ -139,12 +146,22 @@ def encode_license(document: bytes) -> str:
     try:
         wrapper = json.loads(document.decode("utf-8"))
         payload = wrapper["payload"]
+        if "signature" not in wrapper and "riftsig" in wrapper:
+            raise LicenseKeyError(
+                "This license has no Ed25519 signature, and a license key carries that one "
+                "kind only. Send it as a file"
+            )
         signature = base64.b64decode(wrapper["signature"], validate=True)
         key_id = wrapper["key_id"]
+    except LicenseKeyError:
+        raise
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, binascii.Error) as e:
         raise LicenseKeyError("This is not a license document") from e
     if not isinstance(payload, str) or len(signature) != _SIGNATURE_BYTES:
         raise LicenseKeyError("This is not a license document")
+    # A key has room for one Ed25519 signature and no more. A license that
+    # carries others (``riftsig``) loses them here: where the installation
+    # requires a second scheme, the license goes as a file.
     if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
         raise LicenseKeyError("This license's key id cannot be written into a key")
     body = bytes.fromhex(key_id) + signature + _deflate(payload.encode("utf-8"))

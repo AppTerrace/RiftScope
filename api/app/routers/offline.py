@@ -142,7 +142,12 @@ def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
         air_gapped=s.air_gapped,
         vendor_key_id=keys[0].key_id if keys else "",
         vendor_keys=[
-            VendorKeyOut(key_id=k.key_id, source=k.source, revoked=k.key_id in known.revoked_keys)
+            VendorKeyOut(
+                key_id=k.key_id,
+                source=k.source,
+                revoked=k.key_id in known.revoked_keys,
+                scheme=k.scheme,
+            )
             for k in keys
         ],
         revocation_list=known.sequence,
@@ -155,9 +160,13 @@ def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
                 endorsed_by=k.root_key_id,
                 not_after=k.not_after,
                 revoked=k.key_id in known.revoked_keys or k.root_key_id in known.revoked_keys,
+                scheme=k.scheme,
             )
             for k in known.role_keys.values()
         ],
+        # The API does not start with a setting that cannot be read.
+        signature_schemes=list(trust.required_schemes(s)),
+        signature_schemes_without_key=trust.scheme_gaps(s),
         dev_vendor_key=any(k.source == trust.DEVELOPMENT for k in keys),
         installation_id=service.installation_id(db),
         license=_license_status_out(db),

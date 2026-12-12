@@ -156,8 +156,8 @@ def test_what_is_not_a_vendor_public_key_stops_a_release(tmp_path) -> None:
     said = " | ".join(problems)
     assert "a_private.pem holds a private key" in said
     assert "b_dev.pem is the development key" in said
-    assert "c_rsa.pem holds no Ed25519 public key" in said
-    assert "d_cut_short.pem holds no Ed25519 public key" in said
+    assert "c_rsa.pem holds no public key RiftScope verifies with (Ed25519" in said
+    assert "d_cut_short.pem holds no public key RiftScope verifies with (Ed25519" in said
     assert len(problems) == 4
 
 
@@ -239,7 +239,14 @@ def test_the_status_says_where_trust_comes_from(client, make_user, login) -> Non
     status = client.get("/api/system/offline").json()
     assert status["dev_vendor_key"] is True  # asked for by the test environment
     assert status["vendor_keys"] == [
-        {"key_id": _dev_signer().key_id(), "source": "development", "revoked": False}
+        {
+            "key_id": _dev_signer().key_id(),
+            "scheme": "ed25519",
+            "source": "development",
+            "revoked": False,
+        }
     ]
+    assert status["signature_schemes"] == ["ed25519"]
+    assert status["signature_schemes_without_key"] == []
     # No revocation list has reached this installation (app/offline/hierarchy.py).
     assert status["revocation_list"] == 0 and status["revoked_keys"] == []

@@ -2878,6 +2878,9 @@ class VendorKeyOut(BaseModel):
     # A revocation list this installation has seen names the key: nothing it
     # signed is accepted any more (app/offline/hierarchy.py).
     revoked: bool = False
+    # The signature scheme the key is of, read from the key
+    # (app/offline/schemes.py): ed25519 | ml-dsa-65.
+    scheme: str = "ed25519"
 
 
 class RoleKeyOut(BaseModel):
@@ -2888,6 +2891,7 @@ class RoleKeyOut(BaseModel):
     endorsed_by: str
     not_after: date | None = None
     revoked: bool = False
+    scheme: str = "ed25519"  # its own and its root's: a root endorses its own scheme
 
 
 class UpdateSettingsIn(BaseModel):
@@ -2966,6 +2970,11 @@ class OfflineStatusOut(BaseModel):
     revoked_keys: list[str] = Field(default_factory=list)
     revoked_licenses: list[str] = Field(default_factory=list)
     role_keys: list[RoleKeyOut] = Field(default_factory=list)
+    # The schemes a license, bundle or package must each carry a valid
+    # signature of (RS_SIGNATURE_SCHEMES), and those among them that no
+    # trusted vendor key is of: while there is one, nothing verifies.
+    signature_schemes: list[str] = Field(default_factory=list)
+    signature_schemes_without_key: list[str] = Field(default_factory=list)
 
 
 # ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────

@@ -17,6 +17,13 @@ Three sources, in this order:
 With no key at all nothing verifies: no license installs, no bundle imports,
 and the install runs as Community. That is the state of a fresh build from
 source, not an error.
+
+A key may be of any signature scheme this build knows
+(``app/offline/schemes.py``): Ed25519, ML-DSA-65. Which scheme a key is of is
+read from the key. Which schemes a document must be signed with is
+``RS_SIGNATURE_SCHEMES`` (docs/adr/0030-crypto-agility.md); a scheme it
+requires and no trusted key is of is one nothing can be verified under, and
+``scheme_gaps`` says so.
 """
 
 from __future__ import annotations
@@ -26,11 +33,8 @@ import re
 import sys
 from dataclasses import dataclass
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from app.config import DEV_VENDOR_PUBLIC_KEY, Settings, get_settings
-from app.offline import signing
+from app.offline import schemes, signing
 
 # api/vendor-keys, beside the app package.
 BUILT_IN_DIR = os.path.normpath(
@@ -49,24 +53,28 @@ class TrustedKey:
     pem: bytes  # as the library writes it, so its id does not depend on how it was pasted
     key_id: str
     source: str  # built_in | configured | development
+    # The signature scheme the key is of (app/offline/schemes.py), read from
+    # the key itself.
+    scheme: str = schemes.DEFAULT
 
 
 def _keys(text: str, source: str) -> list[TrustedKey]:
-    """The Ed25519 public keys in some PEM text. Anything else in it is ignored."""
+    """The public keys in some PEM text that are of a signature scheme this
+    build knows. Anything else in it is ignored."""
     out: list[TrustedKey] = []
     for block in _BLOCK.findall(text):
         try:
-            key = serialization.load_pem_public_key(block.encode("ascii"))
+            scheme, pem = schemes.read_public_key(block.encode("ascii"))
         except (ValueError, UnicodeEncodeError):
             continue
-        if not isinstance(key, Ed25519PublicKey):
-            continue
-        pem = key.public_bytes(
-            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-        )
         if all(k.pem != pem for k in out):
-            out.append(TrustedKey(pem, signing.key_id(pem), source))
+            out.append(TrustedKey(pem, signing.key_id(pem), source, scheme))
     return out
+
+
+def _kinds() -> str:
+    """The kinds of key this build reads, for a message."""
+    return " or ".join(schemes.get(name).title for name in schemes.known())
 
 
 _DEV = _keys(DEV_VENDOR_PUBLIC_KEY, DEVELOPMENT)[0]
@@ -110,10 +118,19 @@ def problem(settings: Settings | None = None) -> str | None:
     development the development key is refused outright, not quietly ignored:
     whoever set it believes licenses are being checked against it."""
     s = settings or get_settings()
+    try:
+        schemes.parse_required(s.signature_schemes)
+    except ValueError as e:
+        # A scheme nobody can check, required: every license and bundle would
+        # be refused, or, read loosely, none of that kind would be asked for.
+        return f"RS_SIGNATURE_SCHEMES cannot be used: {e}"
     if s.vendor_public_key.strip() and not _keys(s.vendor_public_key, CONFIGURED):
         # A placeholder, or a key cut short when it was pasted: said at start,
         # not discovered when the license will not install.
-        return "RS_VENDOR_PUBLIC_KEY holds no Ed25519 public key (a full PEM block is needed)"
+        return (
+            f"RS_VENDOR_PUBLIC_KEY holds no public key RiftScope verifies with ({_kinds()}); "
+            "a full PEM block is needed"
+        )
     if s.is_development:
         return None
     if s.trust_dev_vendor_key:
@@ -124,6 +141,29 @@ def problem(settings: Settings | None = None) -> str | None:
             "set it to the vendor's key, or leave it unset to run as Community"
         )
     return None
+
+
+def required_schemes(settings: Settings | None = None) -> tuple[str, ...]:
+    """The schemes a document must carry a valid signature of, each from a
+    trusted key (``RS_SIGNATURE_SCHEMES``). Raises ValueError for a setting
+    that names none or names one this build does not know; the API does not
+    start with such a setting (``problem``)."""
+    return schemes.parse_required((settings or get_settings()).signature_schemes)
+
+
+def scheme_gaps(settings: Settings | None = None) -> list[str]:
+    """The required schemes no trusted key is of. While there is one, nothing
+    verifies: every document lacks a signature the configuration asks for.
+    Empty where no key is trusted at all, which is its own state (Community)."""
+    s = settings or get_settings()
+    keys = trusted(s)
+    if not keys:
+        return []
+    try:
+        required = required_schemes(s)
+    except ValueError:
+        return []
+    return [name for name in required if all(k.scheme != name for k in keys)]
 
 
 def ordered(keys: list[TrustedKey], hint: str | None) -> list[TrustedKey]:
@@ -164,7 +204,7 @@ def release_problems(
     keys: list[TrustedKey] = []
     if not names:
         problems.append(
-            f"no vendor public key: put the vendor's Ed25519 public key in {keys_dir} "
+            f"no vendor public key: put the vendor's public key ({_kinds()}) in {keys_dir} "
             "as a .pem file before building a release"
         )
     if len(names) > MAX_KEYS:
@@ -181,7 +221,7 @@ def release_problems(
             continue
         found = _keys(text, BUILT_IN)
         if not found:
-            problems.append(f"{name} holds no Ed25519 public key")
+            problems.append(f"{name} holds no public key RiftScope verifies with ({_kinds()})")
         if any(k.pem == _DEV.pem for k in found):
             problems.append(
                 f"{name} is the development key, whose private half is in the repository"

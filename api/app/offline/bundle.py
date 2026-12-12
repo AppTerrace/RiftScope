@@ -1,7 +1,8 @@
 """Content bundle: pack vendor-side, verify & import air-gapped.
 
 A bundle carries the offline feeds — NVD CVE data, Nuclei templates, CWE/OWASP
-mappings — in a dated, versioned, Ed25519-signed tar.gz. Import verifies the
+mappings — in a dated, versioned, signed tar.gz (Ed25519, and whichever other
+schemes the vendor signs with: app/offline/signing.py). Import verifies the
 signature over the manifest before anything is extracted, then extracts only the
 files the manifest lists (checking each one's size and hash), and checks the
 schema version and that the bundle is not a downgrade, all with no network access.
@@ -31,7 +32,25 @@ INSTALLED_MANIFEST = "_manifest.json"
 
 # Read before the signature is known to be good, so kept small.
 MAX_MANIFEST_BYTES = 1024 * 1024
-MAX_SIGNATURE_BYTES = 4096
+# What a ``.sig`` file may hold (app/offline/signing.py). It was 4,096 while
+# the largest thing in it was one Ed25519 signature with its role key's
+# certificate (616 bytes as measured). A ``riftsig/2`` envelope may hold one
+# signature for each scheme this build knows, each with a certificate:
+#
+#   ML-DSA-65 (FIPS 204, Table 2: signature 3,309 bytes, public key 1,952)
+#     signature in base64                                    4,412
+#     its certificate, at the cap a certificate is held to
+#     (hierarchy.MAX_CERT_FILE_BYTES; 7,513 as measured)     8,192
+#   Ed25519
+#     signature in base64                                       88
+#     its certificate (476 as measured), allowed              1,024
+#   field names and punctuation of two entries and the envelope 200
+#                                                            ------
+#                                                            13,916
+#
+# 14 KiB (14,336) holds that and nothing much larger. A third scheme will
+# need this sum made again.
+MAX_SIGNATURE_BYTES = 14 * 1024
 MAX_CONTENT_ENTRIES = 10_000
 _HEAD_CAPS = {"manifest.json": MAX_MANIFEST_BYTES, "manifest.sig": MAX_SIGNATURE_BYTES}
 # Allowance for tar framing: headers, block padding, the stream reader's
@@ -117,11 +136,13 @@ def signed_by(
     key: bytes | signing.Check, body: bytes, signature: bytes, what: str = "Bundle"
 ) -> str:
     """The id of the key that signed ``body``, or BadSignature. ``key`` is one
-    public key (PEM): then the signature must be that key's own. Or it is a
-    check that knows every key the installation trusts, the role keys a root
-    endorsed and what the vendor has revoked (app/offline/hierarchy.py)."""
+    public key (PEM): then the signature must be that key's own, bare or as
+    the signature of the key's scheme in an envelope. Or it is a check that
+    knows every key the installation trusts, the role keys a root endorsed,
+    what the vendor has revoked and which schemes the installation requires
+    (app/offline/hierarchy.py)."""
     if isinstance(key, bytes):
-        if not signing.verify(key, body, signature):
+        if not signing.verify_sealed(key, body, signature):
             raise BadSignature(f"{what} signature does not verify against the trusted key")
         return signing.key_id(key)
     try:
