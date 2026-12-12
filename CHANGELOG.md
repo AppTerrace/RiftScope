@@ -627,6 +627,20 @@ built before versions were released is in `README.md`, *Build phases*.
   against are written in `docs/security/`.
 
 ### Changed
+- **An engine retest runs under the approval a scan runs under.** *Retest
+  this check*, *Re-run this check* and the engine's part of a retest round
+  send requests to the target, and used to start at one call of anybody
+  who may run scans, an API token included, whatever the approval policy
+  said. Now a signed-in person's call is the approval, and its audit entry
+  says what was approved (the check and its version, the impact classes of
+  its requests, who asked and who approved). **An API token's call no
+  longer starts a retest**: it is put on record as a request, answers
+  `202` and sends nothing until a signed-in person asks for the same; a
+  round a token starts waits for a person's *Approve and start*
+  (`POST /retest-rounds/{id}/resume`). Where the approval policy asks for a
+  second person for every plan, the first person's call is the request and
+  somebody else's approves it. A request stands for seven days. A pipeline
+  that started retests with a token now needs a person to approve them.
 - **A Focus scan is held to its functions where its requests leave.** The
   plan of a Focus scan already left out the checks that choose their own
   addresses. Three things could still take one off its approved functions:

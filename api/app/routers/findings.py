@@ -17,6 +17,7 @@ from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 from sqlalchemy.orm import undefer
 
 from app import (
+    api_tokens,
     audit,
     entitlements,
     evidence_integrity,
@@ -55,7 +56,7 @@ from app.models import (
     User,
 )
 from app.rbac import Permission, Role, has_permission
-from app.scanning import cvss4, exchanges, killswitch
+from app.scanning import cvss4, exchanges, killswitch, retest_approval
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
 from app.schemas import (
@@ -1409,27 +1410,40 @@ def confirm_severity(
 
 @router.post("/findings/{finding_id}/retest", response_model=FindingOut)
 def retest_finding_endpoint(
-    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request, response: Response
 ) -> FindingOut:
     """Re-run only the check behind this finding to verify a fix. Gate- and
-    kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
-    return _start_retest(finding_id, actor, db, request, verify=False)
+    kill-switch-checked; runs in the background and resolves to Closed/Reopened.
+
+    It sends requests to the target, so it runs under the approval a scan of
+    its impact classes runs under (app/scanning/retest_approval.py): a
+    person's call is the approval and answers 200; an API token's call, and
+    the first person's where the approval policy asks for a second, is put
+    on record as a request, sends nothing and answers 202."""
+    return _start_retest(finding_id, actor, db, request, response, verify=False)
 
 
 @router.post("/findings/{finding_id}/verify", response_model=FindingOut)
 def verify_finding_endpoint(
-    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request, response: Response
 ) -> FindingOut:
     """Look at a finding again without deciding about it: re-run only its
     check — or, for a Nuclei finding, its one template — and record whether it
     was seen again, when, and what was sent and answered. The finding goes
     back to the status it had; confirming it, or marking it a false positive,
-    stays a person's decision. Held to everything a retest is held to."""
-    return _start_retest(finding_id, actor, db, request, verify=True)
+    stays a person's decision. Held to everything a retest is held to, its
+    approval included."""
+    return _start_retest(finding_id, actor, db, request, response, verify=True)
 
 
 def _start_retest(
-    finding_id: uuid.UUID, actor: User, db: DbSession, request: Request, *, verify: bool
+    finding_id: uuid.UUID,
+    actor: User,
+    db: DbSession,
+    request: Request,
+    response: Response,
+    *,
+    verify: bool,
 ) -> FindingOut:
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
@@ -1460,6 +1474,40 @@ def _start_retest(
     if busy := retest_mod.busy_reason(db, target.id):
         raise HTTPException(status.HTTP_409_CONFLICT, busy)
 
+    # The approval it runs under. A call that is not one is a request: on
+    # record, and nothing is sent.
+    by_token = api_tokens.request_token(request) is not None
+    waiting = retest_approval.pending(db, finding)
+    asked = waiting is not None and waiting.verify == verify
+    decision = retest_approval.decide(
+        db,
+        actor,
+        by_token=by_token,
+        asked_by=waiting.by if waiting is not None and asked else None,
+        asked=asked,
+    )
+    if not decision.starts:
+        audit.record(
+            db,
+            actor=actor,
+            action=retest_approval.REQUEST_ACTION,
+            entity_type="finding",
+            entity_id=finding.id,
+            project_id=finding.project_id,
+            target_id=finding.target_id,
+            ip=client_ip(request),
+            details={
+                "test_class": finding.test_class,
+                "endpoint": finding.endpoint,
+                "waits_for": decision.why,
+                **({"verify": True} if verify else {}),
+                **({"by_token": True} if by_token else {}),
+            },
+        )
+        db.commit()
+        response.status_code = status.HTTP_202_ACCEPTED
+        return finding_out(finding)
+
     prior = finding.status
     finding.status = FindingStatus.RETEST
     finding.triaged_by = actor.id
@@ -1476,6 +1524,7 @@ def _start_retest(
             "test_class": finding.test_class,
             "endpoint": finding.endpoint,
             **({"verify": True} if verify else {}),
+            "approval": retest_approval.approved(finding, target, actor, decision),
         },
     )
     db.commit()

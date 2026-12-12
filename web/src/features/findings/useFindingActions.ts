@@ -108,6 +108,9 @@ export function useAssignees(enabled: boolean, projectId?: string) {
   });
 }
 
+/** Said when a retest was put on record as a request and not started. */
+const WAITS = "Nothing was sent. It starts when somebody else who may run scans asks for the same.";
+
 const failed = (title: string) => (e: unknown) =>
   toast(title, { tone: "error", description: (e as ApiError).message });
 
@@ -149,9 +152,12 @@ export function useFindingActions(f: Finding) {
   });
   const retest = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/retest`, {}),
-    onSuccess: () => {
+    onSuccess: (d) => {
       done();
-      toast("Retest started", { tone: "success", description: "Re-running only this check." });
+      // Not moved to "retest": the call was put on record as a request, and
+      // nothing is sent before somebody else approves it.
+      if (d.status !== "retest") toast("Retest asked for", { tone: "success", description: WAITS });
+      else toast("Retest started", { tone: "success", description: "Re-running only this check." });
     },
     onError: (e) => {
       // The target can no longer be scanned: the fix can still be verified by
@@ -162,9 +168,10 @@ export function useFindingActions(f: Finding) {
   });
   const verify = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/verify`, {}),
-    onSuccess: () => {
+    onSuccess: (d) => {
       done();
-      toast("Re-running this check", { tone: "success", description: "The finding stays open." });
+      if (d.status !== "retest") toast("Re-run asked for", { tone: "success", description: WAITS });
+      else toast("Re-running this check", { tone: "success", description: "The finding stays open." });
     },
     onError: failed("Couldn't re-run the check"),
   });

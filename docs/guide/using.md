@@ -343,6 +343,16 @@ finding's page offers the right action:
 | A class that changes the target (SQL injection, command injection, file upload, brute force, API access control, API input validation) | **Plan a retest**: a plan of that class alone, aimed at where the finding was found. It waits for approval like any plan, and is made only where the project has destructive testing granted. |
 | A person (written by hand or imported), or anything the engine cannot ask again: the page says why | **Record retest**: you retest by hand and record what you found. |
 
+- **Retest this check** and **Re-run this check** send requests to the
+  target, so they run under the approval a scan runs under. Signed in, your
+  click is that approval, and the audit entry says what was approved: the
+  check and its version, the impact classes of its requests, who asked and
+  who approved. Where the approval policy asks for a second person for every
+  plan (Scan configuration → *Second approver: always*), your click is put
+  on record as a request and nothing is sent; it starts when somebody else
+  who may run scans asks for the same. An API token's call is always a
+  request (it answers `202`), which a signed-in person approves the same
+  way. A request stands for seven days.
 - The engine's retest of an account check's finding signs in the accounts the
   finding names. Where one of them can no longer sign in, the retest says so
   and moves nothing.
@@ -368,6 +378,11 @@ every finding of a report that is still open, or the findings you choose.
 
 - The engine retests what it can by itself, one finding after the other. It
   waits while a scan runs on a finding's target.
+- The engine's part runs under the same approval as a single retest. A
+  round an API token starts, or one you start where the policy asks for a
+  second person, is made and waits: its page shows **Approve and start** to
+  a signed-in person who may run scans (the second person: not the one who
+  started it). Nothing is sent before.
 - Each finding that needs a plan gets one, which waits for approval.
 - Each finding only a person can retest is listed as theirs, with **Record
   retest** beside it.

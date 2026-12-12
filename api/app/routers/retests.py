@@ -18,14 +18,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi import status as http
 from sqlalchemy import func, select
 
-from app import attachments, audit, retest_view, retests, triage
+from app import api_tokens, attachments, audit, retest_view, retests, triage
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus
 from app.models import FindingAttachment, FindingRetest, RetestRound, User
 from app.rbac import Permission
 from app.routers.findings import _get_finding
-from app.scanning import retest_plans
+from app.scanning import killswitch, retest_approval, retest_plans
 from app.schemas import (
     RetestOptionsOut,
     RetestOut,
@@ -64,10 +64,23 @@ def retest_options(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Retest
     finding = _get_finding(db, user, finding_id)
     kind, why = retests.how(finding)
     waiting = retest_plans.pending(db, finding.id)
+    asked = retest_approval.pending(db, finding) if kind == retests.ENGINE else None
     return RetestOptionsOut(
         kind=kind,
         reason=why,
         pending_scan_id=waiting.scan_id if waiting is not None else None,
+        requested_at=asked.at if asked else None,
+        requested_by_name=(
+            retest_view.names(db, user, [asked.by]).get(asked.by, "") if asked and asked.by else ""
+        ),
+        requested_verify=bool(asked and asked.verify),
+        waits_for=(
+            ""
+            if asked is None
+            else retest_approval.SECOND_PERSON
+            if retest_approval.second_person_asked(db)
+            else "a person approves it: an API token asked"
+        ),
         can_close=_may(finding.status, retests.FIXED),
         can_reopen=_may(finding.status, retests.STILL_THERE),
     )
@@ -184,8 +197,16 @@ def start_retest_round(
     fix is claimed, and over a report every finding of it still open. The
     engine retests what it can by itself, one finding after the other; a
     finding that needs a plan gets its plan made, which waits for approval;
-    one only a person can retest is listed as theirs to do."""
+    one only a person can retest is listed as theirs to do.
+
+    The engine's part sends requests to the target, and runs under the
+    approval a scan runs under (app/scanning/retest_approval.py). A person's
+    start is that approval where the policy lets one person ask and approve.
+    A round an API token starts, or one started where the policy asks for a
+    second person, is made and waits: a person (the second) takes it up
+    (``/resume``), and nothing is sent before."""
     project = get_project_or_404(db, actor, project_id)
+    by_token = api_tokens.request_token(request) is not None
     named = body.statuses or []
     if any(not triage.is_active(s) for s in named) and not body.finding_ids:
         # A closed finding is not looked at again by a round of states.
@@ -204,11 +225,38 @@ def start_retest_round(
             finding_ids=body.finding_ids,
             statuses=body.statuses,
             ip=client_ip(request),
+            by_token=by_token,
         )
     except retests.Refused as e:
         raise _refused(e) from e
-    retests.launch_round(round_.id, get_sessionmaker(), actor.id)
+    decision = retest_approval.round_decide(db, round_, actor, by_token=by_token)
+    if decision.starts:
+        _approve_round(db, round_, actor, request, at="start")
+        retests.launch_round(round_.id, get_sessionmaker(), actor.id)
     return retest_view.round_out(db, actor, round_)
+
+
+def _approve_round(
+    db: DbSession, round_: RetestRound, actor: User, request: Request, *, at: str
+) -> None:
+    """Put the approval of a round's engine part on record. Commits."""
+    audit.record(
+        db,
+        actor=actor,
+        action=retest_approval.ROUND_APPROVE_ACTION,
+        entity_type="retest_round",
+        entity_id=round_.id,
+        project_id=round_.project_id,
+        target_id=round_.target_id,
+        ip=client_ip(request),
+        details={
+            "at": at,
+            "impact_classes": retest_approval.round_classes(db, round_),
+            "approved_by": str(actor.id),
+            "requested_by": str(round_.started_by or actor.id),
+        },
+    )
+    db.commit()
 
 
 @router.get("/projects/{project_id}/retest-rounds", response_model=list[RetestRoundRowOut])
@@ -241,8 +289,24 @@ def resume_retest_round(
 ) -> RetestRoundOut:
     """Take a round up again where the engine stopped before its end (the
     service restarted, the kill switch halted it, a scan of a target ran too
-    long): what the engine had not got to is retested now."""
+    long): what the engine had not got to is retested now.
+
+    Of a round whose engine part has not been approved yet, this is the
+    approval: a person's, and somebody else's than the one who started it
+    where the approval policy asks for a second person."""
     round_ = _get_round(db, actor, round_id)
+    if not retest_approval.round_approved(db, round_):
+        decision = retest_approval.round_decide(
+            db, round_, actor, by_token=api_tokens.request_token(request) is not None
+        )
+        if not decision.starts:
+            raise HTTPException(
+                http.HTTP_403_FORBIDDEN,
+                f"This round waits for its approval: {decision.why}.",
+            )
+        if killswitch.is_halted():
+            raise HTTPException(http.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+        _approve_round(db, round_, actor, request, at="resume")
     try:
         left = retests.resume_round(db, round_, get_sessionmaker(), actor)
     except retests.Refused as e:

@@ -38,6 +38,9 @@ export interface RetestRoundRow {
   /** Nothing of it is left to do. */
   over: boolean;
   ended_at: string | null;
+  /** The engine's part sends nothing yet: a person (a second one, where the
+   * approval policy asks) takes the round up to approve it. */
+  awaiting_approval?: boolean;
 }
 
 /** One finding of a round. */

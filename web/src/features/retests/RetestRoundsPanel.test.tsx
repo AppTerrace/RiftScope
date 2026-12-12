@@ -246,6 +246,20 @@ describe("RetestRoundsPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Take up again" }));
     await vi.waitFor(() => expect(calls).toContain("POST /retest-rounds/rr1/resume"));
   });
+
+  it("offers to approve a round whose engine part waits for its approval", async () => {
+    const given = { ...round(), awaiting_approval: true, items: [item({ state: "waiting", reason: "" })] };
+    const calls = stubApi((method, path) => {
+      if (path === "/projects/p1/retest-rounds") return [row()];
+      if (path === "/retest-rounds/rr1" && method === "GET") return given;
+      if (path === "/retest-rounds/rr1/resume" && method === "POST") return { ...given, awaiting_approval: false };
+      return undefined;
+    });
+    renderApp(<RetestRoundsPanel projectId="p1" />, { permissions: TESTER });
+    await userEvent.click(await screen.findByRole("button", { name: /After release 4.2/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and start" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /retest-rounds/rr1/resume"));
+  });
 });
 
 describe("a round in a line", () => {

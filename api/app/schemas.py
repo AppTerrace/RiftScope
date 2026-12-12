@@ -3843,6 +3843,13 @@ class RetestOptionsOut(BaseModel):
     reason: str = ""
     # The finding's retest plan that has not ended, where it has one.
     pending_scan_id: _uuid.UUID | None = None
+    # An engine retest that was asked for and waits for its approval: when
+    # it was asked, by whom ("" for a client viewer), whether only to look
+    # again (verify), and what it waits for. Nothing was sent.
+    requested_at: datetime | None = None
+    requested_by_name: str = ""
+    requested_verify: bool = False
+    waits_for: str = ""
     # Whether a retest by hand may close it, and reopen it, from where it is.
     can_close: bool = False
     can_reopen: bool = False
@@ -3934,6 +3941,10 @@ class RetestRoundRowOut(BaseModel):
     over: bool = False
     # When the last of its findings was settled, once nothing is left to do.
     ended_at: datetime | None = None
+    # Whether the engine's part waits for its approval: a round an API token
+    # started, or one started where the approval policy asks for a second
+    # person. Nothing is sent before a person takes it up (``/resume``).
+    awaiting_approval: bool = False
 
 
 class RetestRoundOut(RetestRoundRowOut):

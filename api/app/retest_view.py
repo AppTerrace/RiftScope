@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import retests
 from app.models import (
+    AuditLog,
     Finding,
     FindingAttachment,
     FindingRetest,
@@ -31,6 +32,7 @@ from app.models import (
     Target,
     User,
 )
+from app.scanning import retest_approval
 from app.schemas import (
     FindingAttachmentOut,
     RetestOut,
@@ -119,8 +121,12 @@ def round_rows(
     ).all()
     states: dict[uuid.UUID, list[str]] = {}
     last: dict[uuid.UUID, Any] = {}
+    # Rounds with a finding the engine has still to retest.
+    engine_waits: set[uuid.UUID] = set()
     for item, scan in items:
         states.setdefault(item.round_id, []).append(retests.shown_state(item, scan))
+        if item.kind == retests.ENGINE and item.state == retests.WAITING:
+            engine_waits.add(item.round_id)
         if item.round_id not in last or item.updated_at > last[item.round_id]:
             last[item.round_id] = item.updated_at
     who = names(db, viewer, [r.started_by for r in rounds])
@@ -130,6 +136,16 @@ def round_rows(
         for rid, title, created in db.execute(
             select(Report.id, Report.title, Report.created_at).where(
                 Report.id.in_([r.report_id for r in rounds if r.report_id])
+            )
+        )
+    }
+    approved = {
+        entity
+        for (entity,) in db.execute(
+            select(AuditLog.entity_id).where(
+                AuditLog.entity_type == "retest_round",
+                AuditLog.entity_id.in_([str(r.id) for r in rounds if r.id in engine_waits]),
+                AuditLog.action == retest_approval.ROUND_APPROVE_ACTION,
             )
         )
     }
@@ -156,6 +172,9 @@ def round_rows(
                 total=len(mine),
                 over=over,
                 ended_at=last.get(r.id) if over else None,
+                # Its engine part sends nothing before a person approves it
+                # (app/scanning/retest_approval.py).
+                awaiting_approval=r.id in engine_waits and str(r.id) not in approved,
             )
         )
     return out
