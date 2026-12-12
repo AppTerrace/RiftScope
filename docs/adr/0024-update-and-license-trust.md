@@ -33,7 +33,7 @@ A hard requirement from the owner: everything signed the old way, by the vendor 
 6. Only a root signs a certificate. A certificate signed by a role key, by a key nobody trusts, or changed after it was signed, is refused.
 7. A certificate's last day is held against the day a document is **taken**: a license installed, a bundle or package imported. A license already installed is not undone when the certificate of the key that issued it ends; revocation is the way to undo it.
 8. What a root signs for a certificate or a list begins with a line that names the kind (`riftscope:riftcert/1`, `riftscope:riftrevocations/1`). The same key signs licenses and manifests, and a signature made for one kind of document must never be one for another.
-9. A certificate seen with a valid signature is kept in the offline data directory (`trust/certificates/`). A signature that travels without one, which is the case for a license pasted as a key (`RSK1-…` has room for a key id and a signature only) and for a delta's manifest, is then held against the role keys already seen. Stored certificates are verified again each time they are read.
+9. A certificate seen with a valid signature is kept in the offline data directory (`trust/certificates/`). A signature that travels without one, which is the case for a license pasted as a key (`RSK1-…` has room for a key id and a signature only), is then held against the role keys already seen. (A delta carries its target's `manifest.sig` byte for byte, so the envelope and its certificate travel with it.) Stored certificates are verified again each time they are read.
 
 ### 2. Revocation (`app/offline/hierarchy.py`, `app/offline/service.py`)
 
@@ -80,7 +80,10 @@ On the build machine of this work, against a local PostgreSQL, with keys made wh
 
 ## What this does not do
 
-- **The Update Server does not use any of it yet.** It still signs everything with the keys it has, sets no `not_after` and carries no list. Until it does, the bundles and licenses customers actually receive are as before this record. The formats above are the contract for that change (`docs/licensing.md` §8.3).
+- **The Update Server uses it only when it is configured to** (Update Server commits `8d4aeb4` to `c74fd61`, 12 December 2026; its guide is `docs/signing-keys.md` there). With a certificate file set for a key it signs with that role key and sends the certificate along; with `US_BUNDLE_VALID_DAYS` a bundle gets its last day; with `US_REVOCATIONS_FILE` a bundle carries the list. All of these are unset by default, so what customers receive is as before this record until the owner sets them. Its tests run this repository's reader on what the server builds (`server/tests/test_riftscope_reads.py` there); no container and no real signing service was part of that.
+- **The first license from a role key has to arrive as a file.** A pasted key (`RSK1-…`) carries no certificate, so an installation that has not yet seen the role key's certificate cannot verify it (decision 1.9).
+- **The catalog is not held to a certificate's end**, only to the key's role and to revocation (`app/offline/updates.py`); decision 1.7 names licenses, bundles and packages. The Update Server is stricter here: it signs nothing with a key whose certificate has ended.
+- **The online catalog carries no list.** An installation that only updates online learns of a revocation when it imports a bundle or is given the list as a file.
 - **No role key, root key or list exists.** They are the owner's to make. Nothing here generates a key that stands for the vendor's outside tests.
 - **The lists are in the installation's own data directory.** Whoever can delete files there can make it forget them until the next bundle brings the current list. An installation that never imports a bundle never learns of a revocation. No table was added for this; a copy in the database would survive the loss of the directory and would need a migration.
 - **An installed license is not re-checked against a certificate's end**, only against revocation (decision 1.7).
