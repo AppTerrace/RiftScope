@@ -445,6 +445,47 @@ def test_an_administrator_ends_every_session_but_the_one_asking(db, make_user) -
     assert r.status_code == 403 and r.json()["detail"]["code"] == "step_up_required"
 
 
+def test_ending_sessions_closes_those_that_lapsed_too(db, make_user, monkeypatch) -> None:
+    """A session that went unused past the limit, and whose token nobody has
+    presented since, has a record without an end. Ending an account's
+    sessions, or everyone's, closes it as lapsed: a longer limit set
+    afterwards does not make it good again. It was not open, so it is not
+    counted among those ended."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    person = make_user(Role.TESTER, email="person@example.test")
+    here, left_home = _signed_in(person, "here"), _signed_in(person, "left at home")
+    as_admin, theirs_left = _signed_in(admin, "admin"), _signed_in(person, "left at work")
+    idle = get_settings().session_idle_minutes
+    lapsed_at = datetime.now(UTC) - timedelta(minutes=idle + 5)
+    by_agent = {x.user_agent: x for x in _records(db, person)}
+    _moved(db, by_agent["left at home"], last_seen_at=lapsed_at)
+
+    # The person ends their other sessions.
+    r = here.post("/api/auth/sessions/end-others")
+    assert r.status_code == 200 and r.json() == {"ended": 1}
+    reasons = {x.user_agent: x.ended_reason for x in _records(db, person)}
+    assert reasons == {
+        "here": None,
+        "left at home": sessions.IDLE,
+        "left at work": sessions.ENDED_BY_OWNER,
+    }
+
+    # An administrator ends everyone's, with another session lapsed meanwhile.
+    again = _signed_in(person, "left again")
+    by_agent = {x.user_agent: x for x in _records(db, person)}
+    _moved(db, by_agent["left again"], last_seen_at=lapsed_at)
+    r = as_admin.post("/api/users/sessions/end-all")
+    assert r.status_code == 200 and r.json() == {"ended": 1}
+    reasons = {x.user_agent: x.ended_reason for x in _records(db, person)}
+    assert reasons["left again"] == sessions.IDLE and reasons["here"] == sessions.ENDED_BY_ADMIN
+
+    # A longer limit brings back none of them.
+    monkeypatch.setattr(get_settings(), "session_idle_minutes", 24 * 60)
+    for ended in (here, left_home, theirs_left, again):
+        assert ended.get("/api/auth/me").status_code == 401
+    assert as_admin.get("/api/auth/me").status_code == 200
+
+
 def test_an_account_turned_off_has_no_session(db, make_user) -> None:
     admin = make_user(Role.ADMIN, email="admin@example.test")
     person = make_user(Role.TESTER, email="person@example.test")

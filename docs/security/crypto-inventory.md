@@ -76,7 +76,7 @@ All from the operating system's generator, through `secrets`, `os.urandom` or `u
 | Value | Size | Where |
 |---|---|---|
 | API token | 256 bits | `api/app/api_tokens.py:54` |
-| Session id | 122 bits (a version 4 UUID); it is carried inside the signed session and never accepted by itself | `api/app/sessions.py:240` |
+| Session id | 122 bits (a version 4 UUID); it is carried inside the signed session and never accepted by itself | `api/app/sessions.py:254` |
 | Second-factor seed | 160 bits | `api/app/totp.py:36` |
 | Verification token for a target | 192 bits | `api/app/verification.py:35` |
 | Upload id | 192 bits | `api/app/staging.py:167` |

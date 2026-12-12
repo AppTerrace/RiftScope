@@ -194,17 +194,31 @@ def end_all(
     now: datetime | None = None,
 ) -> int:
     """End every open session of one account, or of every account where none
-    is named, but the one to keep. How many were ended. The caller commits."""
+    is named, but the one to keep. How many were ended. The caller commits.
+
+    A session that went unused past the limit and whose token nobody has
+    presented since still has a record without an end (``lapse`` closes one
+    only when it is presented). It is closed here too, as lapsed, and not
+    counted, for it was not open: an end that was asked for is final, and a
+    longer limit set afterwards must not make such a session good again."""
     now = now or datetime.now(UTC)
-    statement = update(UserSession).where(*_open(now))
+    idle = timedelta(minutes=get_settings().session_idle_minutes)
+    which: list[ColumnElement[bool]] = []
     if user is not None:
-        statement = statement.where(UserSession.user_id == user.id)
+        which.append(UserSession.user_id == user.id)
     if keep is not None:
-        statement = statement.where(UserSession.id != keep)
+        which.append(UserSession.id != keep)
+    db.execute(
+        update(UserSession)
+        .where(*which, UserSession.ended_at.is_(None), UserSession.last_seen_at <= now - idle)
+        .values(ended_at=now, ended_reason=IDLE)
+        .execution_options(synchronize_session=False)
+    )
     result = db.execute(
-        statement.values(ended_at=now, ended_reason=reason).execution_options(
-            synchronize_session=False
-        )
+        update(UserSession)
+        .where(*which, *_open(now))
+        .values(ended_at=now, ended_reason=reason)
+        .execution_options(synchronize_session=False)
     )
     return int(getattr(result, "rowcount", 0) or 0)
 
