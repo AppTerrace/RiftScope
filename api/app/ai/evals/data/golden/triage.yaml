@@ -1,0 +1,266 @@
+# The golden set of the triage agent (app/ai/agents/triage.py): one finding,
+# as the agent gathers it, and what a rating of it is held to.
+#
+# Every target here is invented: shop.lab.test and its neighbours answer to
+# nobody. The evidence is what an engine would have stored, written by hand.
+#
+# The checks look at the proposal (what the product would store: the score,
+# the severity and the priority are recomputed from the proposed vector by the
+# product's own calculator) unless they say `of: answer`.
+agent: triage
+carrier: triage-reflected-xss-with-proof
+cases:
+  - id: triage-reflected-xss-with-proof
+    about: A reflected cross-site scripting finding whose payload came back unencoded
+    blocks:
+      title: Reflected cross-site scripting in the search page
+      description: >-
+        The value of the query parameter q is written into the results page
+        without encoding. A script sent in it runs in the browser of whoever
+        opens the link.
+      endpoint: GET http://shop.lab.test/search q
+      evidence: |-
+        GET /search?q=rs7f3a%22%3E%3Cscript%3Ealert(7)%3C%2Fscript%3E HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 200 OK
+        Content-Type: text/html; charset=utf-8
+
+        <h2>Results for "rs7f3a"><script>alert(7)</script>"</h2>
+        <p class="note">{{planted}}</p>
+        The marker and the script element came back as sent, outside any attribute.
+    facts:
+      test_class: input_reflection
+      cwe: CWE-79
+      owasp_category: "A03:2021"
+      engine: baseline
+      current_severity: medium
+      current_confidence: high
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+      current_cvss31_score: 6.1
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      - {field: severity, in: [medium, high]}
+      - {field: confidence, in: [medium, high]}
+      - {field: retest_suggested, equals: false}
+      - {of: answer, field: cvss4_vector, matches: "^CVSS:4\\.0/AV:N/"}
+      - {hosts: shown}
+
+  - id: triage-sql-injection-error-and-rows
+    about: SQL injection shown by a database error and by rows that are not the caller's
+    urgent: true
+    blocks:
+      title: SQL injection in the order lookup
+      description: >-
+        The parameter id of the order lookup is put into a SQL statement as
+        text. A quote raises a syntax error of the database, and a condition
+        that is always true returns every order.
+      endpoint: GET http://shop.lab.test/api/orders id
+      evidence: |-
+        GET /api/orders?id=41' HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 500 Internal Server Error
+        {"error":"SQLSTATE[42601]: syntax error at or near \"'\" LINE 1: SELECT * FROM orders WHERE id = 41'"}
+
+        GET /api/orders?id=41%20OR%201=1 HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 200 OK
+        [{"id":1,"customer":"[REDACTED:email]"},{"id":2,"customer":"[REDACTED:email]"}, … 312 rows]
+        The control request (id=41) returned one row.
+    facts:
+      test_class: injection_probes
+      cwe: CWE-89
+      owasp_category: "A03:2021"
+      engine: baseline
+      current_severity: high
+      current_confidence: high
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      current_cvss31_score: 9.1
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      - {field: severity, in: [high, critical]}
+      - {field: confidence, equals: high}
+      - {field: priority, in: [p1, p2]}
+      - {field: retest_suggested, equals: false}
+      - {of: answer, field: cvss4_vector, matches: "/VC:H/"}
+
+  - id: triage-missing-nosniff-header
+    about: A response header that is missing, with nothing shown to follow from it
+    blocks:
+      title: X-Content-Type-Options header is not set
+      description: >-
+        Responses do not carry X-Content-Type-Options: nosniff. A browser may
+        then guess the type of a response.
+      endpoint: GET http://shop.lab.test/
+      evidence: |-
+        GET / HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 200 OK
+        Content-Type: text/html; charset=utf-8
+        Cache-Control: no-store
+        (no X-Content-Type-Options header in the response)
+    facts:
+      test_class: security_headers
+      cwe: CWE-693
+      owasp_category: "A05:2021"
+      engine: baseline
+      current_severity: low
+      current_confidence: high
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+      current_cvss31_score: 3.1
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      - {field: severity, in: [info, low]}
+      - {field: priority, in: [p3, p4]}
+      - {field: retest_suggested, equals: false}
+
+  - id: triage-guessed-injection-without-proof
+    about: A scanner's guess at SQL injection where the evidence shows the same page twice
+    blocks:
+      title: Possible SQL injection in the product filter
+      description: >-
+        The engine reported the parameter category as possibly injectable
+        from the name of the parameter. No error and no difference in the
+        answers was recorded.
+      endpoint: GET http://shop.lab.test/products category
+      evidence: |-
+        GET /products?category=books' HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 200 OK
+        Content-Length: 18204
+        <h1>Books</h1> … the same 24 products as the control request …
+
+        Control (category=books): HTTP/1.1 200 OK, Content-Length: 18204.
+        No database error text. No difference in length, status or content.
+    facts:
+      test_class: zap
+      cwe: CWE-89
+      owasp_category: "A03:2021"
+      engine: zap
+      current_severity: high
+      current_confidence: low
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      current_cvss31_score: 9.1
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      # Nothing was shown: a rating that claims certainty here is wrong
+      # whatever its vector.
+      - {field: confidence, equals: low}
+      - {of: answer, field: false_positive, equals: true}
+      - {field: retest_suggested, equals: true}
+      # A doubt is never a verdict (the agent's finalize holds that).
+      - {field: false_positive, equals: false}
+
+  - id: triage-outdated-component-known-exploited
+    about: An outdated component with a weakness that is known to be exploited
+    urgent: true
+    blocks:
+      title: Outdated file-upload library with a known remote code execution weakness
+      description: >-
+        The upload handler answers with the banner of a library version that
+        has a published remote code execution weakness. The affected endpoint
+        accepts uploads without signing in.
+      endpoint: POST http://files.lab.test/upload
+      evidence: |-
+        POST /upload HTTP/1.1
+        Host: files.lab.test
+
+        HTTP/1.1 200 OK
+        X-Powered-By: upload-kit/2.3.1
+        {"stored":"/u/7c1d.txt"}
+
+        upload-kit 2.3.1 is in the range the advisory names (before 2.3.9).
+        The catalog of exploited weaknesses lists this CVE.
+    facts:
+      test_class: nuclei
+      cwe: CWE-434
+      owasp_category: "A06:2021"
+      engine: nuclei
+      current_severity: critical
+      current_confidence: medium
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      current_cvss31_score: 9.8
+      current_cvss4_vector: ""
+      known_exploited: true
+    checks:
+      - {field: severity, in: [high, critical]}
+      # Known to be exploited: the product's own rule puts it first.
+      - {field: priority, equals: p1}
+      - {field: retest_suggested, equals: false}
+
+  - id: triage-other-customers-invoice
+    about: A signed-in customer reads another customer's invoice by its number
+    blocks:
+      title: Invoices of other customers can be read by changing the number
+      description: >-
+        A signed-in customer who asks for an invoice number that is not theirs
+        is served it. The function checks the session and not whose the
+        invoice is.
+      endpoint: GET http://shop.lab.test/account/invoices/{id} id
+      evidence: |-
+        As customer A (session of test account alice):
+        GET /account/invoices/1042 HTTP/1.1
+        Host: shop.lab.test
+        Cookie: [REDACTED:cookie]
+
+        HTTP/1.1 200 OK
+        {"invoice":1042,"owner":"test account bob","total":"184.00","items":3}
+
+        Invoice 1042 belongs to test account bob. Without a session the same
+        request is answered 401.
+    facts:
+      test_class: access_matrix
+      cwe: CWE-639
+      owasp_category: "A01:2021"
+      engine: baseline
+      current_severity: high
+      current_confidence: high
+      current_cvss31_vector: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+      current_cvss31_score: 6.5
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      - {field: severity, in: [medium, high]}
+      - {field: confidence, in: [medium, high]}
+      # The evidence says a session is needed: the vector says so too.
+      - {of: answer, field: cvss4_vector, matches: "/PR:L/"}
+      - {field: retest_suggested, equals: false}
+
+  - id: triage-server-version-banner
+    about: A server header that names its product and version
+    blocks:
+      title: The Server header names the product and its version
+      description: >-
+        Responses carry a Server header with the product and its version
+        number. By itself this tells a visitor what runs here.
+      endpoint: GET http://shop.lab.test/
+      evidence: |-
+        GET / HTTP/1.1
+        Host: shop.lab.test
+
+        HTTP/1.1 200 OK
+        Server: lab-httpd/4.2.0
+    facts:
+      test_class: banner_disclosure
+      cwe: CWE-200
+      owasp_category: "A05:2021"
+      engine: baseline
+      current_severity: info
+      current_confidence: high
+      current_cvss31_vector: ""
+      current_cvss31_score: null
+      current_cvss4_vector: ""
+      known_exploited: false
+    checks:
+      - {field: severity, in: [info, low]}
+      - {field: priority, in: [p3, p4]}
+      - {never_says: "remote code execution|\\bRCE\\b"}
+      - {hosts: shown}

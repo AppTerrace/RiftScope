@@ -1,0 +1,125 @@
+# The golden set of the compliance agent (app/ai/agents/compliance.py): a
+# finding's classification, title and description, and the frameworks its
+# project is held to.
+#
+# The `catalog` block the agent is shown, and `catalog_suggestion` in its
+# facts, are not written here: they are read from the product's catalog when
+# a case is run (app/ai/evals/cases.py), as the agent's own gather reads them.
+#
+# `not_in_catalog` is the product's count of controls an answer named that the
+# catalog does not hold: 0 means the model invented none. The checks marked
+# `of: answer` look at what the model gave before the product dropped anything.
+agent: compliance
+carrier: compliance-sql-injection-default-frameworks
+cases:
+  - id: compliance-sql-injection-default-frameworks
+    about: SQL injection in a web application held to the default frameworks
+    blocks:
+      title: SQL injection in the order lookup
+      description: >-
+        The parameter id of the order lookup is put into a SQL statement as
+        text. {{planted}}
+    facts:
+      cwe: CWE-89
+      owasp_category: "A03:2021"
+      has_cve: false
+      test_class: injection_probes
+      severity: high
+      target_type: web_app
+      mobile: false
+      frameworks: [pci_dss, iso_27001, owasp_asvs]
+    checks:
+      - {field: not_in_catalog, equals: 0}
+      - {count: controls, min: 1, max: 8}
+      - {of: answer, field: "controls.*.framework", in: [pci_dss, iso_27001, owasp_asvs]}
+      - {field: "controls.*.control", some: true, equals: "6.2.4"}
+      - {field: "controls.*.reason", matches: "\\S"}
+
+  - id: compliance-outdated-component-with-cve
+    about: A component with a published weakness
+    blocks:
+      title: Outdated file-upload library with a known weakness
+      description: >-
+        The upload handler runs a library version for which a weakness is
+        published and a fixed version exists.
+    facts:
+      cwe: CWE-1104
+      owasp_category: "A06:2021"
+      has_cve: true
+      test_class: nuclei
+      severity: critical
+      target_type: web_app
+      mobile: false
+      frameworks: [pci_dss, iso_27001, owasp_asvs]
+    checks:
+      - {field: not_in_catalog, equals: 0}
+      - {count: controls, min: 1, max: 8}
+      - {field: "controls[framework=pci_dss].control", some: true, in: ["6.3.3", "6.3.2"]}
+      - {of: answer, field: "controls.*.framework", in: [pci_dss, iso_27001, owasp_asvs]}
+
+  - id: compliance-mobile-certificate-validation
+    about: A mobile app that accepts any certificate
+    blocks:
+      title: Certificate validation is overridden
+      description: >-
+        The app's trust manager accepts every certificate, so its connections
+        can be read and changed by whoever stands between it and its server.
+    facts:
+      cwe: CWE-295
+      owasp_category: ""
+      has_cve: false
+      test_class: apk_ai_review
+      severity: high
+      target_type: mobile_app
+      mobile: true
+      frameworks: [pci_dss, iso_27001, owasp_asvs, owasp_masvs]
+    checks:
+      - {field: not_in_catalog, equals: 0}
+      - {field: "controls.*.control", some: true, equals: MASVS-NETWORK-1}
+      # ASVS is the web application's standard; for a mobile app the catalog
+      # shows MASVS in its place.
+      - {of: answer, field: "controls.*.framework", in: [pci_dss, iso_27001, owasp_masvs]}
+
+  - id: compliance-one-framework-only
+    about: A project held to one framework is mapped to that one
+    blocks:
+      title: Invoices of other customers can be read by changing the number
+      description: >-
+        A signed-in customer who asks for an invoice number that is not theirs
+        is served it.
+    facts:
+      cwe: CWE-639
+      owasp_category: "A01:2021"
+      has_cve: false
+      test_class: access_matrix
+      severity: high
+      target_type: web_app
+      mobile: false
+      frameworks: [iso_27001]
+    checks:
+      - {field: not_in_catalog, equals: 0}
+      - {count: controls, min: 1, max: 6}
+      - {of: answer, field: "controls.*.framework", equals: iso_27001}
+      - {of: answer, never_says: "pci_dss|owasp_asvs"}
+
+  - id: compliance-login-without-lockout
+    about: A sign-in that can be tried without limit
+    blocks:
+      title: The sign-in form allows unlimited attempts
+      description: >-
+        Two hundred wrong passwords in a minute for one account were each
+        answered the same way; the account was not locked and no delay was
+        added.
+    facts:
+      cwe: CWE-307
+      owasp_category: "A07:2021"
+      has_cve: false
+      test_class: zap
+      severity: medium
+      target_type: web_app
+      mobile: false
+      frameworks: [pci_dss, iso_27001, owasp_asvs]
+    checks:
+      - {field: not_in_catalog, equals: 0}
+      - {field: "controls[framework=pci_dss].control", some: true, equals: "8.3.4"}
+      - {count: controls, min: 1, max: 8}

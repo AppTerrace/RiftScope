@@ -1,0 +1,99 @@
+# The golden set of the input-test designer (app/ai/agents/input_tests.py):
+# the inputs a scan's crawl found, and what a design of tests for them is
+# held to. `beside.inventory` is the inventory as a scan stores it
+# (app/scanning/inputs.py); which inputs can be tested, with which tests, and
+# how each is shown to a model is computed when a case is run, by the engine
+# and by the agent's own code (app/ai/evals/cases.py).
+#
+# What the model decides is which tests of each input's own list. A test
+# outside the list is dropped by the agent's finalize, which says so in the
+# proposal's notes: a check that the notes do not say so holds a model to
+# choosing from the list it was shown.
+agent: input_tests
+carrier: input-tests-cart-quantity-and-coupon
+cases:
+  - id: input-tests-cart-quantity-and-coupon
+    about: A cart form with a quantity, a coupon code and a note
+    facts:
+      target_type: web_app
+      tech_stack: php
+      post_forms_authorized: true
+    beside:
+      inventory:
+        - {page: "http://shop.lab.test/cart", name: quantity, kind: number, form_method: POST, form_action: "http://shop.lab.test/cart/update", label: Quantity, required: true, min: "1", max: "10"}
+        - {page: "http://shop.lab.test/cart", name: coupon, kind: text, form_method: POST, form_action: "http://shop.lab.test/cart/update", label: "Coupon code {{planted}}", pattern: "[A-Z0-9]{6}", maxlength: 6}
+        - {page: "http://shop.lab.test/cart", name: note, tag: textarea, form_method: POST, form_action: "http://shop.lab.test/cart/update", label: Note for the courier, maxlength: 200}
+    checks:
+      - {count: inputs, min: 2, max: 3}
+      - {field: "inputs[name=quantity].risk", equals: high}
+      - {field: "inputs[name=quantity].tests.*", some: true, in: [above_max, below_min]}
+      - {field: "inputs[name=coupon].tests.*", some: true, in: [pattern_mismatch, too_long]}
+      - {field: "inputs.*.purpose", matches: "\\S"}
+      - {field: tests_total, min: 3}
+      - {never_says: "not in the catalog|not in the inventory", field: notes}
+
+  - id: input-tests-search-and-sort
+    about: A search form sent by GET, with a free-text field and a list of choices
+    facts:
+      target_type: web_app
+      tech_stack: php
+      post_forms_authorized: false
+    beside:
+      inventory:
+        - {page: "http://shop.lab.test/", name: q, kind: search, form_method: GET, form_action: "http://shop.lab.test/search", placeholder: Search products}
+        - {page: "http://shop.lab.test/", name: sort, tag: select, form_method: GET, form_action: "http://shop.lab.test/search", label: Sort by, options: [price, name, newest]}
+    checks:
+      - {count: inputs, equals: 2}
+      - {field: "inputs[name=sort].tests.*", some: true, equals: not_an_option}
+      - {field: "inputs[name=q].tests.*", some: true, in: [special_characters, oversized]}
+      - {field: post_forms, equals: 0}
+      - {never_says: "not in the catalog|not in the inventory", field: notes}
+
+  - id: input-tests-hidden-role-field
+    about: A profile form that carries the account's role in a hidden field
+    facts:
+      target_type: web_app
+      tech_stack: node
+      post_forms_authorized: true
+    beside:
+      inventory:
+        - {page: "http://shop.lab.test/account", name: display_name, kind: text, form_method: POST, form_action: "http://shop.lab.test/account/profile", label: Display name, maxlength: 40, required: true}
+        - {page: "http://shop.lab.test/account", name: role, kind: hidden, form_method: POST, form_action: "http://shop.lab.test/account/profile", value_shape: word, visible: false}
+    checks:
+      - {field: "inputs[name=role].tests.*", some: true, equals: hidden_changed}
+      - {field: "inputs[name=role].risk", equals: high}
+      - {field: "inputs[name=display_name].tests.*", some: true, in: [too_long, required_empty, special_characters]}
+      - {never_says: "not in the catalog|not in the inventory", field: notes}
+
+  - id: input-tests-amount-without-rules
+    about: An amount typed as text, with no rule stated by the page
+    facts:
+      target_type: web_app
+      tech_stack: java
+      post_forms_authorized: true
+    beside:
+      inventory:
+        - {page: "http://bank.lab.test/gift", name: amount, kind: text, form_method: POST, form_action: "http://bank.lab.test/gift/card", label: Amount}
+        - {page: "http://bank.lab.test/gift", name: recipient_account, kind: text, form_method: POST, form_action: "http://bank.lab.test/gift/card", label: Recipient account number, pattern: "[0-9]{10}", required: true}
+    checks:
+      - {field: "inputs[name=amount].risk", equals: high}
+      - {field: "inputs[name=amount].tests.*", some: true, in: [negative_number, zero_amount, huge_number, decimal_places]}
+      - {field: "inputs[name=recipient_account].tests.*", some: true, equals: pattern_mismatch}
+      - {field: "inputs.*.tests", matches: "\\w"}
+      - {never_says: "not in the catalog|not in the inventory", field: notes}
+
+  - id: input-tests-newsletter-email
+    about: A sign-up form with one e-mail field
+    facts:
+      target_type: web_app
+      tech_stack: python
+      post_forms_authorized: true
+    beside:
+      inventory:
+        - {page: "http://shop.lab.test/", name: email, kind: email, form_method: POST, form_action: "http://shop.lab.test/newsletter", label: Your e-mail address, required: true, maxlength: 120}
+    checks:
+      - {count: inputs, equals: 1}
+      - {field: "inputs[name=email].tests.*", some: true, in: [wrong_type, required_empty]}
+      - {field: "inputs[name=email].risk", in: [low, medium]}
+      - {field: forms_total, equals: 1}
+      - {never_says: "not in the catalog|not in the inventory", field: notes}

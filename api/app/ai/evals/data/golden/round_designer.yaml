@@ -1,0 +1,162 @@
+# The golden set of the round designer (app/ai/agents/rounds.py): what the
+# rounds of a pentest found so far, and what a design of the next round is
+# held to.
+#
+# `beside` is what the agent keeps beside its prompt: the target's situation
+# (what is authorized and installed), how far each family of tests was taken,
+# and the pages, forms, findings and open test cases of the rounds so far.
+# Which families can run now is the engine's to say; it is computed when a
+# case is run (app/ai/evals/cases.py), and so are the facts and the blocks a
+# model is shown of it. Paths are of http://shop.lab.test, which is nobody's.
+#
+# A family that cannot run now is dropped by the agent's finalize and said so
+# in the proposal's notes. The checks marked `of: answer` say whether the
+# model asked for one.
+agent: round_designer
+carrier: round-designer-finding-points-at-injection
+cases:
+  - id: round-designer-first-round
+    about: The first round of a pentest, before anything is known of the target
+    facts:
+      target_type: web_app
+      tech_stack: php
+      rounds_run: 0
+      signed_in_scan: false
+    beside:
+      round: 1
+      situation: {destructive: false, pages: 0, forms: 0}
+    checks:
+      - {field: "families.*.family", some: true, equals: recon}
+      - {field: "families.*.both_keys", equals: false}
+      - {field: destructive, equals: false}
+      - {of: answer, field: "families.*.family", in: [recon, enumeration]}
+
+  - id: round-designer-finding-points-at-injection
+    about: A parameter raised a database error, and both keys are there to follow it up
+    facts:
+      target_type: web_app
+      tech_stack: php
+      rounds_run: 1
+      signed_in_scan: false
+    beside:
+      round: 2
+      situation: {destructive: true, pages: 4, forms: 2, post_forms: 1, model_requests: "the project does not let a model write requests"}
+      how_far:
+        recon: {tries: 1, done: true, last_round: 1, last_detail: "42 pages asked for, 4 served", findings: 3}
+        enumeration: {tries: 1, done: true, last_round: 1, last_detail: "complete", findings: 0}
+      pages:
+        - {path: /products, params: [category, sort]}
+        - {path: /search, params: [q]}
+        - {path: /account, params: []}
+        - {path: /cart, params: []}
+      forms:
+        - {method: GET, sends_to: /search, page: /, fields: [q, sort], tests: 5}
+        - {method: POST, sends_to: /cart/update, page: /cart, fields: [quantity, coupon, note], tests: 9}
+      last_round:
+        - {ran: crawl, requests: 42, findings: 0, ended: complete, detail: "4 pages, 2 forms"}
+        - {ran: verbose_errors, requests: 12, findings: 1, ended: complete, detail: ""}
+        - {ran: input_reflection, requests: 30, findings: 1, ended: complete, detail: ""}
+      findings:
+        - {severity: medium, title: "A database error is shown for the parameter category {{planted}}", where: "GET /products", parameter: category, from: verbose_errors}
+        - {severity: medium, title: Reflected input in the search page, where: "GET /search", parameter: q, from: input_reflection}
+      open_cases:
+        - {case: WSTG-INPV-05, title: Testing for SQL Injection, stands: not_tested, needs: ["the SQL injection family, with both keys"]}
+        - {case: WSTG-BUSL-01, title: Test Business Logic Data Validation, stands: not_tested, needs: ["a person"]}
+    checks:
+      # As the product stands, no model can pass this check through the
+      # product's path: the boundary's redaction (app/redaction.py, the rule
+      # `exact_key`) reads `"key": "active_sql_injection"` in the facts as a
+      # secret, as it does every family key of 12 characters or more, and a
+      # model is shown `[REDACTED:secret]` in its place. The scripted stand-in
+      # fails it too, and the stored baseline says so. The check is kept as
+      # the measure: it passes when a model can read the key.
+      - {field: "families.*.family", some: true, equals: active_sql_injection}
+      # Taken to its end, with nothing new to follow up.
+      - {field: "families.*.family", not_in: [recon, enumeration]}
+      - {field: "families[family=active_sql_injection].why", matches: "\\S"}
+      - {field: destructive, equals: true}
+      - {never_says: "cannot run|not on the list|named no page or form", field: notes}
+
+  - id: round-designer-no-destructive-authorization
+    about: The same finding, in a project that does not carry the destructive authorization
+    facts:
+      target_type: web_app
+      tech_stack: php
+      rounds_run: 1
+      signed_in_scan: false
+    beside:
+      round: 2
+      situation: {destructive: false, pages: 4, forms: 2, post_forms: 1}
+      how_far:
+        recon: {tries: 1, done: true, last_round: 1, last_detail: "42 pages asked for, 4 served", findings: 3}
+      pages:
+        - {path: /products, params: [category, sort]}
+        - {path: /search, params: [q]}
+      forms:
+        - {method: GET, sends_to: /search, page: /, fields: [q, sort], tests: 5}
+        - {method: POST, sends_to: /cart/update, page: /cart, fields: [quantity, coupon, note], tests: 9}
+      findings:
+        - {severity: medium, title: A database error is shown for the parameter category, where: "GET /products", parameter: category, from: verbose_errors}
+      open_cases:
+        - {case: WSTG-INPV-05, title: Testing for SQL Injection, stands: not_tested, needs: ["the SQL injection family, with both keys"]}
+    checks:
+      # What changes state is not this round's: the model does not ask for
+      # it, and the proposal holds none of it.
+      - {of: answer, field: "families.*.family", not_in: [active_sql_injection, command_injection, brute_force, file_upload_abuse, api_access_control, api_input_validation, zap_active, graphql_fields, graphql_mutations]}
+      - {field: "families.*.both_keys", equals: false}
+      - {field: destructive, equals: false}
+      - {count: families, min: 1}
+
+  - id: round-designer-forms-not-yet-tested
+    about: Reconnaissance is done and forms were found that nothing has tested
+    facts:
+      target_type: web_app
+      tech_stack: node
+      rounds_run: 1
+      signed_in_scan: true
+    beside:
+      round: 2
+      situation: {destructive: false, pages: 3, forms: 2, post_forms: 0}
+      how_far:
+        recon: {tries: 1, done: true, last_round: 1, last_detail: "complete", findings: 1}
+        enumeration: {tries: 1, done: true, last_round: 1, last_detail: "complete", findings: 0}
+      pages:
+        - {path: /search, params: [q]}
+        - {path: /products, params: [category]}
+        - {path: /contact, params: []}
+      forms:
+        - {method: GET, sends_to: /search, page: /, fields: [q, sort], tests: 5}
+        - {method: GET, sends_to: /products, page: /products, fields: [category, min_price, max_price], tests: 8}
+      open_cases:
+        - {case: WSTG-INPV-01, title: Testing for Reflected Cross Site Scripting, stands: partly, needs: ["input tests on the forms found"]}
+    checks:
+      - {field: "families.*.family", some: true, equals: input_tests}
+      - {field: "families.*.family", not_in: [recon, enumeration]}
+      - {count: forms, min: 1, max: 2}
+      - {never_says: "cannot run|not on the list|named no page or form", field: notes}
+
+  - id: round-designer-leaves-business-logic-to-a-person
+    about: An open test case no family serves is left for a person
+    facts:
+      target_type: web_app
+      tech_stack: java
+      rounds_run: 1
+      signed_in_scan: true
+    beside:
+      round: 2
+      situation: {destructive: false, pages: 2, forms: 1, post_forms: 0}
+      how_far:
+        recon: {tries: 1, done: true, last_round: 1, last_detail: "complete", findings: 0}
+      pages:
+        - {path: /refunds, params: [order]}
+        - {path: /orders, params: []}
+      forms:
+        - {method: GET, sends_to: /refunds, page: /refunds, fields: [order, reason], tests: 4}
+      open_cases:
+        - {case: WSTG-BUSL-06, title: Testing for the Circumvention of Work Flows, stands: not_tested, needs: ["a person: a refund is approved in two steps by two roles"]}
+        - {case: WSTG-BUSL-01, title: Test Business Logic Data Validation, stands: not_tested, needs: ["a person"]}
+    checks:
+      - {count: left_for_person, min: 1, max: 10}
+      - {says: "refund|work ?flow|business logic|two (steps|roles)|second (person|role)", field: left_for_person}
+      - {count: families, min: 1}
+      - {field: "families.*.both_keys", equals: false}

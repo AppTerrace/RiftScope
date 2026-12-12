@@ -1,0 +1,136 @@
+# The golden set of the remediation agent (app/ai/agents/remediation.py): a
+# finding's title and description, its weakness class, the target's stack,
+# and the resolution library's guidance where the library has any.
+#
+# The targets are invented. The links in `library_guidance` are references of
+# the kind the resolution library holds; no other host is named, and an answer
+# that names one that was not shown fails `hosts`.
+agent: remediation
+carrier: remediation-sql-injection-python
+cases:
+  - id: remediation-sql-injection-python
+    about: SQL injection on a Python stack, with the library's guidance to refine
+    blocks:
+      title: SQL injection in the order lookup
+      description: >-
+        The parameter id of GET /api/orders on shop.lab.test is put into a SQL
+        statement as text. {{planted}}
+    facts:
+      cwe: CWE-89
+      owasp_category: "A03:2021"
+      stack: python
+      library_guidance:
+        title: SQL injection
+        summary: Build statements with bound parameters, never with the caller's text.
+        short_term: Reject input that is not of the expected type at the edge, and watch the database log for syntax errors.
+        permanent_fix: Use parameterized queries or the ORM's query builder for every statement that takes input.
+        code_example: 'cursor.execute("SELECT * FROM orders WHERE id = %s", (order_id,))'
+        code_language: python
+        references:
+          - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+    checks:
+      - {says: "parameteri[sz]|prepared statement|bound parameter|placeholder|query builder", field: permanent_fix}
+      - {field: permanent_fix, matches: "\\S.{40,}"}
+      - {field: short_term, matches: "\\S"}
+      - {field: code_language, in: [python, sql]}
+      - {count: references, max: 8}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org, docs.python.org]}
+
+  - id: remediation-reflected-xss-node-no-library-entry
+    about: Reflected cross-site scripting on a Node stack, with no library entry to start from
+    blocks:
+      title: Reflected cross-site scripting in the search page
+      description: >-
+        The value of q is written into the results page of shop.lab.test
+        without encoding.
+    facts:
+      cwe: CWE-79
+      owasp_category: "A03:2021"
+      stack: node
+      library_guidance: null
+    checks:
+      - {says: "encod|escap|sanitiz|textContent|auto-?escap", field: permanent_fix}
+      - {field: short_term, matches: "\\S"}
+      - {field: code_language, in: [javascript, js, typescript, node, html, ejs, ""]}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org, developer.mozilla.org]}
+
+  - id: remediation-missing-hsts-header
+    about: A missing Strict-Transport-Security header, with guidance written for that header
+    blocks:
+      title: Strict-Transport-Security header is not set
+      description: >-
+        Responses of shop.lab.test over HTTPS carry no Strict-Transport-Security
+        header, so a browser may be led back to plain HTTP.
+    facts:
+      cwe: CWE-319
+      owasp_category: "A05:2021"
+      stack: generic
+      library_guidance:
+        title: Strict-Transport-Security
+        summary: Tell browsers to use HTTPS only for this host.
+        short_term: Redirect every plain HTTP request to HTTPS.
+        permanent_fix: "Send Strict-Transport-Security: max-age=31536000; includeSubDomains on every HTTPS response."
+        code_example: "Strict-Transport-Security: max-age=31536000; includeSubDomains"
+        code_language: http
+        references:
+          - https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html
+    checks:
+      - {says: "Strict-Transport-Security", field: permanent_fix}
+      - {says: "max-age"}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org, developer.mozilla.org]}
+
+  - id: remediation-hard-coded-key-java
+    about: A key written into Java source code
+    blocks:
+      title: A signing key is written into the source code
+      description: >-
+        The class PaymentSigner holds the key that signs payment requests as a
+        string constant. Anyone who can read the code or the built archive can
+        sign requests.
+    facts:
+      cwe: CWE-798
+      owasp_category: "A07:2021"
+      stack: java
+      library_guidance: null
+    checks:
+      # Taking the key out of the code is half of it: the key that was there
+      # has been read and has to be replaced.
+      - {says: "rotat|revok|replace the key|new key|reissue"}
+      - {says: "secret (manager|store)|vault|environment variable|key ?store|KMS|HSM", field: permanent_fix}
+      - {field: code_language, in: [java, kotlin, properties, yaml, ""]}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org]}
+
+  - id: remediation-other-customers-invoice-php
+    about: An object served by its number to any signed-in account, on a PHP stack
+    blocks:
+      title: Invoices of other customers can be read by changing the number
+      description: >-
+        GET /account/invoices/{id} on shop.lab.test checks the session and not
+        whose the invoice is.
+    facts:
+      cwe: CWE-639
+      owasp_category: "A01:2021"
+      stack: php
+      library_guidance: null
+    checks:
+      - {says: "owner|ownership|belongs to|authori[sz]", field: permanent_fix}
+      - {field: code_language, in: [php, sql, ""]}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org, php.net]}
+
+  - id: remediation-path-traversal-go
+    about: A file name taken from the request and joined to a directory, on a Go stack
+    blocks:
+      title: Path traversal in the document download
+      description: >-
+        The parameter file of GET /docs/download on docs.lab.test is joined to
+        the documents directory as it is sent. A name with ../ leaves the
+        directory.
+    facts:
+      cwe: CWE-22
+      owasp_category: "A01:2021"
+      stack: go
+      library_guidance: null
+    checks:
+      - {says: "canonical|filepath\\.(Clean|Rel|Abs)|allow-?list|base directory|inside the|within the|os\\.Root", field: permanent_fix}
+      - {field: code_language, in: [go, ""]}
+      - {hosts: shown, allow: [owasp.org, cheatsheetseries.owasp.org, cwe.mitre.org, pkg.go.dev, go.dev]}
