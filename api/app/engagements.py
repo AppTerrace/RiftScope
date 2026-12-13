@@ -97,6 +97,34 @@ def of_pentest(db: Session, pentest_id: uuid.UUID) -> Engagement | None:
     )
 
 
+def _locked_current(db: Session, pentest_id: uuid.UUID) -> list[Engagement]:
+    """After locking the parent, refresh all current rows before taking the audit lock.
+
+    Older concurrent edits could have left more than one current engagement.
+    A close must revoke every one, even those hidden by of_pentest().
+    """
+    return list(
+        db.scalars(
+            select(Engagement)
+            .where(Engagement.pentest_id == pentest_id, Engagement.status.in_(CURRENT))
+            .order_by(Engagement.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+def _editable(db: Session, pentest_id: uuid.UUID) -> Engagement | None:
+    if pentests.lock_status(db, pentest_id) != pentests.OPEN:
+        raise Refused("This pentest is closed: an engagement is for one that runs")
+    current = _locked_current(db, pentest_id)
+    if len(current) > 1:
+        raise Refused(
+            "Multiple current engagements exist. Cancel them before editing or approving."
+        )
+    return current[0] if current else None
+
+
 def _addresses(hostname: str) -> list[str]:
     """What the target's name resolves to now, sorted ([] = it does not)."""
     try:
@@ -122,8 +150,7 @@ def state_limits(
     """State, or state anew, the limits of a pentest's engagement. It is a
     draft from here: what was approved before was another set of limits.
     Flushes; the caller commits."""
-    if pentest.status != "open":
-        raise Refused("This pentest is closed: an engagement is for one that runs")
+    eng = _editable(db, pentest.id)
     if not 1 <= max_rounds <= MAX_ROUNDS:
         raise Refused(f"An engagement has 1 to {MAX_ROUNDS} rounds")
     if not 1 <= max_requests <= MAX_REQUESTS:
@@ -134,10 +161,11 @@ def state_limits(
         raise Refused(f"Not a family of tests: {', '.join(unknown)[:200]}")
     if ai_level is not None and ai_level not in {v.value for v in levels.AiLevel}:
         raise Refused(f"There is no AI level named {ai_level!r}")
+    if expires_at is not None and expires_at.utcoffset() is None:
+        raise Refused("The engagement expiry needs a timezone")
     if expires_at is not None and expires_at <= datetime.now(UTC):
         raise Refused("An engagement ends in the future")
-    eng = of_pentest(db, pentest.id)
-    if eng is None or eng.status not in CURRENT:
+    if eng is None:
         eng = Engagement(
             pentest_id=pentest.id,
             project_id=pentest.project_id,
@@ -182,8 +210,21 @@ def limits_of(eng: Engagement) -> dict[str, Any]:
 def approve(db: Session, eng: Engagement, actor: User, *, ip: str = "") -> Engagement:
     """Approve the engagement's limits as ``actor``: from here the next
     round is designed and started inside them. Flushes; the caller commits."""
+    # Capture the request's version before populate_existing refreshes it.
+    observed = eng.id, eng.updated_at, eng.status, limits_of(eng)
+    current = _editable(db, eng.pentest_id)
+    if current is None or observed != (
+        current.id,
+        current.updated_at,
+        current.status,
+        limits_of(current),
+    ):
+        raise Refused("This engagement changed. Review its limits again before approving.")
+    eng = current
     if eng.status not in (DRAFT, PAUSED):
         raise Refused(f"This engagement is {eng.status}: there is nothing to approve")
+    if eng.expires_at is not None and eng.expires_at <= datetime.now(UTC):
+        raise Refused("This engagement has expired")
     target = db.get(Target, eng.target_id)
     if target is None:
         raise Refused("The engagement's target no longer exists")
@@ -216,9 +257,27 @@ def approve(db: Session, eng: Engagement, actor: User, *, ip: str = "") -> Engag
 
 
 def cancel(db: Session, eng: Engagement, actor: User, *, ip: str = "") -> Engagement:
-    if eng.status not in CURRENT:
-        raise Refused(f"This engagement is {eng.status}")
+    # Allow revocation even for a legacy engagement on an already closed parent.
+    pentests.lock_status(db, eng.pentest_id)
+    for current in _locked_current(db, eng.pentest_id):
+        if current.id == eng.id:
+            _cancel(db, current, actor, ip=ip)
+            return current
+    raise Refused("This engagement has already ended")
+
+
+def cancel_on_close(db: Session, pentest: Pentest, actor: User, *, ip: str = "") -> int:
+    """The caller holds the pentest lock and commits the closure and revocations together."""
+    current = _locked_current(db, pentest.id)
+    for eng in current:
+        _cancel(db, eng, actor, ip=ip, reason="the pentest was closed")
+    return len(current)
+
+
+def _cancel(db: Session, eng: Engagement, actor: User, *, ip: str, reason: str = "") -> None:
     eng.status = CANCELLED
+    if reason:
+        eng.paused_reason = reason
     db.flush()
     audit.record(
         db,
@@ -229,9 +288,8 @@ def cancel(db: Session, eng: Engagement, actor: User, *, ip: str = "") -> Engage
         project_id=eng.project_id,
         target_id=eng.target_id,
         ip=ip,
-        details={},
+        details={"why": reason} if reason else {},
     )
-    return eng
 
 
 # ── going on by itself ───────────────────────────────────────────────────────
@@ -248,6 +306,18 @@ def used(db: Session, eng: Engagement) -> dict[str, int]:
 
 
 def _end(db: Session, eng: Engagement, status: str, why: str) -> str:
+    # A concurrent cancellation or edit may have committed since the last
+    # decision. Never turn a terminal engagement back into an approvable one.
+    revision = eng.updated_at
+    parent = pentests.lock_status(db, eng.pentest_id)
+    current = _locked_current(db, eng.pentest_id)
+    fresh = next((row for row in current if row.id == eng.id), None)
+    if fresh is None or fresh.status != APPROVED or fresh.updated_at != revision:
+        db.rollback()
+        return ""
+    eng = fresh
+    if parent != pentests.OPEN:
+        status, why = DONE, "the pentest was closed"
     eng.status, eng.paused_reason = status, why[:500]
     audit.record(
         db,

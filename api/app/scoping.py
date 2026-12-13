@@ -136,8 +136,21 @@ def visible_projects(stmt: Select, user: User) -> Select:
     return stmt
 
 
-def get_project_or_404(db: Session, user: User, project_id: uuid.UUID) -> Project:
-    eng = db.get(Project, project_id)
+def get_project_or_404(
+    db: Session, user: User, project_id: uuid.UUID, *, lock_access: bool = False
+) -> Project:
+    # Membership-only updates must also serialize with decisions that depend
+    # on this project. Check visibility after waiting for any earlier editor.
+    eng = (
+        db.get(
+            Project,
+            project_id,
+            populate_existing=True,
+            with_for_update={"of": Project, "key_share": True},
+        )
+        if lock_access
+        else db.get(Project, project_id)
+    )
     if eng is None or not can_see_project(user, eng, db):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     return eng

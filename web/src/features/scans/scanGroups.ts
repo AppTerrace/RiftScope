@@ -1,4 +1,5 @@
 import type { ScanRow, ScanStatus } from "@/lib/types";
+import { partialResults } from "./coverage";
 import { IN_FLIGHT } from "./queue";
 
 /** Runs that have a findings report to compare (a halted or stopped run keeps what it found). */
@@ -37,6 +38,7 @@ export interface PentestSummary {
   open: ScanRow | null;
   /** The round whose status the pentest's line shows. */
   shown: ScanRow;
+  partial: boolean;
   /** Each finding once, however many rounds reported it; null before a round ran. */
   findings: number | null;
   requests: number;
@@ -57,6 +59,7 @@ export function pentestSummary(rounds: readonly ScanRow[]): PentestSummary {
   return {
     open,
     shown,
+    partial: !open && rounds.some(partialResults),
     findings: ran.length > 0 ? (first.pentest_findings ?? ran.reduce((n, r) => n + r.findings_total, 0)) : null,
     // A round's count is written when it ends; until then it would read as "sent nothing".
     requests: rounds.filter((r) => !IN_FLIGHT.has(r.status)).reduce((n, r) => n + r.requests_made, 0),

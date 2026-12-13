@@ -866,6 +866,8 @@ export interface ScanPlan {
   schedule?: { id: string; name: string; trigger: "schedule" | "manual" };
   /** An opted-in same-origin crawl runs first, with these caps. */
   crawl?: boolean;
+  /** A separately recorded check on some saved plans. */
+  model_requests?: boolean;
   crawl_max_pages?: number;
   crawl_max_depth?: number;
   /** The TCP ports a port scan asks (absent on a plan without one). */

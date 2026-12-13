@@ -401,6 +401,7 @@ def test_a_draft_marks_what_nobody_signed_off_and_is_not_released(
         "sign_off_refs": [],
         "evidence_refs": [],
         "printed": [],
+        "wording_refusal": None,
     }
 
 

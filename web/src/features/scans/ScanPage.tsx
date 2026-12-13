@@ -24,7 +24,6 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, type ApiError } from "@/lib/api";
-import { formatDuration } from "@/lib/format";
 import { scanLabel, SCAN_STATUS } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import type { Project, Scan } from "@/lib/types";
@@ -33,7 +32,7 @@ import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { LiveRun, LiveStages } from "./LiveRun";
 import { SignInCodePrompt } from "./SignInCodePrompt";
-import { checkState, coverageRows, summarizeCoverage } from "./coverage";
+import { savedCoverage, type SavedCoverage } from "./coverage";
 import { checkNames, notInPlan, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
@@ -48,18 +47,17 @@ import {
   EndedNotice,
   FocusScope,
   ImpactSent,
-  IncompleteNotice,
-  PartialNotice,
   PlanDetails,
   QueuedNotice,
   RequestLog,
+  ResultNotice,
   ScanFindings,
   ScanStats,
 } from "./ScanParts";
 import { endedEarly, type FindingFilter, hasRun, isLive, useRequestLog } from "./scanRun";
 import { ScanStages } from "./ScanStages";
 import { fullDate, hostAndPort, nameOf, requestNote, shortDay } from "./scanWords";
-import { scanDurationMs } from "./timing";
+import { durationLabel, scanDurationMs } from "./timing";
 
 const TABS = ["summary", "findings", "coverage", "requests", "plan"] as const;
 type Tab = (typeof TABS)[number];
@@ -130,11 +128,7 @@ export function ScanPage() {
   const underWay = isLive(scan) || scan.status === "queued";
   const sent = ran || isLive(scan) || endedEarly(scan);
   const canCompare = !!previous.data && ran;
-  // Which of the plan's checks ran to their end: the answer to "did it test everything?".
-  const covered =
-    ran && Object.keys(scan.engines).length > 0
-      ? summarizeCoverage(coverageRows(scan).map((r) => checkState(r.c)))
-      : null;
+  const covered = savedCoverage(scan);
 
   return (
     <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
@@ -143,7 +137,7 @@ export function ScanPage() {
           <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-semibold tracking-[-0.02em] text-fg">{scanLabel(scan)}</h1>
             <div className="mt-1.5">
-              <StatusLine scan={scan} />
+              <StatusLine scan={scan} partial={covered.partial} />
             </div>
             <Chips scan={scan} />
           </div>
@@ -167,8 +161,8 @@ export function ScanPage() {
           </TabsTrigger>
           <TabsTrigger
             value="coverage"
-            count={covered ? `${covered.done}/${covered.total}` : undefined}
-            countLabel={covered ? `${covered.done} of ${covered.total} checks done` : undefined}
+            count={covered.total ? `${covered.done}/${covered.total}` : undefined}
+            countLabel={covered.total ? `${covered.done} of ${covered.total} checks done` : undefined}
           >
             Coverage
           </TabsTrigger>
@@ -203,7 +197,7 @@ export function ScanPage() {
                   onCompare={canCompare ? () => setComparing(true) : undefined}
                 />
               )}
-              <RunState scan={scan} />
+              <RunState scan={scan} covered={covered} />
               <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
                 <div className="min-w-0 space-y-4">
                   {ran ? (
@@ -250,9 +244,9 @@ export function ScanPage() {
 
       <TabsContent value="coverage">
         <PageBody>
-          {covered ? (
+          {covered.total ? (
             // A check's requests are on the Requests tab: choosing one goes there.
-            <Coverage scan={scan} onSelect={(tc) => setState({ tab: "requests", check: tc ?? "" })} />
+            <Coverage scan={scan} coverage={covered} onSelect={(tc) => setState({ tab: "requests", check: tc ?? "" })} />
           ) : (
             <p className="text-sm text-fg-muted">{nothingYet(scan, "coverage")}</p>
           )}
@@ -303,15 +297,15 @@ function nothingYet(scan: Scan, what: "findings" | "requests" | "coverage"): str
 /* ── The header ─────────────────────────────────────────────────────────── */
 
 /** How the scan stands, in a line: "Finished 26 Nov 2026, 04:43 · ran 38 min". */
-function StatusLine({ scan }: { scan: ScanPageData }) {
+function StatusLine({ scan, partial }: { scan: ScanPageData; partial: boolean }) {
   const now = useNow(scan.status === "running");
   const st = SCAN_STATUS[scan.status];
   const took = scanDurationMs(scan, now);
-  const ran = took !== null ? `ran ${formatDuration(took)}` : "";
+  const ran = took !== null ? `ran ${durationLabel(took)}` : "duration unavailable";
   let words: string;
   switch (scan.status) {
     case "completed":
-      words = [`Finished ${fullDate(scan.finished_at)}`, ran].filter(Boolean).join(" · ");
+      words = [`${partial ? "Partial" : "Finished"} ${fullDate(scan.finished_at)}`, ran].filter(Boolean).join(" · ");
       break;
     case "failed":
     case "killed":
@@ -319,7 +313,7 @@ function StatusLine({ scan }: { scan: ScanPageData }) {
       words = [`${st.label} ${fullDate(scan.finished_at)}`, ran].filter(Boolean).join(" · ");
       break;
     case "running":
-      words = [scanStatusLabel(scan), took !== null ? `for ${formatDuration(took)}` : ""].filter(Boolean).join(" · ");
+      words = [scanStatusLabel(scan), took !== null ? `for ${durationLabel(took)}` : ""].filter(Boolean).join(" · ");
       break;
     case "awaiting_approval":
       words = `Waits for approval · asked ${fullDate(scan.created_at)}`;
@@ -333,7 +327,7 @@ function StatusLine({ scan }: { scan: ScanPageData }) {
     default:
       words = scanStatusLabel(scan);
   }
-  return <StatusDot tone={st.tone} label={words} pulse={scan.status === "running"} />;
+  return <StatusDot tone={partial ? "neutral" : st.tone} label={words} pulse={scan.status === "running"} />;
 }
 
 function Chip({ icon, children, to }: { icon: ReactNode; children: ReactNode; to?: string }) {
@@ -494,14 +488,13 @@ function ChangeLine({
 
 /** How a run that is over stands beyond its numbers: ended early, refused by
  *  the gate, rejected — then its numbers, once. (A run under way is LiveRun's.) */
-function RunState({ scan }: { scan: ScanPageData }) {
+function RunState({ scan, covered }: { scan: ScanPageData; covered: SavedCoverage }) {
   const ran = hasRun(scan);
   const ended = endedEarly(scan);
-  const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
   return (
     <>
       {ended && <EndedNotice scan={scan} again={false} />}
-      {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} scanId={scan.id} />}
+      <ResultNotice scan={scan} coverage={covered} />
       {scan.status === "blocked" && <BlockedNotice reasons={scan.blocked_reasons} />}
       {scan.status === "rejected" && (
         <div role="status" className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
@@ -511,7 +504,6 @@ function RunState({ scan }: { scan: ScanPageData }) {
           {scan.decision_note && <p className="mt-1 text-xs text-fg-muted">“{scan.decision_note}”</p>}
         </div>
       )}
-      {ran && scan.partial_reason && !ended && <PartialNotice scan={scan} />}
       {ran && <ScanStats scan={scan} />}
       {ran && <ImpactSent scan={scan} />}
     </>

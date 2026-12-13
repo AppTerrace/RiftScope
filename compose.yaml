@@ -203,6 +203,12 @@ services:
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf, practice]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--noproxy", "*", "--max-time", "4", "http://127.0.0.1:8000/api/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy
@@ -440,7 +446,8 @@ services:
       # docker-compose.override.yml.
       SERVICE_FQDN_WEB_80: "/"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     expose:
       - "80"
 

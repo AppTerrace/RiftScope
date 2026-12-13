@@ -80,7 +80,7 @@ describe("scan lists · keyboard access", () => {
   it("opens a scan's page from the target's scan history without a mouse", async () => {
     api();
     renderApp(withPage(<ScansPanel targetId="t1" />), { permissions: ["targets:read"] });
-    await screen.findByRole("link", { name: /^Open the scan: Full, Active, Completed/ });
+    await screen.findByRole("link", { name: /^Open the scan: Full, Active, Partial/ });
     await openByKeyboard(/^Open the scan/);
     expect(await screen.findByText("The scan's page")).toBeInTheDocument();
   });
@@ -88,7 +88,7 @@ describe("scan lists · keyboard access", () => {
   it("opens a scan's page from the dashboard without a mouse", async () => {
     api();
     renderApp(withPage(<ScansDashboardPage />), { permissions: ["targets:read"], url: "/scans" });
-    await screen.findByRole("link", { name: "Open the scan: shop.example, Full, Completed" });
+    await screen.findByRole("link", { name: "Open the scan: shop.example, Full, Partial" });
     await openByKeyboard(/^Open the scan/);
     expect(await screen.findByText("The scan's page")).toBeInTheDocument();
   });
@@ -96,6 +96,14 @@ describe("scan lists · keyboard access", () => {
 
 describe("scan detail · an engine stopped at its time limit", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("shows missing checks on the saved detail dialog and marks results partial", async () => {
+    stubApi((_method, path) => path === "/scans/s1" ? SCAN : []);
+    renderApp(<ScanDetailDialog scan={SCAN} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("Partial results")).toBeVisible();
+    expect(dialog.getByText(/^Coverage · /)).toHaveTextContent("1 check · 0 done · 1 not run");
+  });
 
   const PARTIAL: ScanRow = {
     ...SCAN,

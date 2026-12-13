@@ -5,9 +5,28 @@ RiftScope maps its scans, findings and reports to published standards. Each stan
 - **Owner of the watch:** **[OWNER TO FILL: the person who does the quarterly review, and who stands in for them]**
 - **How often:** once a quarter, by the last day of March, June, September and December, through December 2029 (the schedule is in section 4). A publisher's announcement between two reviews is handled when it is seen, and recorded in section 5 like a review.
 - **What a review is:** every row of section 1 and 2 is read at its primary source, the day is written into the row, and the review is added to section 5, with what was found. A review that finds nothing changed is still recorded.
-- **What tells that a review is overdue:** `uv run python ../tools/standards_watch.py` (from `api/`) lists every row that was read neither in the calendar quarter before today's nor since, and ends with exit code 1 if there is one. It reads this file and nothing else, and fetches nothing. It is not part of the gate: a gate that fails on a date would stop a release for a reason no commit caused.
+- **What tells that a review is overdue:** `uv run python ../tools/standards_watch.py` (from `api/`) lists every row that was read neither in the calendar quarter before today's nor since, and ends with exit code 1 if there is one. It reads this file and nothing else, and fetches nothing. The weekly maintenance workflow runs this deadline check. An overdue date alone cannot block a release.
 
 Nothing in this file says that RiftScope meets a standard. It says which edition the product's data was written from and when a person last looked for a newer one.
+
+### Check OWASP catalogue metadata offline
+
+From `api/`, run `uv run --frozen python ../tools/standards_watch.py --alignment`.
+This compares the WSTG, API Security Top 10, ASVS and MASVS rows with the
+shipped files and the reviewed pins in `tools/standards_watch.py`. ASVS has
+two representations of 5.0.0 and a retained 4.0.3 catalogue.
+
+An error means a file, edition, identifier or source differs, a date is
+invalid or retrieval is newer than the recorded review. The local gate and CI
+run this consistency check. `REVIEW` flags overdue rows and explicit gaps
+in the audit notes even when a recorded date is recent. Check the actual publisher before changing any dates. When
+adopting a new edition, retain historical files and update the pins alongside
+the watch row. Use `--today YYYY-MM-DD` to rehearse the quarterly cutoff.
+
+Both modes reject a future last-read date anywhere in the watchlist.
+The weekly workflow runs the deadline check even if another check fails.
+The command reads local metadata only. It cannot establish whether the
+publisher released a newer version or whether a product satisfies a control.
 
 ## 1. Standards and lists the product maps to
 

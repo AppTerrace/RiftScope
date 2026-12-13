@@ -12,6 +12,7 @@ from app.rbac import Role
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import NonDestructiveViolation, ScopedHttpClient
+from tests.stored_diagnostics import stored_diagnostics
 
 # ── Transport method guard (unit) ────────────────────────────────────────────
 
@@ -203,7 +204,9 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         s = _wait(client, scan["id"], seconds=120)
         assert s["status"] == "completed", s
         assert s["error"] == ""
-        stages = {st["key"]: st for st in s["timeline"] if st["key"] in planned}
+        stages = {
+            st["key"]: st for st in stored_diagnostics(db, s).timeline if st["key"] in planned
+        }
         assert {st["state"] for st in stages.values()} == {"done"}
         assert all(st["requests"] > 0 for st in stages.values())
         # The stage of the upload class names what it left on the target.
@@ -241,7 +244,7 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         assert "id" in sql["asked"]["/item"] and sql["findings"] >= 2
         assert "/account/delete" not in sql["asked"]
         assert s["engines"]["brute_force"]["asked"] == {"/login": [""]}
-        assert "are still there" in s["engines"]["file_upload_abuse"]["said"]
+        assert "are still there" in stored_diagnostics(db, s).engines["file_upload_abuse"]["said"]
         matrix = client.get(f"/api/targets/{target.id}/methodology").json()
         by_id = {row["id"]: row for row in matrix["items"]}
         assert by_id["WSTG-INPV-05"]["status"] == "finding"

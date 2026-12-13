@@ -53,8 +53,8 @@ SOURCE = "ask"
 
 # The most one person may ask in an hour: each question is several calls.
 MAX_QUESTIONS_PER_USER_PER_HOUR = 60
-# The most of an answer that is kept, and the most records beside it (the
-# ones it cites first).
+# The length limit also bounds the number of distinct citations. Keep every
+# citation even when it takes the record list past its usual size.
 MAX_ANSWER_CHARS = 12_000
 MAX_RECORDS_KEPT = 60
 TITLE_CHARS = 120
@@ -217,6 +217,26 @@ def preview(
     }
 
 
+def _answer_records(
+    cited: list[Record],
+    read: list[Record],
+    known: dict[Record, str],
+    on_target: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Keep the evidence for the whole answer. Only extra links may be clipped."""
+    named = set(cited)
+    room = max(0, MAX_RECORDS_KEPT - len(cited))
+    extras = sorted((r for r in read if r not in named), key=lambda r: (r[0], known[r], r[1]))
+    records: list[dict[str, Any]] = []
+    for kind, given in [*cited, *extras[:room]]:
+        key = (kind, given)
+        row = {"kind": kind, "id": given, "label": known[key], "cited": key in named}
+        if given in on_target:
+            row["target_id"] = on_target[given]
+        records.append(row)
+    return records
+
+
 def ask(
     db: Session,
     user: User,
@@ -281,16 +301,7 @@ def ask(
     # Where the question was asked is not something that was read for it.
     scope = {("project", str(project_id)), ("target", str(target_id))}
     read = [r for r in front.known() if r not in scope or r in checked.cited]
-    rest = sorted((r for r in read if r not in checked.cited), key=lambda r: (r[0], known[r]))
-
-    def shown(record: Record, cited: bool) -> dict[str, Any]:
-        kind, given = record
-        out = {"kind": kind, "id": given, "label": known[record], "cited": cited}
-        if given in front.on_target:
-            out["target_id"] = front.on_target[given]
-        return out
-
-    records = [shown(r, True) for r in checked.cited] + [shown(r, False) for r in rest]
+    records = _answer_records(checked.cited, read, known, front.on_target)
     suggestions = [
         {
             "agent": agent,
@@ -328,7 +339,7 @@ def ask(
         text=checked.text if status == ANSWERED else "",
         status=status,
         note=note[:400],
-        records=records[:MAX_RECORDS_KEPT],
+        records=records,
         suggestions=suggestions if status == ANSWERED else [],
         left_out=checked.left_out,
         records_read=len(read),

@@ -76,17 +76,18 @@ already holds at a place, and what it finds is filed by that class.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
+from app import redaction, top10, triage
 from app import standards_registry as registry
-from app import top10, triage
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, ScanEngine, ScanIntensity, TargetType, TestClass
 from app.findings_scope import in_latest_scan, latest_scans, ran_class
@@ -989,8 +990,22 @@ def _scans(db: Session, target: Target, pentest_id: uuid.UUID | None = None) -> 
     return [s for s in rows if s.engines]
 
 
+def mark_revision(mark: MethodologyMark | None) -> str:
+    """A conditional write token, including identity in case of removal and recreation."""
+    if mark is None:
+        return "absent"
+    stamp = mark.updated_at.astimezone(UTC).isoformat()
+    content = f"{mark.id}:{stamp}:{mark.marked_by}:{mark.status}:{mark.finding_id}:{mark.note}"
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
 def status_for(
-    db: Session, target: Target, lang: str = "en", *, pentest_id: uuid.UUID | None = None
+    db: Session,
+    target: Target,
+    lang: str = "en",
+    *,
+    pentest_id: uuid.UUID | None = None,
+    include_revisions: bool = False,
 ) -> list[dict[str, Any]]:
     """One row per case kept for ``target``, in catalog order. ``pentest_id``
     reads what tested a case from the rounds of that pentest alone — where
@@ -1068,13 +1083,14 @@ def status_for(
                 ],
                 "mark": (
                     {
+                        # Editing metadata belongs only to the interactive matrix.
+                        **({"revision": mark_revision(mark)} if include_revisions else {}),
                         "status": mark.status,
-                        "note": mark.note,
+                        # Protect older notes on read without rewriting a signed record.
+                        "note": redaction.redact(mark.note, skip=redaction.EVIDENCE_SKIP).text,
                         "finding_id": str(mark.finding_id) if mark.finding_id else None,
                         "marked_by": str(mark.marked_by) if mark.marked_by else None,
-                        "marked_by_name": (
-                            (mark.marker.name or mark.marker.email) if mark.marker else ""
-                        ),
+                        "marked_by_name": ((mark.marker.name or "") if mark.marker else ""),
                         "marked_at": mark.updated_at.isoformat() if mark.updated_at else None,
                     }
                     if mark

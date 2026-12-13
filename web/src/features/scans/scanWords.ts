@@ -37,10 +37,12 @@ const FULL = new Intl.DateTimeFormat("en-GB", {
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 /** "17 Nov 2026, 04:04" — one date format for the Scans area. */
-export const fullDate = (iso: string | null | undefined, empty = "—") => (iso ? FULL.format(new Date(iso)) : empty);
+export const fullDate = (iso: string | null | undefined, empty = "—") =>
+  iso && Number.isFinite(Date.parse(iso)) ? FULL.format(new Date(iso)) : empty;
 
 /** "19 Nov". */
-export const shortDay = (iso: string | null | undefined) => (iso ? DAY.format(new Date(iso)) : "");
+export const shortDay = (iso: string | null | undefined) =>
+  iso && Number.isFinite(Date.parse(iso)) ? DAY.format(new Date(iso)) : "";
 
 /** What the person asking said to whoever approves the plan. */
 export function requestNote(plan: object | null | undefined): string {

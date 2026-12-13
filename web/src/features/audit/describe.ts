@@ -391,6 +391,16 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     }
     case "pentest.start":
       return did("started a pentest", onTarget(e));
+    case "pentest.round_review": {
+      const round = num(d.round) ? `round ${num(d.round)}` : "a round";
+      const outcome = d.outcome === "follow_up" ? " for follow-up" : d.outcome === "inconclusive" ? " as inconclusive" : "";
+      return did(outcome ? "marked " : "reviewed ", round, outcome, onTarget(e, "on"));
+    }
+    case "pentest.review_check": {
+      const round = num(d.round) ? `round ${num(d.round)}` : "a round";
+      const verb = d.decision === "agree" ? "agreed with" : d.decision === "return" ? "returned" : "checked";
+      return did(verb, " the review of ", round, onTarget(e, "on"), d.decision === "return" ? " for revision" : "");
+    }
     case "pentest.close":
       return did("closed the pentest", onTarget(e));
     case "pentest.blocked":

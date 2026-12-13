@@ -24,6 +24,7 @@ from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import NonDestructiveViolation, ScopedHttpClient
 from tests.flow_shop import CARD, COUPON, PASSWORD, THANKS, USER, Shop, recording, serving
+from tests.stored_diagnostics import stored_diagnostics
 
 FLOW = DestructiveClass.BUSINESS_FLOW
 WEAK = {"skips_payment": True, "coupon_reusable": True, "trusts_price": True}
@@ -695,7 +696,7 @@ def test_a_flow_is_recorded_learned_reviewed_approved_and_tested(
         assert done["status"] == "completed", done
         assert (
             "5 request(s) that change something were kept"
-            in (done["engines"]["business_flow"]["said"])
+            in (stored_diagnostics(db, done).engines["business_flow"]["said"])
         )
         assert len(shop.orders) == 1
         flow = client.get(f"/api/flows/{flow['id']}").json()

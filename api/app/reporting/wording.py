@@ -2,9 +2,8 @@
 
 The product's own text is held clear of the two claim words by a test
 (app/claims.py, tests/test_claim_words.py). What a person types, or accepts
-from a model, is not text the product ships with: it is read here when a
-report is to be released, and a report whose text has one is not released
-until a person has edited it (docs/adr/0004).
+from a model, is read on generation. The release decision stays with that
+version even if somebody edits the original text later (docs/adr/0004).
 
 What is read: the prose of the findings the report prints (its body, those
 not observed again, and its leads), in the fields a person can change, what a
@@ -24,6 +23,7 @@ reports and for the cover in the report's language. What is not read:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -78,15 +78,73 @@ def _listed(report: Report) -> list[uuid.UUID]:
 def in_finding(finding: Finding) -> list[Place]:
     fields = (*_PERSONS, *_ADDED) if finding.is_manual else _ADDED
     name = finding.shown_title
+    return _finding_places(
+        name, ((getattr(finding, attr), label) for attr, label in fields), finding.tester_references
+    )
+
+
+def _finding_places(
+    name: str, fields: Iterable[tuple[str, str]], references: list[dict[str, str]]
+) -> list[Place]:
     places: list[Place] = []
-    for attr, label in fields:
-        for hit in claims.find(getattr(finding, attr, "") or ""):
+    for text, label in fields:
+        for hit in claims.find(text or ""):
             places.append(Place(hit.word, f'the {label} of the finding "{name}"', hit.excerpt))
-    for ref in finding.tester_references or []:
+    for ref in references or []:
         if isinstance(ref, dict):
             for hit in claims.find(str(ref.get("title") or "")):
                 places.append(Place(hit.word, f'a reference of the finding "{name}"', hit.excerpt))
     return places
+
+
+def _section(section: str, text: str) -> list[Place]:
+    label = _SECTIONS.get(section, section)
+    return [
+        Place(hit.word, f"the {label} written for this project's reports", hit.excerpt)
+        for hit in claims.find(text)
+    ]
+
+
+def _cover(text: str) -> list[Place]:
+    return [
+        Place(hit.word, "the cover text (Admin, Report identity)", hit.excerpt)
+        for hit in claims.find(text)
+    ]
+
+
+def _retest(title: str, note: str) -> list[Place]:
+    return [
+        Place(hit.word, f'the note of a retest of the finding "{title}"', hit.excerpt)
+        for hit in claims.find(note or "")
+    ]
+
+
+def for_dataset(data: dict) -> str | None:
+    """Check the exact scrubbed text handed to the renderers. Persist the
+    reason alone, never the excerpts or a second copy of the prose."""
+    places: list[Place] = []
+    for section, writing in sorted(data["writing"].items()):
+        if writing:
+            places += _section(section, writing["text"])
+    places += _cover(data["identity"]["cover_text"])
+    for group in ("findings", "not_observed", "leads"):
+        for row in data[group]:
+            fields = (*_PERSONS, *_ADDED) if row["is_manual"] else _ADDED
+            # The renderer gets the chosen title and, only for a person's
+            # override, the engine's original title alongside it.
+            override = row["title"] if row["engine_title"] else ""
+            places += _finding_places(
+                row["title"],
+                (
+                    (override if key == "title_override" else row[key], label)
+                    for key, label in fields
+                ),
+                row["tester_references"],
+            )
+            for retest in row["retests"]:
+                if retest["kind"] == "person":
+                    places += _retest(row["title"], retest["note"])
+    return _refusal(places)
 
 
 def in_report(db: Session, report: Report) -> list[Place]:
@@ -100,16 +158,9 @@ def in_report(db: Session, report: Report) -> list[Place]:
         )
     ).all()
     for row in sorted(rows, key=lambda r: r.section):
-        label = _SECTIONS.get(row.section, row.section)
-        places += [
-            Place(hit.word, f"the {label} written for this project's reports", hit.excerpt)
-            for hit in claims.find(row.text)
-        ]
+        places += _section(row.section, row.text)
     cover = report_identity.settings_dict(db)["cover_text"].get(lang, "")
-    places += [
-        Place(hit.word, "the cover text (Admin, Report identity)", hit.excerpt)
-        for hit in claims.find(str(cover or ""))
-    ]
+    places += _cover(str(cover or ""))
     listed = _listed(report)
     if listed:
         findings = db.scalars(
@@ -129,20 +180,25 @@ def in_report(db: Session, report: Report) -> list[Place]:
         titles = {finding.id: finding.shown_title for finding in findings}
         for finding_id, note in notes:
             if finding_id in titles:
-                places += [
-                    Place(
-                        hit.word,
-                        f'the note of a retest of the finding "{titles[finding_id]}"',
-                        hit.excerpt,
-                    )
-                    for hit in claims.find(note or "")
-                ]
+                places += _retest(titles[finding_id], note)
     return places
 
 
-def refusal(db: Session, report: Report) -> str | None:
+def refusal(report: Report) -> str | None:
     """Why ``report`` is not released for its wording, or ``None``."""
-    places = in_report(db, report)
+    gate = delta.gate_of(report.snapshot)
+    # A legacy snapshot only names the findings. Reading their current text
+    # cannot establish what went into the stored file.
+    if gate is None or "wording_refusal" not in gate:
+        return (
+            "This draft has no record of the wording check when it was generated. "
+            "Generate the report again and release the new version."
+        )
+    reason = gate["wording_refusal"]
+    return str(reason) if reason is not None else None
+
+
+def _refusal(places: list[Place]) -> str | None:
     if not places:
         return None
     first = places[0]

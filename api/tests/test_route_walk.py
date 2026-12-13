@@ -47,6 +47,7 @@ from app.models import (
     FindingDraft,
     Organization,
     Pentest,
+    PentestRoundReview,
     Project,
     ProjectMember,
     Report,
@@ -78,6 +79,8 @@ _NOT_WALKED_BY_NATURE = {
     "/auth/saml/login",
     "/auth/saml/metadata",
     "/health",
+    "/live",
+    "/ready",
 }
 
 
@@ -135,6 +138,21 @@ def project_with_everything(db, make_target):
     common = {"project_id": project.id, "target_id": target.id}
     ids["pentest"] = _try(db, Pentest(**common))
     ids["round"] = _try(db, RetestRound(project_id=project.id, name="zephyr-4471 round"))
+    # Include a saved human review in the pentest list that outsiders cannot read.
+    scan.pentest_id = ids["pentest"]
+    scan.round = 1
+    db.add(
+        PentestRoundReview(
+            pentest_id=scan.pentest_id,
+            scan_id=scan.id,
+            reviewer_id=user_id,
+            reviewed_at=scan.created_at,
+            revision=uuid.uuid4(),
+            result_revision="0" * 64,
+            outcome="follow_up",
+            note="zephyr-4471 review",
+        )
+    )
     ids["schedule"] = _try(
         db,
         ScanSchedule(

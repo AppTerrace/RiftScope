@@ -49,6 +49,7 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+from tests.stored_diagnostics import stored_diagnostics
 
 # ── The crawl, given what a browser showed ───────────────────────────────────
 
@@ -866,13 +867,17 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     assert done["status"] == "completed", done
 
     crawl = done["engines"]["crawl"]
-    assert crawl["rendered"] >= 1 and "rendered in a browser" in crawl["detail"]
+    stored = stored_diagnostics(db, done)
+    assert crawl["rendered"] >= 1 and "rendered in a browser" in stored.engines["crawl"]["detail"]
     # Pages nothing in the HTML names: the calls of the application's script.
     assert {"/api/items", "/api/file", "/api/preview", "/api/greet"} <= set(crawl["pages"])
     assert crawl["params"]["/api/file"] == ["name"]
     # The same calls are kept by their shape, for a person to send to the
     # Function Catalog — where each waits to be approved, and none is sent.
-    assert crawl["seen_api"] >= 4 and "kept by their shape (no values)" in crawl["detail"]
+    assert (
+        crawl["seen_api"] >= 4
+        and "kept by their shape (no values)" in stored.engines["crawl"]["detail"]
+    )
     asked_before = len(spa.requests)
     r = client.post(f"/api/scans/{scan['id']}/seen-api/import")
     assert r.status_code == 201, r.text

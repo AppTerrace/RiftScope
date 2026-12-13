@@ -57,8 +57,7 @@ function lookOf(status: ScanStatus): { look: Look; icon: ReactNode } {
 }
 
 /** A run's status as a chip; `label` says it in other words where the list
- *  needs them ("Round 3 awaiting approval"). A completed run that did not
- *  finish its plan says so beside it. */
+ *  needs them ("Round 3 awaiting approval"). A partial result has its own label. */
 export function RunStatusChip({
   status,
   label,
@@ -70,6 +69,9 @@ export function RunStatusChip({
   partial?: boolean;
   className?: string;
 }) {
+  if (partial) {
+    return <Badge className={className} tone="outline" title="The saved results do not confirm all checks finished">Partial</Badge>;
+  }
   const { look, icon } = lookOf(status);
   return (
     <span className={cn("inline-flex max-w-full items-center gap-1.5", className)}>
@@ -83,11 +85,6 @@ export function RunStatusChip({
         {icon}
         <span className="truncate">{label}</span>
       </span>
-      {partial && (
-        <Badge tone="outline" title="This run did not finish its plan">
-          partial
-        </Badge>
-      )}
     </span>
   );
 }

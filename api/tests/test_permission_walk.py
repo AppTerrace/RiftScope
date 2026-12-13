@@ -53,7 +53,9 @@ SIGNED_IN_ONLY = {
 
 # No session: what stands in its place.
 NO_SESSION = {
-    "GET /health": "liveness: says nothing but that the process answers",
+    "GET /live": "process liveness with no dependency checks",
+    "GET /ready": "database readiness without connection details",
+    "GET /health": "backward-compatible readiness probe",
     "GET /auth/config": "which sign-in methods the page offers",
     "POST /auth/login": "the sign-in itself: password, lockout, rate limit",
     "POST /auth/login/second-factor": "the second step of sign-in, with the first step's ticket",

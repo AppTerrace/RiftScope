@@ -38,6 +38,7 @@ from app.scanning.normalize import RawFinding, normalize
 from app.scanning.planner import build_plan
 from app.scanning.transport import RequestRecord
 from app.urls import endpoint_identity, normalize_base_url
+from tests.stored_diagnostics import stored_diagnostics
 
 SM = get_sessionmaker()
 
@@ -307,20 +308,23 @@ def test_a_site_in_maintenance_does_not_read_as_fixed(
     site.down = 503
     second = _scan(client, target.id, intensity="thorough")
     assert second["status"] == "completed"
-    assert "the target turned requests away" in second["partial_reason"]
+    stored = stored_diagnostics(db, second)
+    assert "the target turned requests away" in stored.partial_reason
     # The checks whose findings were there before did not look, and say so —
     # the ones that read the page another check had fetched included.
     for check in ("banner_disclosure", "insecure_cookies", "sensitive_files", "input_reflection"):
         entry = second["engines"][check]
         assert entry["complete"] is False, check
-        assert "the target was unavailable" in entry["detail"], entry
+        assert "the target was unavailable" in stored.engines[check]["detail"], entry
     assert second["summary"]["counts"]["no_longer_observed"] == 0
     latest = _latest(client, target)
     assert "no_longer_observed" not in {latest[i] for i in before}
 
     site.down = 429
     third = _scan(client, target.id, intensity="thorough")
-    assert "rate-limited (429)" in third["engines"]["sensitive_files"]["detail"]
+    assert (
+        "rate-limited (429)" in stored_diagnostics(db, third).engines["sensitive_files"]["detail"]
+    )
     assert third["summary"]["counts"]["no_longer_observed"] == 0
 
 
@@ -342,8 +346,9 @@ def test_an_expired_credential_does_not_read_as_fixed(
 
     site.token = "ROTATED"  # the stored credential is stale: every page answers 401
     second = _scan(client, target.id, intensity="active")
-    assert "the target turned requests away" in second["partial_reason"]
-    assert "logged out or forbidden" in second["engines"]["security_headers"]["detail"]
+    stored = stored_diagnostics(db, second)
+    assert "the target turned requests away" in stored.partial_reason
+    assert "logged out or forbidden" in stored.engines["security_headers"]["detail"]
     assert second["summary"]["counts"]["no_longer_observed"] == 0
     assert "no_longer_observed" not in set(_latest(client, target).values())
 

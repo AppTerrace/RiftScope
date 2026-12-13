@@ -188,10 +188,11 @@ services:
     expose:
       - "8000"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/health || exit 1"]
+      test: ["CMD", "curl", "-fsS", "--noproxy", "*", "--max-time", "4", "http://127.0.0.1:8000/api/ready"]
       interval: 10s
       timeout: 5s
       retries: 12
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy
@@ -208,7 +209,8 @@ services:
     expose:
       - "80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   # OPTIONAL — MobSF, for the deep analysis of uploaded APKs. To use it:
   # uncomment this service and the `mobsf` network at the end of this file, add

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { dateTime, formatDuration, splitDateTime } from "@/lib/format";
 import { fullDate } from "./scanWords";
-import { ScanWhen } from "./ScanWhen";
+import { RoundsWhen, ScanWhen } from "./ScanWhen";
 import { scanDurationMs } from "./timing";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
@@ -44,6 +44,27 @@ describe("scanDurationMs", () => {
   it("is start to finish for a finished run", () => {
     const scan = { status: "completed" as const, created_at: at(200), started_at: at(180), finished_at: at(177, 46) };
     expect(scanDurationMs(scan, NOW)).toBe(134_000);
+  });
+
+  it("rejects invalid intervals and retains a recorded zero", () => {
+    const saved = { status: "completed" as const, created_at: at(10), started_at: at(1), finished_at: at(1) };
+    expect(scanDurationMs(saved, NOW)).toBe(0);
+    expect(scanDurationMs({ ...saved, finished_at: at(2) }, NOW)).toBeNull();
+    expect(scanDurationMs({ ...saved, finished_at: "not a time" }, NOW)).toBeNull();
+    expect(scanDurationMs({ ...saved, started_at: "not a time" }, NOW)).toBeNull();
+    expect(scanDurationMs({ ...saved, finished_at: null }, NOW)).toBeNull();
+  });
+
+  it("does not substitute zero for missing durations when summing saved rounds", () => {
+    const round = { status: "completed" as const, round: 1, created_at: at(10), started_at: at(1), finished_at: at(1) };
+    const { rerender } = render(<RoundsWhen rounds={[round]} now={NOW} />);
+    expect(screen.getByText("0 s")).toBeVisible();
+    rerender(<RoundsWhen rounds={[round, { ...round, round: 2, finished_at: "bad" }]} now={NOW} />);
+    expect(screen.getByText("duration unavailable")).toBeVisible();
+    rerender(<ScanWhen scan={{ ...round, finished_at: at(2) }} now={NOW} />);
+    expect(screen.getByText("duration unavailable")).toBeVisible();
+    rerender(<ScanWhen scan={{ ...round, finished_at: at(0.99) }} now={NOW} />);
+    expect(screen.getByText("<1 s")).toBeVisible();
   });
 
   it("is start to now while it runs", () => {

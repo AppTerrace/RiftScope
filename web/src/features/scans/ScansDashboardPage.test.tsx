@@ -58,6 +58,7 @@ const SCANS: ScanRow[] = [
   }),
   scan({
     id: "alone",
+    engines: { saved: { available: true, complete: true, detail: "", findings: 0 } },
     target_id: "t2",
     target_hostname: "api.example",
     findings_total: 1234,
@@ -262,6 +263,32 @@ describe("the Scans page · its list", () => {
     expect(within(line).getByText("Q4 assessment")).toBeInTheDocument();
     expect(within(line).getByText("Priya Raman")).toBeInTheDocument();
     expect(within(line).getByText("1,234")).toBeInTheDocument();
+  });
+
+  it("counts missing and unknown results under Partial even without a recorded reason", async () => {
+    const old = scan({ id: "old" });
+    const unknown = scan({ id: "unknown", engines: { saved: { available: true, detail: "", findings: 0 } } });
+    serve((method, path) => method === "GET" && path.split("?")[0] === "/scans" ? [old, unknown] : undefined);
+    open(["targets:read"]);
+    await screen.findAllByRole("link", { name: /Open the scan: .*Partial/ });
+    expect(screen.getByRole("radio", { name: /^Completed/ })).toHaveTextContent("0");
+    const partial = screen.getByRole("radio", { name: /^Partial/ });
+    expect(partial).toHaveTextContent("2");
+    await userEvent.click(partial);
+    expect(screen.getAllByRole("link", { name: /Open the scan: .*Partial/ })).toHaveLength(2);
+  });
+
+  it("keeps a group with a missing round result out of Completed", async () => {
+    const rounds = [
+      scan({ id: "r1", pentest_id: "pt1", round: 1 }),
+      scan({ id: "r2", pentest_id: "pt1", round: 2, engines: { saved: { available: true, complete: true, detail: "", findings: 0 } } }),
+    ];
+    serve((method, path) => method === "GET" && path.split("?")[0] === "/scans" ? rounds : undefined);
+    open(["targets:read"], "/scans?view=pentests");
+    await screen.findByRole("button", { name: /Show the 2 rounds/ });
+    expect(screen.getByRole("radio", { name: /^Completed/ })).toHaveTextContent("0");
+    expect(screen.getByRole("radio", { name: /^Partial/ })).toHaveTextContent("1");
+    expect(screen.getByRole("radio", { name: /^Didn't finish/ })).toHaveTextContent("0");
   });
 
   it("filters each list by how its runs stand, each filter counting what it shows", async () => {

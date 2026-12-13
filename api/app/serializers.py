@@ -1,6 +1,6 @@
 from sqlalchemy.orm import object_session
 
-from app import second_factor
+from app import audit, scan_diagnostics, second_factor
 from app.enums import LatestRun, TargetType
 from app.models import User
 from app.rbac import permissions_for
@@ -169,7 +169,9 @@ def attempt_out(attempt: VerificationAttempt) -> VerificationAttemptOut:
 
 
 def audit_out(entry: AuditLog) -> AuditLogOut:
-    return AuditLogOut.model_validate(entry)
+    return AuditLogOut.model_validate(entry).model_copy(
+        update={"details": audit.display_details(entry)}
+    )
 
 
 def target_row_out(target: Target):
@@ -194,7 +196,7 @@ def _window_open(eng) -> bool:
     return eng.window_start <= now < eng.window_end
 
 
-def scan_out(scan, positions=None):
+def scan_out(scan, positions=None, *, viewer: User):
     """``positions`` is dispatch.queue_positions() when the caller already has
     it (a list of scans); otherwise it is looked up for a waiting scan."""
     from sqlalchemy.orm import object_session
@@ -216,13 +218,13 @@ def scan_out(scan, positions=None):
             session = object_session(scan)
             positions = dispatch.queue_positions(session) if session is not None else {}
         out.queue_position = positions.get(scan.id)
-    return out
+    return scan_diagnostics.present(out, viewer)
 
 
-def scan_row_out(scan, positions=None):
+def scan_row_out(scan, positions=None, *, viewer: User):
     from app.schemas import ScanRowOut
 
-    row = scan_out(scan, positions).model_dump()
+    row = scan_out(scan, positions, viewer=viewer).model_dump()
     # A list polls every second or two while a scan runs: the stored stages of
     # every finished run on the page are for the scan's own detail to fetch.
     # (A running scan's live stages ride on its progress, and stay.)

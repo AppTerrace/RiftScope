@@ -3,6 +3,7 @@ deduplication, and findings triage."""
 
 from app.enums import ProjectStatus
 from app.rbac import Role
+from tests.stored_diagnostics import stored_diagnostics
 
 
 def _ready_scannable_target(db, make_project, vuln_server):
@@ -438,7 +439,7 @@ def test_unreachable_target_fails_instead_of_reporting_clean(
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, intensity="passive")
     assert scan["status"] == "failed"
-    assert "did not answer" in scan["error"]
+    assert "did not answer" in stored_diagnostics(db, scan).error
     assert scan["requests_made"] > 0  # the attempts are still accounted for
     assert client.get(f"/api/targets/{target.id}/findings").json() == []
 
@@ -452,7 +453,7 @@ def test_out_of_scope_address_fails_with_the_egress_reason(
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, intensity="passive")
     assert scan["status"] == "failed"
-    assert "refused by the egress policy" in scan["error"]
+    assert "refused by the egress policy" in stored_diagnostics(db, scan).error
     assert scan["requests_blocked"] == scan["requests_made"] > 0
 
 
@@ -472,7 +473,10 @@ def test_a_crashing_check_does_not_lose_the_other_results(
     assert scan["status"] == "completed"
     assert scan["findings_total"] > 0  # headers, cookies, CORS still reported
     broken = scan["engines"]["banner_disclosure"]
-    assert broken["failed"] is True and "ValueError" in broken["detail"]
+    assert (
+        broken["failed"] is True
+        and "ValueError" in stored_diagnostics(db, scan).engines["banner_disclosure"]["detail"]
+    )
     assert "failed" not in scan["engines"]["security_headers"]
 
 
@@ -513,7 +517,7 @@ def test_stop_ends_one_running_scan(
             break
         time.sleep(0.1)
     assert final["status"] == "cancelled"
-    assert "Stopped" in final["error"]
+    assert "Stopped" in stored_diagnostics(db, final).error
     # What was sent before the stop is still accounted for and still in the log.
     assert final["requests_made"] == len(client.get(f"/api/scans/{plan['id']}/requests").json())
     assert not killswitch.is_halted()

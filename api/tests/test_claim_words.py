@@ -26,7 +26,7 @@ from app import claims, signoff
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
 from app.models import Finding, Report
 from app.rbac import Role
-from app.reporting import wording
+from app.reporting import delta, wording
 from app.reporting.i18n import _STRINGS as STRINGS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -219,6 +219,9 @@ def test_a_report_whose_finding_text_has_a_claim_word_is_not_released_until_rewo
         json={"impact": "The password rule falls short of what PCI DSS 8.3.6 asks."},
     )
     assert edited.status_code == 200, edited.text
+    # Editing the source cannot remove a claim from bytes already generated.
+    still_refused = _release(client, first["id"])
+    assert still_refused.status_code == 409 and still_refused.json()["detail"] == detail
     second = _gen(client, target.project_id)
     assert second["version"] == 2
     assert _release(client, second["id"]).status_code == 200
@@ -323,3 +326,34 @@ def test_the_texts_written_for_the_report_are_read_in_its_language_only(
     again = _gen(client, project_id, lang="id")
     refused = _release(client, again["id"])
     assert refused.status_code == 409 and "the cover text" in refused.json()["detail"]
+
+
+def test_a_clean_draft_keeps_its_own_wording_check_after_a_later_edit(client, db, scene):
+    _, target = scene
+    finding = _finding(db, target, "Weak password rule", is_manual=True)
+    clean = _gen(client, target.project_id)
+    finding.impact = f"The portal is not {MEETS}."
+    db.commit()
+    assert _release(client, clean["id"]).status_code == 200
+    changed = _gen(client, target.project_id)
+    assert _release(client, changed["id"]).status_code == 409
+
+
+def test_draft_without_a_saved_wording_check_requires_a_new_version(client, db, scene):
+    _, target = scene
+    draft = _gen(client, target.project_id)
+    report = db.get(Report, uuid.UUID(draft["id"]))
+    gate = dict(report.snapshot[delta.GATE])
+    del gate["wording_refusal"]
+    report.snapshot = {**report.snapshot, delta.GATE: gate}
+    db.commit()
+    blocked = _release(client, draft["id"])
+    assert blocked.status_code == 409
+    assert "no record of the wording check" in blocked.json()["detail"]
+    assert "Generate the report again" in blocked.json()["detail"]
+    fresh = _gen(client, target.project_id)
+    assert _release(client, fresh["id"]).status_code == 200
+    report = db.get(Report, uuid.UUID(fresh["id"]))
+    report.snapshot = {**report.snapshot, delta.GATE: gate}
+    db.commit()
+    assert client.get(f"/api/reports/{report.id}/download").status_code == 200

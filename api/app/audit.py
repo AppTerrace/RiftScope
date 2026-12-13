@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, String, Text, and_, cast, func, literal_column, or_, select
 from sqlalchemy.orm import Session
 
-from app import api_tokens, keys, scan_config_history
+from app import api_tokens, keys, redaction, scan_config_history
 from app.models import AuditLog, User
 
 GENESIS = "genesis"
@@ -25,6 +25,13 @@ GENESIS = "genesis"
 _LOCK_KEY = 0x52696674  # "Rift"
 # Rows per round trip when walking the chain; keeps memory flat however long the log is.
 _VERIFY_BATCH = 5000
+
+
+def display_details(entry: AuditLog) -> dict[str, Any]:
+    """Mask old closing notes on display. Chain verification uses the original record."""
+    if entry.action == "pentest.close" and isinstance(entry.details.get("note"), str):
+        return {**entry.details, "note": redaction.redact(entry.details["note"]).text}
+    return entry.details
 
 
 def _canonical(content: dict[str, Any]) -> str:

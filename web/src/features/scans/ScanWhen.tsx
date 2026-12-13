@@ -1,8 +1,10 @@
-import { formatDuration } from "@/lib/format";
 import { SCAN_STATUS } from "@/lib/labels";
 import type { Scan } from "@/lib/types";
 import { fullDate } from "./scanWords";
-import { scanDurationMs, type Timed } from "./timing";
+import { durationLabel, scanDurationMs, type Timed } from "./timing";
+
+const unstarted = (scan: Timed) => !scan.started_at &&
+  ["awaiting_approval", "approved", "queued", "rejected", "blocked"].includes(scan.status);
 
 /** When a scan ran and how long it took, for a row of a scan list:
  *
@@ -19,16 +21,16 @@ export function ScanWhen({ scan, now }: { scan: Timed; now: number }) {
   const exact = scan.started_at
     ? `Started ${fullDate(scan.started_at)}` +
       (scan.finished_at ? ` · finished ${fullDate(scan.finished_at)}` : "")
-    : `Requested ${fullDate(scan.created_at)} · not started`;
+    : `Requested ${fullDate(scan.created_at)} · ${unstarted(scan) ? "not started" : "start time unavailable"}`;
   return (
     <div title={exact}>
       <div>{fullDate(at)}</div>
       <div className="text-2xs text-fg-subtle">
-        {!scan.started_at
+        {unstarted(scan)
           ? "not started"
           : took !== null
-            ? `${running ? "running " : ""}${formatDuration(took)}`
-            : null}
+            ? `${running ? "running " : ""}${durationLabel(took)}`
+            : "duration unavailable"}
       </div>
     </div>
   );
@@ -43,7 +45,8 @@ export function RoundsWhen({ rounds, now }: { rounds: readonly Round[]; now: num
   const first = rounds[0];
   const last = rounds[rounds.length - 1];
   if (!first || !last) return null;
-  const took = rounds.reduce((n, r) => n + (scanDurationMs(r, now) ?? 0), 0);
+  const durations = rounds.filter((r) => !unstarted(r)).map((r) => scanDurationMs(r, now));
+  const took = durations.reduce<number | null>((sum, ms) => sum === null || ms === null ? null : sum + ms, 0);
   const running = rounds.some((r) => r.status === "running");
   const began = first.started_at
     ? `Round 1 started ${fullDate(first.started_at)}`
@@ -56,7 +59,9 @@ export function RoundsWhen({ rounds, now }: { rounds: readonly Round[]; now: num
     <div title={began + ended}>
       <div>{fullDate(first.started_at ?? first.created_at)}</div>
       <div className="text-2xs text-fg-subtle">
-        {took > 0 ? `${running ? "running " : ""}${formatDuration(took)}` : "not started"}
+        {!durations.length ? "not started" : took === null
+          ? "duration unavailable"
+          : `${running ? "running " : ""}${durationLabel(took)}`}
       </div>
     </div>
   );

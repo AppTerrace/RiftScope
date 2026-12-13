@@ -24,6 +24,7 @@ import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import type { ScanScheduleRow } from "@/lib/types_scans";
 import { usePagination } from "@/lib/usePagination";
+import { partialResults } from "./coverage";
 import { scanStatusLabel } from "./queue";
 import { fullDate } from "./scanWords";
 
@@ -52,7 +53,10 @@ function nextRun(s: ScanScheduleRow, a: Approval): string {
 /** How the last firing went. */
 function lastRun(s: ScanScheduleRow): string {
   if (s.last_result === "skipped") return `Skipped ${fullDate(s.last_run_at)}`;
-  if (s.last_scan) return `${scanStatusLabel(s.last_scan)} · ${fullDate(s.last_scan.finished_at ?? s.last_scan.created_at)}`;
+  if (s.last_scan) {
+    const label = partialResults(s.last_scan) ? "Partial" : scanStatusLabel(s.last_scan);
+    return `${label} · ${fullDate(s.last_scan.finished_at ?? s.last_scan.created_at)}`;
+  }
   return "Has not run";
 }
 

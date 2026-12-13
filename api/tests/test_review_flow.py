@@ -58,6 +58,7 @@ from app.scanning import (
 from app.scanning import stages as stage
 from app.scanning.transport import RequestRecord
 from app.scanning.wordlists import Wordlists
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_scans import _ready_scannable_target
 
 SM = get_sessionmaker()
@@ -1317,7 +1318,10 @@ def test_a_run_that_ends_outside_the_runner_keeps_its_requests_and_stages(
     plan = _plan(client, target, intensity="passive", checks=["insecure_cookies", "http_methods"])
     assert client.post(f"/api/scans/{plan['id']}/approve", json={}).status_code == 200
     done = _wait(client, plan["id"])
-    assert done["status"] == "failed" and done["error"] == "The scan stopped on an internal error"
+    assert (
+        done["status"] == "failed"
+        and stored_diagnostics(db, done).error == "The scan stopped on an internal error"
+    )
     logged = db.scalar(
         select(ScanRequest.seq)
         .where(ScanRequest.scan_id == uuid.UUID(plan["id"]))

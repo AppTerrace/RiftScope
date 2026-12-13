@@ -256,7 +256,7 @@ def plan_scan(
     )
     notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
     db.commit()
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)
 
 
 @router.post("/targets/{target_id}/scans/preview", response_model=ScanPlanPreviewOut)
@@ -531,7 +531,7 @@ def approve_scan(
         approval.approve(db, scan, actor, note=body.note, ip=client_ip(request))
     except approval.Refused as e:
         raise HTTPException(e.status_code, e.detail) from e
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)
 
 
 @router.post("/scans/{scan_id}/reject", response_model=ScanOut, dependencies=[HumanOnly])
@@ -564,7 +564,7 @@ def reject_scan(
         db.flush()
         retest_plans.settle(db, scan)
     db.commit()
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)
 
 
 @router.post("/scans/{scan_id}/stop", response_model=ScanOut)
@@ -621,7 +621,7 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
         details={"was_active": signalled, "was_queued": was_queued},
     )
     db.commit()
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)
 
 
 @router.post(
@@ -681,7 +681,7 @@ PageLimit = Annotated[int, Query(ge=1, le=1000)]
 PageOffset = Annotated[int, Query(ge=0)]
 
 
-def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int):
+def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int, *, viewer: User):
     total = db.scalar(select(func.count()).select_from(Scan).where(where)) or 0
     response.headers["X-Total-Count"] = str(total)
     rows = list(
@@ -697,7 +697,7 @@ def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int
     positions = (
         dispatch.queue_positions(db) if any(s.status in dispatch.WAITING for s in rows) else {}
     )
-    out = [scan_row_out(s, positions) for s in rows]
+    out = [scan_row_out(s, positions, viewer=viewer) for s in rows]
     asked = {s.requested_by for s in rows if s.requested_by}
     if asked:
         names = dict(db.execute(select(User.id, User.name).where(User.id.in_(asked))).all())
@@ -750,7 +750,7 @@ def list_all_scans(
         where = and_(where, Scan.pentest_id.is_not(None))
     if scan_status:
         where = and_(where, Scan.status.in_(scan_status))
-    return _scan_page(db, response, where, limit, offset)
+    return _scan_page(db, response, where, limit, offset, viewer=user)
 
 
 @router.get("/targets/{target_id}/scans", response_model=list[ScanRowOut])
@@ -763,7 +763,7 @@ def list_target_scans(
     offset: PageOffset = 0,
 ) -> list[ScanRowOut]:
     get_target_or_404(db, user, target_id)
-    return _scan_page(db, response, Scan.target_id == target_id, limit, offset)
+    return _scan_page(db, response, Scan.target_id == target_id, limit, offset, viewer=user)
 
 
 @router.get("/projects/{project_id}/scans", response_model=list[ScanRowOut])
@@ -776,7 +776,7 @@ def list_project_scans(
     offset: PageOffset = 0,
 ) -> list[ScanRowOut]:
     get_project_or_404(db, user, project_id)
-    return _scan_page(db, response, Scan.project_id == project_id, limit, offset)
+    return _scan_page(db, response, Scan.project_id == project_id, limit, offset, viewer=user)
 
 
 @router.get("/scans/{scan_id}", response_model=ScanPageOut)
@@ -787,15 +787,15 @@ def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPageOut:
     target = scan.target
     project = target.project
     people = [p for p in (scan.requested_by, scan.approved_by, scan.decided_by) if p]
-    names: dict[uuid.UUID, str] = dict(
-        db.execute(select(User.id, User.name).where(User.id.in_(people))).tuples().all()
-    )
+    names = {
+        uid: name for uid, name in db.execute(select(User.id, User.name).where(User.id.in_(people)))
+    }
 
     def name(user_id: uuid.UUID | None) -> str:
         return names.get(user_id, "") if user_id is not None else ""
 
     return ScanPageOut(
-        **scan_out(scan).model_dump(),
+        **scan_out(scan, viewer=user).model_dump(),
         target_hostname=target.hostname,
         requested_by_name=name(scan.requested_by),
         target_label=target.label,
@@ -898,7 +898,11 @@ def compare_scans(a_id: uuid.UUID, b_id: uuid.UUID, user: Reader, db: DbSession)
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "Scans of different targets cannot be compared"
         )
-    return ScanCompareOut(a=scan_row_out(a), b=scan_row_out(b), **scan_changes.compare(db, a, b))
+    return ScanCompareOut(
+        a=scan_row_out(a, viewer=user),
+        b=scan_row_out(b, viewer=user),
+        **scan_changes.compare(db, a, b),
+    )
 
 
 # Unused import guard for terminal statuses (referenced by the dashboard UI).

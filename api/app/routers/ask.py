@@ -22,9 +22,10 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import ValidationError
 
 from app.ai import ask
-from app.ai.ask import loop, prompt, rules
+from app.ai.ask import citations, loop, prompt, rules
 from app.ai.ask import service as ask_service
 from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, require_feature
@@ -37,6 +38,7 @@ from app.schemas import (
     AskMessageOut,
     AskPreviewIn,
     AskPreviewOut,
+    AskRecordOut,
     AskStatusOut,
 )
 from app.scoping import get_project_or_404, get_target_or_404
@@ -62,17 +64,42 @@ def _where(
 
 def _message(m: AiMessage) -> AskMessageOut:
     counts = m.redaction if isinstance(m.redaction, dict) else {}
+    text, left_out, records = m.text, m.left_out, m.records or []
+    note = m.note
+    if m.role == "assistant" and m.status == ask_service.ANSWERED:
+        # Older answers may have passed a less strict check. Use only the
+        # records saved with this answer, without rewriting the conversation.
+        available: dict[citations.Record, AskRecordOut] = {}
+        for raw in records:
+            try:
+                record = AskRecordOut.model_validate(raw)
+            except ValidationError:
+                continue
+            available[(record.kind, str(record.id))] = record
+        # Older versions also clipped citations at the record limit.
+        partial = len(records) >= ask_service.MAX_RECORDS_KEPT or m.records_read > len(records)
+        checked = citations.check(
+            text, set(available), previous_left_out=left_out, partial_records=partial
+        )
+        text, left_out = checked.text, checked.left_out
+        if citations.mentions_total(text):
+            note = f"{note} Verify totals at the source. Links may cover a subset.".strip()
+        cited = set(checked.cited)
+        records = [
+            available[key].model_copy(update={"cited": key in cited})
+            for key in [*checked.cited, *(k for k in available if k not in cited)]
+        ]
     return AskMessageOut(
         id=m.id,
         role=m.role,
-        text=m.text,
+        text=text,
         created_at=m.created_at,
         status=m.status,
-        note=m.note,
-        records=m.records or [],
+        note=note,
+        records=records,
         records_read=m.records_read,
         suggestions=m.suggestions or [],
-        left_out=m.left_out,
+        left_out=left_out,
         withheld=m.withheld,
         mode=m.mode,
         model=m.model,

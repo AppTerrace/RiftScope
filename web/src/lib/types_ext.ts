@@ -784,7 +784,11 @@ export interface MethodologySource {
   detail: string;
 }
 
+export type MarkReviewReason = "missing_note" | "finding_conflict" | "newer_record";
+
 export interface MethodologyMark {
+  revision?: string;
+  review_reasons?: MarkReviewReason[];
   status: "tested" | "not_applicable";
   note: string;
   finding_id: string | null;
@@ -822,9 +826,38 @@ export interface MethodologyMatrix {
 
 /* ── Pentests: a target's chain of scans, its rounds ───────────────────── */
 
+export interface PentestCheckCounts {
+  total: number;
+  done: number;
+  partial: number;
+  incomplete: number;
+  failed: number;
+  stopped: number;
+  unavailable: number;
+  not_run: number;
+  unknown: number;
+}
+
 /** One round of a pentest: a scan, with the families of tests its plan holds. */
 export interface PentestRound {
   scan_id: string;
+  result_revision?: string;
+  checks?: PentestCheckCounts;
+  can_verify?: boolean;
+  review_status?: "waiting" | "pending" | "reviewed" | "follow_up" | "inconclusive" | "changed";
+  review?: {
+    outcome: "reviewed" | "follow_up" | "inconclusive";
+    note: string;
+    reviewer_name: string;
+    reviewed_at: string;
+    revision: string;
+    verification?: {
+      decision: "agree" | "return";
+      note: string;
+      reviewer_name: string;
+      verified_at: string;
+    } | null;
+  } | null;
   round: number | null;
   status: string;
   families: { key: string; title: string }[];
@@ -866,6 +899,7 @@ export interface PentestFamily {
 export interface Pentest {
   id: string;
   target_id: string;
+  project_status?: TargetRow["project_status"];
   status: "open" | "closed";
   note: string;
   started_by_name: string;
@@ -873,6 +907,36 @@ export interface Pentest {
   created_at: string | null;
   closed_at: string | null;
   rounds: PentestRound[];
+  quality?: {
+    rounds: {
+      total: number;
+      completed: number;
+      partial: number;
+      failed: number;
+      stopped: number;
+      blocked: number;
+      rejected: number;
+      waiting: number;
+    };
+    checks: PentestCheckCounts;
+    timing: {
+      samples: number;
+      missing: number;
+      invalid: number;
+      median_seconds: number | null;
+      longest_seconds: number | null;
+    };
+    verification: { pending: number; agreed: number; returned: number };
+  };
+  review_summary?: {
+    waiting: number;
+    pending: number;
+    reviewed: number;
+    follow_up: number;
+    inconclusive: number;
+    changed: number;
+    revision: string;
+  };
   /* For the open one only. */
   families?: PentestFamily[];
   waiting_round?: number | null;
@@ -986,6 +1050,7 @@ export interface TargetSummary {
 /** The limits of a pentest, approved once (app/engagements.py): inside them
  *  the next round is designed and started without a person's click. */
 export interface Engagement {
+  revision?: string;
   id: string;
   pentest_id: string;
   status: "draft" | "approved" | "paused" | "done" | "cancelled";

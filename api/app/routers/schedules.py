@@ -43,7 +43,7 @@ Reader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 
-def schedule_out(db: DbSession, sched: ScanSchedule) -> ScanScheduleOut:
+def schedule_out(db: DbSession, sched: ScanSchedule, *, viewer: User) -> ScanScheduleOut:
     changer = db.get(User, sched.changed_by)
     approver = db.get(User, sched.approved_by) if sched.approved_by is not None else None
     last = schedules.last_scan(db, sched)
@@ -69,7 +69,7 @@ def schedule_out(db: DbSession, sched: ScanSchedule) -> ScanScheduleOut:
         last_run_at=sched.last_run_at,
         last_result=sched.last_result,
         last_detail=sched.last_detail,
-        last_scan=scan_out(last) if last is not None else None,
+        last_scan=scan_out(last, viewer=viewer) if last is not None else None,
         created_by=sched.created_by,
         changed_by=sched.changed_by,
         changed_by_name=changer.name if changer is not None else "",
@@ -151,7 +151,7 @@ def list_schedules(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[Sc
         .where(ScanSchedule.target_id == target_id)
         .order_by(ScanSchedule.created_at)
     )
-    return [schedule_out(db, s) for s in rows]
+    return [schedule_out(db, s, viewer=user) for s in rows]
 
 
 @router.post(
@@ -191,7 +191,7 @@ def create_schedule(
         {**_what_and_when(sched), "enabled": sched.enabled},
     )
     db.commit()
-    return schedule_out(db, sched)
+    return schedule_out(db, sched, viewer=actor)
 
 
 @router.get("/schedules", response_model=list[ScanScheduleRowOut])
@@ -220,7 +220,7 @@ def list_all_schedules(
             not sched.enabled or schedules.window_closed(sched, now)
         ):
             continue
-        row = schedule_out(db, sched)
+        row = schedule_out(db, sched, viewer=user)
         if state == "awaiting_approval" and not row.approval_problem:
             continue
         project = sched.target.project
@@ -241,7 +241,7 @@ def list_all_schedules(
 
 @router.get("/schedules/{schedule_id}", response_model=ScanScheduleOut)
 def get_schedule(schedule_id: uuid.UUID, user: Reader, db: DbSession) -> ScanScheduleOut:
-    return schedule_out(db, _get(db, user, schedule_id))
+    return schedule_out(db, _get(db, user, schedule_id), viewer=user)
 
 
 @router.put(
@@ -283,7 +283,7 @@ def update_schedule(
         {"changed": changed, "approval_cleared": cleared, "enabled": sched.enabled, **after},
     )
     db.commit()
-    return schedule_out(db, sched)
+    return schedule_out(db, sched, viewer=actor)
 
 
 # A standing approval lets scans run unattended, so a person gives it — never
@@ -324,7 +324,7 @@ def approve_schedule(
     db.flush()
     _record(db, request, actor, sched, "schedule.approve", _what_and_when(sched))
     db.commit()
-    return schedule_out(db, sched)
+    return schedule_out(db, sched, viewer=actor)
 
 
 def _set_enabled(
@@ -349,7 +349,7 @@ def _set_enabled(
         {"automatic": False},
     )
     db.commit()
-    return schedule_out(db, sched)
+    return schedule_out(db, sched, viewer=actor)
 
 
 @router.post(
@@ -402,13 +402,13 @@ def run_schedule_now(
     # Embedded: start it now if a slot is free. The worker picks it up otherwise.
     dispatch.kick(get_sessionmaker())
     db.refresh(sched)
-    return schedule_out(db, sched)
+    return schedule_out(db, sched, viewer=actor)
 
 
 # ── Watch ────────────────────────────────────────────────────────────────────
 
 
-def watch_out(db: DbSession, target: Target) -> WatchOut:
+def watch_out(db: DbSession, target: Target, *, viewer: User) -> WatchOut:
     made = watch.made_for(db, target.id)
     recipe = watch.recipe_for(target)
     second = scan_settings.load(db).needs_second_approver(destructive=False)
@@ -418,7 +418,7 @@ def watch_out(db: DbSession, target: Target) -> WatchOut:
         recipe=made[0].watch if made else None,
         recipe_label=recipe.label if recipe is not None else "",
         unavailable=watch.unavailable(target),
-        schedules=[schedule_out(db, s) for s in made],
+        schedules=[schedule_out(db, s, viewer=viewer) for s in made],
         notifies=entitlements.current(db).has(Feature.NOTIFICATIONS)
         and notify.anyone_told(db, notify.SCAN_FINISHED, notify.FINDING_REOPENED),
     )
@@ -428,7 +428,7 @@ def watch_out(db: DbSession, target: Target) -> WatchOut:
 def get_watch(target_id: uuid.UUID, user: Reader, db: DbSession) -> WatchOut:
     """Whether the target is watched: the schedules Watch made for it, and
     whether they are approved."""
-    return watch_out(db, get_target_or_404(db, user, target_id))
+    return watch_out(db, get_target_or_404(db, user, target_id), viewer=user)
 
 
 @router.post(
@@ -480,7 +480,7 @@ def switch_watch_on(
     if created or resumed:
         _record_watch(db, request, actor, target, True, recipe.name, [*created, *resumed])
     db.commit()
-    return watch_out(db, target)
+    return watch_out(db, target, viewer=actor)
 
 
 @router.delete("/targets/{target_id}/watch", response_model=WatchOut)
@@ -503,7 +503,7 @@ def switch_watch_off(
     if removed:
         _record_watch(db, request, actor, target, False, removed[0].watch or "", removed)
     db.commit()
-    return watch_out(db, target)
+    return watch_out(db, target, viewer=actor)
 
 
 def _record_watch(

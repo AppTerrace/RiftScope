@@ -47,6 +47,14 @@ describe("an answer's text", () => {
     expect(pieces(`[finding:${F1.toUpperCase()}]`, [finding])).toEqual([{ record: finding }]);
   });
 
+  it("recognizes a wrapped reference without changing nearby notes or times", () => {
+    const prefix = "[Project notes] at [12:30] ";
+    expect(pieces(`${prefix}[finding:\n ${F1}\r\n]`, [finding])).toEqual([
+      { text: prefix },
+      { record: finding },
+    ]);
+  });
+
   it("never makes a link of a reference to a record that is not among those read", () => {
     expect(pieces(`See [finding:${NOT_READ}].`, [finding])).toEqual([
       { text: "See " },

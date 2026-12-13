@@ -61,7 +61,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, undefer
 
-from app import audit, compliance, evidence_integrity, target_identities
+from app import audit, compliance, evidence_integrity, redaction, target_identities
 from app.enums import TargetAuthKind
 from app.models import (
     AiProposal,
@@ -154,7 +154,7 @@ def _entry(row: AuditLog, people: dict[uuid.UUID, User]) -> dict[str, Any]:
         "entity_id": row.entity_id,
         "target_id": str(row.target_id) if row.target_id else None,
         "ip": row.ip,
-        "details": row.details,
+        "details": audit.display_details(row),
         "prev_hash": row.prev_hash,
         "hash": row.hash,
     }
@@ -451,7 +451,7 @@ def _scans(db: Session, pack: _Pack, project: Project, who: _People) -> dict[str
                 "started_at": _when(p.created_at),
                 "closed_by": who(p.closed_by),
                 "closed_at": _when(p.closed_at),
-                "note": p.note,
+                "note": redaction.redact(p.note).text,
                 "rounds": [r["number"] for r in listed if r["pentest_id"] == str(p.id)],
             }
             for p in pentests

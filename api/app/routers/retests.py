@@ -167,7 +167,7 @@ def plan_retest(finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Re
     except retest_plans.Refused as e:
         raise _refused(e) from e
     db.commit()
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)
 
 
 # ── A round ──────────────────────────────────────────────────────────────────

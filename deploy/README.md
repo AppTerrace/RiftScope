@@ -893,8 +893,8 @@ target's login unreadable, and every second factor's codes refused (recovery
 codes still work). The key that signs the checkpoints of the audit log is
 derived from `RS_SECRET_KEY`: under another key the earlier checkpoints are
 reported as not signed here, until their key's fingerprint is listed in
-`RS_AUDIT_CHECKPOINT_KEYS`. Keep the keys with the backups, and not in the
-same place.
+`RS_AUDIT_CHECKPOINT_KEYS`. Retain the keys for as long as their backups
+exist. Store them separately from the backups in a protected key store.
 
 ### Back up
 
@@ -948,10 +948,16 @@ the database and loads the dump, replaces the content volume, and starts
 them again. A backup from before backups were encrypted (`database.dump`,
 `content.tar.gz`) restores as it always did. The api applies the migrations a newer version adds. A
 backup from a *newer* version than the images that run is refused. Afterwards,
-sign in and open **Admin → System check**.
+wait for [API readiness](#api-health-checks), sign in and open **Admin →
+System check**. Retrieve a known report and check a known item on the
+content volume against the copy you recorded before backup.
 
-Try a restore once before you need one: on a second host, or in a second
-compose project (`-p`).
+Rehearse a restore regularly on an isolated host with separate volumes and
+no outbound access to production, including mail and webhooks. Restored jobs
+can resume automatically. Before running the script, check the Docker context
+and the project selected by `RS_COMPOSE`. Record the backup timestamp, time
+to readiness and verification results. Dispose of the restored data and keys
+securely when the rehearsal ends.
 
 ### Upgrade
 
@@ -1103,12 +1109,32 @@ who may run scans. The fields, the alerts and the whole flow of a scan are in
 
 ---
 
+## API health checks
+
+| Public GET | Use | Success |
+|---|---|---|
+| `/api/live` | Process liveness and restart decisions | The API event loop answers HTTP without needing a database connection. |
+| `/api/ready` | Start serving traffic | The API obtains a pooled connection, sees a writable PostgreSQL session and can read the users table. |
+| `/api/health` | Existing monitors and UI | Same check as `/api/ready`, preserving the original `{"status":"ok"}` response. |
+
+All three bypass the request queue. Compose waits for readiness before starting
+the web service. To monitor a running installation, use a separate readiness
+probe at the load balancer. Allow at least three seconds per probe.
+
+If readiness returns 503 while liveness returns 200, take the instance out of
+rotation. Check database connectivity, pool pressure, migration locks and
+whether the instance is connected to a read-only replica. The API waits up to
+two seconds per database check. Concurrent probes share the check, and if a
+connection stalls further probes return 503 until it finishes. Restore traffic
+after readiness recovers. Check executor availability separately with the
+[scan monitor](#watching-it).
+
 ## Capacity of the API process
 
 One API process serves a limited number of requests at a time, and the rest
 wait their turn. A request that has waited `RS_REQUEST_QUEUE_SECONDS` is
 answered `503` with `Retry-After`, so a server that is asked for more than it
-can do says so at once, keeps answering `/api/health`, and is back to normal
+can do says so at once, keeps answering `/api/live`, and is back to normal
 the moment the load is. (Before this limit an overloaded API stopped answering
 altogether: see [the load test](../docs/load-test-2026-11-13.md).)
 

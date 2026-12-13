@@ -19,6 +19,7 @@ from app.scanning import graphql_mutations as gm
 from app.scanning.families import Situation
 from tests.attack_target import serving as serving_a_shop
 from tests.graphql_app import serving
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_pentest_rounds import _family, _finished, _first_round, _open, _target
 
 NEVER_SENT = {"updateNote", "deleteNote", "createUser", "uploadNote", "sendDigest"}
@@ -188,7 +189,7 @@ def test_with_a_browser_the_round_sees_what_a_page_s_script_draws(
         assert c.post(f"/api/scans/{waiting['scan_id']}/approve", json={}).status_code == 200
         done = _finished(c, waiting["scan_id"])
         assert done["status"] == "completed", done
-        record = done["engines"]["graphql"]
+        record = stored_diagnostics(db, done).engines["graphql"]
         if "browser" in record.get("detail", ""):
             pytest.skip(f"no browser here: {record['detail']}")
         found = _findings(c, target)

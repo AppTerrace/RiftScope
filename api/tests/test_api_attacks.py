@@ -17,6 +17,7 @@ from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import ScopedHttpClient
 from tests.api_attack_target import Api, scoped, serving, token_for
+from tests.stored_diagnostics import stored_diagnostics
 
 ACCESS = DestructiveClass.API_ACCESS_CONTROL
 
@@ -536,7 +537,7 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
         s = _wait(client, scan["id"], seconds=180)
         assert s["status"] == "completed", s
-        stages = {st["key"]: st for st in s["timeline"]}
+        stages = {st["key"]: st for st in stored_diagnostics(db, s).timeline}
         assert stages[ACCESS.value]["state"] == "done" and stages[ACCESS.value]["requests"] > 0
         assert "3 function(s) that write" in stages[ACCESS.value]["detail"]
         # Which parts of the class sent what they ask, for the coverage catalog:
@@ -783,7 +784,7 @@ def test_a_specification_a_scan_is_served_becomes_functions_a_scan_then_tests(
         assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
         s = _wait(client, scan["id"], seconds=240)
         assert s["status"] == "completed", s
-        stages = {st["key"]: st for st in s["timeline"]}
+        stages = {st["key"]: st for st in stored_diagnostics(db, s).timeline}
         assert stages[VALIDATION.value]["state"] == "done"
         assert (
             "/api/settings was sent back what its path first showed"

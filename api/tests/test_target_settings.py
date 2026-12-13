@@ -24,6 +24,7 @@ from app.scanning.transport import (
     path_is_excluded,
     pinned_send,
 )
+from tests.stored_diagnostics import stored_diagnostics
 
 from .test_scans import _ready_scannable_target
 from .tls_util import https_server, make_cert, write_pem
@@ -560,8 +561,9 @@ def test_target_with_an_untrusted_certificate_scans_once_accepted(
 
     # By default the certificate is verified, so nothing can be tested.
     failed = _scan(client, target.id, checks=["security_headers"])
-    assert failed["status"] == "failed" and "did not answer" in failed["error"]
-    assert "CERTIFICATE_VERIFY_FAILED" in failed["error"]
+    stored = stored_diagnostics(db, failed)
+    assert failed["status"] == "failed" and "did not answer" in stored.error
+    assert "CERTIFICATE_VERIFY_FAILED" in stored.error
 
     r = client.put(
         f"/api/targets/{target.id}/scan-settings", json={"accept_invalid_certificate": True}
