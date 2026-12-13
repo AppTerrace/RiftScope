@@ -70,6 +70,51 @@ describe("auditSentence", () => {
     expect(s.did).toContainEqual({ text: "“SQL injection in parameter ‘q’”", to: "/findings/f1" });
   });
 
+  it("says when a move signed a finding off, or withdrew its sign-off", () => {
+    const moved = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "finding.update", entity_type: "finding", entity_id: "f1", entity_name: "SQL injection", details })),
+      );
+    expect(moved({ from: "open", to: "confirmed", changed: ["status"], sign_off: "given" })).toBe(
+      "Maya Okafor moved “SQL injection” from open to confirmed and signed it off",
+    );
+    expect(moved({ from: "confirmed", to: "open", changed: ["status"], sign_off: "withdrawn" })).toBe(
+      "Maya Okafor moved “SQL injection” from confirmed to open, which withdrew its sign-off",
+    );
+    const signed = auditSentence(
+      entry({
+        action: "finding.sign_off",
+        entity_type: "finding",
+        entity_id: "f1",
+        entity_name: "SQL injection",
+        details: { from: "risk_accepted", to: "risk_accepted", evidence_state: "described" },
+      }),
+    );
+    expect(sentenceText(signed)).toBe("Maya Okafor signed off “SQL injection”");
+  });
+
+  it("says what a finding was filed under before and after it was filed again", () => {
+    const filed = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "finding.mappings", entity_type: "finding", entity_id: "f1", entity_name: "SQL injection", details })),
+      );
+    const moved = { before: ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A05:2025"], after: ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A04:2025"] };
+    expect(filed({ ...moved, why: "tables" })).toBe(
+      "Maya Okafor filed “SQL injection” again under this release's tables: Top 10 2021 A03:2021, Top 10 2025 A05:2025 → Top 10 2021 A03:2021, Top 10 2025 A04:2025",
+    );
+    expect(filed({ before: [], after: ["owasp_api_top10 2023 API1:2023"], why: "edit" })).toBe(
+      "Maya Okafor filed “SQL injection” again after changing what it is: nothing → API Top 10 2023 API1:2023",
+    );
+    expect(filed({ ...moved, why: "scan", scan_id: "s1" })).toMatch(/^A scan filed “SQL injection” again: Top 10 2021/);
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ action: "project.mappings_reissue", entity_type: "project", entity_id: "p1", details: { findings: 40, moved: 2, never_issued: 1 } }),
+        ),
+      ),
+    ).toMatch(/again under this release's tables: 2 findings moved, 1 finding filed for the first time$/);
+  });
+
   it("says what the system did by itself, and why a scan was refused", () => {
     expect(
       sentenceText(
@@ -94,6 +139,180 @@ describe("auditSentence", () => {
     expect(
       sentenceText(auditSentence(entry({ action: "auth.lockout", actor_email: "", actor_name: "", entity_type: "user", details: { email: "tom@example.test" } }))),
     ).toBe("tom@example.test was locked out after too many failed sign-ins");
+  });
+
+  it("says whose sessions were ended, and by whom", () => {
+    const mine = { entity_type: "user", entity_id: "u1", entity_name: "Maya Okafor" };
+    expect(sentenceText(auditSentence(entry({ ...mine, action: "auth.sessions_end", details: { ended: 1, which: "one" } })))).toBe(
+      "Maya Okafor ended one of their other sessions",
+    );
+    expect(sentenceText(auditSentence(entry({ ...mine, action: "auth.sessions_end", details: { ended: 3, which: "others" } })))).toBe(
+      "Maya Okafor ended their other sessions (3)",
+    );
+    expect(
+      sentenceText(
+        auditSentence(entry({ action: "user.sessions_end", entity_type: "user", entity_id: "u2", entity_name: "Tom Reyes", details: { ended: 2 } })),
+      ),
+    ).toBe("Maya Okafor ended the sessions of Tom Reyes: they sign in again");
+    expect(sentenceText(auditSentence(entry({ action: "user.sessions_end_all", entity_type: "user", entity_id: undefined, details: { ended: 14 } })))).toBe(
+      "Maya Okafor ended everyone's sessions: every account but theirs signs in again",
+    );
+  });
+
+  it("says a file the scanner reported, and a scanner that failed", () => {
+    const upload = { entity_type: "upload", entity_id: "ab".repeat(32), entity_name: "" };
+    expect(
+      sentenceText(
+        auditSentence(entry({ ...upload, action: "upload.scan_refused", details: { what: "attachment", size: 120, sha256: "ab".repeat(32), scanner_said: "FOUND" } })),
+      ),
+    ).toBe("Maya Okafor uploaded a file the scanner reported: it was refused (attachment)");
+    expect(
+      sentenceText(
+        auditSentence(entry({ entity_type: "upload_scanner", entity_id: "scanner", entity_name: "", action: "upload.scan_failed", details: { why: "status 2" } })),
+      ),
+    ).toBe("Maya Okafor could not upload: the scanner for uploaded files failed");
+  });
+
+  it("says what was refused, and why", () => {
+    const route = { entity_type: "route", entity_id: "POST /api/users", entity_name: "" };
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...route, action: "access.refused", details: { route: "POST /api/users", needs: "users:manage", role: "Tester", why: "permission" } }),
+        ),
+      ),
+    ).toBe("Maya Okafor was refused POST /api/users: it needs users:manage");
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...route, action: "access.refused", details: { route: "POST /api/users", needs: "a signed-in person", role: "Admin", why: "token", via_token: "rs_ab12" } }),
+        ),
+      ),
+    ).toBe("Maya Okafor was refused POST /api/users: only a signed-in person may, and this came with an API token");
+  });
+
+  it("says a client that was held after too many failed sign-ins", () => {
+    const nobody = { actor_email: "", actor_name: "", entity_type: "user" };
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...nobody, action: "auth.login_failed", entity_name: "Tom Reyes", details: { during: "login", reason: "temporary_password_expired" } }),
+        ),
+      ),
+    ).toBe("Tom Reyes could not sign in: the temporary password had expired");
+    expect(
+      sentenceText(
+        auditSentence(entry({ ...nobody, action: "user.password_reset", entity_id: "u2", entity_name: "Tom Reyes", details: { via: "command_line" } })),
+      ),
+    ).toBe("Someone at the server's shell made a new temporary password for Tom Reyes");
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...nobody, action: "auth.client_throttled", entity_type: "client", details: { failures: 30, window_minutes: 15 } }),
+        ),
+      ),
+    ).toBe("A client was held after 30 failed sign-ins in 15 minutes");
+  });
+
+  it("says what holds the records to what they were, in words", () => {
+    const system = { actor_email: "", actor_name: "", entity_type: "audit", project_id: null, target_id: null };
+    expect(
+      sentenceText(auditSentence(entry({ ...system, action: "audit.checkpoint", details: { seq: 4, through_id: 120, chain_ok: true } }))),
+    ).toBe("RiftScope verified the audit log up to entry #120 and signed checkpoint 4");
+    expect(
+      sentenceText(auditSentence(entry({ ...system, action: "audit.checkpoint", details: { seq: 5, through_id: 130, chain_ok: false } }))),
+    ).toBe("RiftScope found the audit log changed, and signed that as checkpoint 5");
+    expect(sentenceText(auditSentence(entry({ action: "report.changed", entity_type: "report", target_id: null })))).toBe(
+      "Maya Okafor was refused a report that is no longer the file that was stored · Q4 External Assessment",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "report.manifest", entity_type: "report", target_id: null })))).toBe(
+      "Maya Okafor took the signed manifest of a released report of Q4 External Assessment",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "evidence.changed", entity_type: "finding" })))).toBe(
+      "Maya Okafor opened proof that was changed after it was stored on Patient portal",
+    );
+  });
+
+  it("does not take an account that is gone for the system", () => {
+    // Entries name their actor by id: an erased account has a name to show…
+    const erased = entry({ actor_email: "", actor_name: "Erased account", actor_id: "u9", action: "scan.plan" });
+    expect(auditSentence(erased).who).toBe("Erased account");
+    // …a deleted one has none, and is still a person's doing…
+    const deleted = entry({ actor_email: "", actor_name: "", actor_id: "u9", action: "scan.plan" });
+    expect(auditSentence(deleted).who).toBe("A deleted account");
+    // …and what no account did is RiftScope's.
+    const system = entry({ actor_email: "", actor_name: "", actor_id: null, action: "scan.plan" });
+    expect(auditSentence(system).who).toBe("RiftScope");
+  });
+
+  it("says what was kept for how long, and what a sweep removed, in counts", () => {
+    const set = entry({
+      action: "retention.set",
+      entity_type: "system",
+      entity_id: "retention",
+      project_id: null,
+      target_id: null,
+      details: { from: {}, to: { proof: 90, report: 0, finding: 730, ai_log: 1 } },
+    });
+    expect(sentenceText(auditSentence(set))).toBe(
+      "Maya Okafor set how long data is kept: proof 90 days, reports kept, findings 730 days, AI logs 1 day",
+    );
+    const swept = entry({
+      actor_email: "",
+      actor_name: "",
+      actor_id: null,
+      action: "retention.sweep",
+      entity_type: "project",
+      entity_id: "p1",
+      target_id: null,
+      details: { class: "proof", days: 90, removed: { exchanges: 12, screenshots: 1, attachments: 0 } },
+    });
+    expect(sentenceText(auditSentence(swept))).toBe(
+      "RiftScope removed 12 kept requests and 1 screenshot past the retention period of 90 days from Q4 External Assessment",
+    );
+    const backups = entry({
+      actor_email: "",
+      actor_name: "",
+      actor_id: null,
+      action: "retention.sweep",
+      entity_type: "system",
+      entity_id: "backups",
+      project_id: null,
+      target_id: null,
+      details: { class: "backup", days: 30, removed: { backups: 2 }, names: ["a", "b"] },
+    });
+    expect(sentenceText(auditSentence(backups))).toBe(
+      "RiftScope removed 2 backups past the retention period of 30 days",
+    );
+  });
+
+  it("tells an erasure, a handed-over file and a deleted organization without an address", () => {
+    const erased = entry({
+      action: "user.erase",
+      entity_type: "user",
+      entity_id: "u9",
+      entity_name: "Erased account",
+      details: { account: "3f9a:0123", removed: {}, kept: {} },
+    });
+    expect(sentenceText(auditSentence(erased))).toBe("Maya Okafor erased the personal data of an account");
+    const own = entry({ action: "user.personal_data_export", entity_type: "user", details: { own: true } });
+    expect(sentenceText(auditSentence(own))).toBe("Maya Okafor took the file of what is held about them");
+    const other = entry({
+      action: "user.personal_data_export",
+      entity_type: "user",
+      entity_name: "Priya Raman",
+      details: { own: false },
+    });
+    expect(sentenceText(auditSentence(other))).toBe("Maya Okafor took the file of what is held about Priya Raman");
+    const org = entry({
+      action: "organization.delete",
+      entity_type: "organization",
+      entity_id: "o1",
+      details: { name: "Kestrel Bank", projects: ["A", "B"], erased_accounts_unpinned: 1 },
+    });
+    expect(sentenceText(auditSentence(org))).toBe(
+      "Maya Okafor deleted the organization Kestrel Bank with 2 projects",
+    );
   });
 
   it("falls back to the action's own name for what it has no words for", () => {

@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronRight, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Sun, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, MonitorSmartphone, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Sun, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -23,9 +23,11 @@ import {
 import { ChangePasswordDialog } from "@/features/account/ChangePasswordDialog";
 import { usePendingApprovals } from "@/features/approvals/usePendingApprovals";
 import { useAuth } from "@/features/auth/useAuth";
+import { SecondFactorSuggestion } from "@/features/account/SecondFactorSuggestion";
 import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { downloadFrom } from "@/lib/download";
 import { ADMIN_ENTRY, ADMIN_NAV, GROUPS, NAV, START_ACTIONS, adminNavFor, canSee, navFor, type NavItem } from "@/lib/nav";
 import { ROLE_LABEL, UNRESOLVED_STATUSES, scanLabel } from "@/lib/labels";
 import { recentKindOf, rememberRecent } from "@/lib/recent";
@@ -135,6 +137,7 @@ function useBreadcrumbs(pathname: string): Crumb[] {
   // Account pages are reached from the account menu, not the sidebar.
   if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
   if (pathname === "/account/second-factor") return [{ label: "Account" }, { label: "Second factor" }];
+  if (pathname === "/account/sessions") return [{ label: "Account" }, { label: "Sessions" }];
   if (pathname === "/gallery") return [{ label: "About RiftScope", to: "/about" }, { label: "Design system" }];
   if (pathname === "/about") return [{ label: "About RiftScope" }];
   const current = navFor(pathname);
@@ -509,6 +512,12 @@ export function AppShell() {
                     <ShieldCheck /> Second factor
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onSelect={() => navigate("/account/sessions")}>
+                  <MonitorSmartphone /> Sessions
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => downloadFrom("/api/auth/personal-data")}>
+                  <Download /> What is held about me
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
                   <Keyboard /> Keyboard shortcuts
                 </DropdownMenuItem>
@@ -522,6 +531,7 @@ export function AppShell() {
             </DropdownMenu>
           </header>
           <LicenseBanner />
+          <SecondFactorSuggestion />
           <main ref={mainRef} id="main" className="relative min-h-0 flex-1 overflow-y-auto">
             {/* Keyed by path: each page enters fresh (and starts at the top, below). */}
             <div key={location.pathname} className="animate-[rs-page-in_var(--dur-page)_var(--ease-out)]">

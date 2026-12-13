@@ -1,0 +1,63 @@
+{
+ "id": "owasp_masvs",
+ "version": "2.1",
+ "kind": "controls",
+ "standard": "OWASP MASVS 2.1",
+ "standard_id": "OWASP MASVS 2.1",
+ "short": "MASVS",
+ "source": "https://mas.owasp.org/MASVS/",
+ "retrieved": "2026-11-13",
+ "note": "Identifiers and the weaknesses each control covers were checked in November 2026 against OWASP's own published files (MASVS and MASWE).",
+ "titles": "the publisher's control statements, shortened",
+ "applies_to": "mobile",
+ "controls": {
+  "MASVS-STORAGE-1": {
+   "en": "The app securely stores sensitive data",
+   "id": "Aplikasi menyimpan data sensitif dengan aman"
+  },
+  "MASVS-STORAGE-2": {
+   "en": "The app prevents leakage of sensitive data",
+   "id": "Aplikasi mencegah kebocoran data sensitif"
+  },
+  "MASVS-CRYPTO-1": {
+   "en": "The app uses current, strong cryptography as best practice directs",
+   "id": "Aplikasi memakai kriptografi yang kuat dan mutakhir sesuai praktik terbaik"
+  },
+  "MASVS-CRYPTO-2": {
+   "en": "The app manages keys according to best practice",
+   "id": "Aplikasi mengelola kunci sesuai praktik terbaik"
+  },
+  "MASVS-AUTH-1": {
+   "en": "The app uses secure authentication and authorization protocols",
+   "id": "Aplikasi memakai protokol autentikasi dan otorisasi yang aman"
+  },
+  "MASVS-NETWORK-1": {
+   "en": "The app secures all network traffic",
+   "id": "Aplikasi mengamankan seluruh lalu lintas jaringan"
+  },
+  "MASVS-PLATFORM-1": {
+   "en": "The app uses IPC mechanisms securely",
+   "id": "Aplikasi memakai mekanisme IPC dengan aman"
+  },
+  "MASVS-PLATFORM-2": {
+   "en": "The app uses WebViews securely",
+   "id": "Aplikasi memakai WebView dengan aman"
+  },
+  "MASVS-CODE-3": {
+   "en": "The app only uses software components without known vulnerabilities",
+   "id": "Aplikasi hanya memakai komponen perangkat lunak tanpa kerentanan yang diketahui"
+  },
+  "MASVS-CODE-4": {
+   "en": "The app validates and sanitizes all untrusted inputs",
+   "id": "Aplikasi memvalidasi dan membersihkan semua masukan yang tidak tepercaya"
+  },
+  "MASVS-RESILIENCE-4": {
+   "en": "The app implements anti-dynamic analysis techniques",
+   "id": "Aplikasi menerapkan teknik anti-analisis dinamis"
+  },
+  "MASVS-PRIVACY-1": {
+   "en": "The app minimizes access to sensitive data and resources",
+   "id": "Aplikasi meminimalkan akses ke data dan sumber daya sensitif"
+  }
+ }
+}

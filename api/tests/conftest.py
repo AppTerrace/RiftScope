@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Iterator
 
@@ -21,6 +22,16 @@ os.environ.setdefault("RS_AI_LEVEL", "full")
 # crawl. That an installation's Full scan crawls, and a Quick scan does not,
 # is tested by setting it (tests/test_scan_defaults.py).
 os.environ.setdefault("RS_SCAN_FULL_CRAWLS", "false")
+# The targets of these tests are servers the tests start on this machine's
+# loopback address: the lab the "none" of this setting is for. That an
+# installation denies its own addresses unless told otherwise is tested by
+# setting it (tests/test_own_networks.py).
+os.environ.setdefault("RS_SCAN_DENIED_NETWORKS", "none")
+# The tests put programs in the engines' places, many of which answer without
+# a network at all and are checked by the command they were started with. The
+# engine hold wraps that command, so it is off here and switched on by the
+# tests of the hold itself (tests/test_engine_hold.py).
+os.environ.setdefault("RS_ENGINE_HOLD", "off")
 
 import pytest
 from alembic.config import Config
@@ -60,7 +71,8 @@ def _database() -> Iterator[None]:
 
 
 _ALL_TABLES = (
-    "verification_attempts, targets, projects, documents, audit_log, organizations, users, "
+    "verification_attempts, targets, projects, authorizations, documents, audit_log, "
+    "organizations, users, "
     # Hang off nothing: an executor's heartbeat outlives the scans it ran, and
     # a revocation is kept whether or not the release was installed.
     "scan_executors, definition_revocations, "
@@ -90,10 +102,19 @@ def _clean() -> Iterator[None]:
     from app.design import reader as design_reader
 
     design_reader.wait_idle(30)
+    # A test that ran the worker's own main() in this process went through its
+    # shutdown, which tells the reader to begin nothing more. That holds for a
+    # process that is ending, not for the tests that come after it.
+    design_reader._stopping.clear()
     from app.offline import agent
 
     agent.wait_idle(30)
     dispatch._ON_DONE.clear()
+    # Failed sign-ins are counted by client in this process, and every test
+    # is the same client.
+    from app import sign_in_throttle
+
+    sign_in_throttle.failures.reset()
     # What a test about shutdown, lost executors or the dead-man's switch set
     # in this process must not reach the next test.
     from app.scanning import monitor, runner
@@ -105,10 +126,38 @@ def _clean() -> Iterator[None]:
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
         # to reset state between tests.
+        # (And so are authorization records, which go with the documents.)
         db.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
-        db.execute(text(f"TRUNCATE {_ALL_TABLES} RESTART IDENTITY CASCADE"))
+        db.execute(text("ALTER TABLE authorizations DISABLE TRIGGER USER"))
+        db.execute(text("ALTER TABLE audit_checkpoints DISABLE TRIGGER USER"))
+        db.execute(text(f"TRUNCATE {_ALL_TABLES}, audit_checkpoints RESTART IDENTITY CASCADE"))
+        db.execute(text("ALTER TABLE audit_checkpoints ENABLE TRIGGER USER"))
+        db.execute(text("ALTER TABLE authorizations ENABLE TRIGGER USER"))
         db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
         db.commit()
+
+
+@pytest.fixture(autouse=True)
+def _exports_follow_their_schema(monkeypatch) -> None:
+    """Every JSON export a test writes is held to the schema it names
+    (tests/export_check.py): the schema is a promise to whoever reads the
+    export with a program, and the suite is where it is kept."""
+    from app.reporting import machine
+    from tests import export_check
+
+    def held(make):
+        def made(*args, **kwargs):
+            body = make(*args, **kwargs)
+            found = export_check.problems(body)
+            assert not found, "the JSON export does not follow its schema:\n" + "\n".join(
+                found[:12]
+            )
+            return body
+
+        return made
+
+    monkeypatch.setattr(machine, "json_bytes", held(machine.json_bytes))
+    monkeypatch.setattr(machine, "delta_json_bytes", held(machine.delta_json_bytes))
 
 
 @pytest.fixture(autouse=True)
@@ -155,9 +204,78 @@ def staging_dir(tmp_path_factory, monkeypatch):
     return root
 
 
+def _records_follow(session: Session) -> None:
+    """Keep the authorization records of projects a test writes straight to
+    the database.
+
+    A test that sets ``project.allow_private_ips = True`` or adds a ``Target``
+    with this session is using a shorthand for what a person does through the
+    API: an activation, or an amendment with its document. The gate asks the
+    record (app/authorization.py), so the record a real installation would
+    hold is written here, when this session commits. Only this session gets
+    that help. What a test sends through ``client`` runs in the application's
+    own sessions and is held to the record as in production, and the tests of
+    the record itself (tests/test_authorization.py) go through the API.
+    """
+    from sqlalchemy import event, select
+
+    from app import authorization
+
+    @event.listens_for(session, "before_commit")
+    def _write(sess: Session) -> None:
+        sess.flush()
+        projects = sess.scalars(
+            select(Project).where(
+                Project.status == ProjectStatus.ACTIVE,
+                Project.is_sample.is_(False),
+                Project.roe_document_id.is_not(None),
+            )
+        ).all()
+        for project in projects:
+            record = project.authorization
+            scope = authorization.scope_of(sess, project)
+            # The sign-in hosts of logins written straight to the database.
+            signs_in = sorted(
+                set(record.sign_in_hosts or [] if record is not None else [])
+                | set(authorization.sign_in_hosts_of(sess, project))
+            )
+            if (
+                record is not None
+                and record.scope == scope
+                and list(record.sign_in_hosts or []) == signs_in
+                and not authorization.exceeded(project, record)
+            ):
+                continue
+            document = sess.get(Document, project.roe_document_id)
+            window = (
+                (project.window_start, project.window_end)
+                if record is None
+                else (
+                    min(record.window_start, project.window_start),
+                    max(record.window_end, project.window_end),
+                )
+            )
+            switched_on = {k: True for k, v in authorization.techniques_of(project).items() if v}
+            authorization.issue(
+                sess,
+                project,
+                None,
+                origin=authorization.ACTIVATION if record is None else authorization.AMENDMENT,
+                document=document,
+                terms=authorization.Terms(
+                    note="written by the test fixtures",
+                    techniques=switched_on,
+                    sign_in_hosts=signs_in,
+                ),
+                scope=scope,
+                window=window,
+            )
+
+
 @pytest.fixture
 def db() -> Iterator[Session]:
     with get_sessionmaker()() as s:
+        _records_follow(s)
         yield s
 
 
@@ -225,7 +343,12 @@ def make_project(db: Session, org: Organization, make_user):
         with_roe: bool = False,
         window_start: datetime | None = None,
         window_end: datetime | None = None,
+        permits: tuple[str, ...] = (),
     ) -> Project:
+        """``permits``: techniques the active project's authorization record
+        permits beyond what the project has switched on (the names of
+        ``app.authorization.TECHNIQUES``): what its signed document allows
+        and the team has not yet turned on."""
         creator = db.query(__import__("app.models", fromlist=["User"]).User).first() or make_user(
             Role.LEAD, email="creator@example.test"
         )
@@ -244,7 +367,7 @@ def make_project(db: Session, org: Organization, make_user):
                 filename="roe.pdf",
                 content_type="application/pdf",
                 size=3,
-                sha256="x" * 64,
+                sha256=hashlib.sha256(b"roe").hexdigest(),
                 data=b"roe",
                 uploaded_by=creator.id,
             )
@@ -255,9 +378,76 @@ def make_project(db: Session, org: Organization, make_user):
             eng.roe_signed_on = now.date()
         db.add(eng)
         db.commit()
+        if permits and eng.authorization is not None:
+            from app import authorization
+
+            authorization.issue(
+                db,
+                eng,
+                None,
+                origin=authorization.AMENDMENT,
+                document=doc,
+                terms=authorization.Terms(
+                    note="written by the test fixtures", techniques=dict.fromkeys(permits, True)
+                ),
+            )
+            db.commit()
         return eng
 
     return _make
+
+
+@pytest.fixture
+def permit(db: Session):
+    """Record that a project's authorization permits techniques (their names
+    in ``authorization.TECHNIQUES``): what a person does with an amendment and
+    its document, before the switch can be turned on through the API. It
+    turns nothing on."""
+
+    def _permit(project: Project, *techniques: str) -> None:
+        from app import authorization
+
+        assert project.authorization is not None, "an active project has a record"
+        authorization.issue(
+            db,
+            project,
+            None,
+            origin=authorization.AMENDMENT,
+            document=db.get(Document, project.roe_document_id),
+            terms=authorization.Terms(
+                note="written by the test fixtures", techniques=dict.fromkeys(techniques, True)
+            ),
+        )
+        db.commit()
+
+    return _permit
+
+
+@pytest.fixture
+def name_sign_in_hosts(db: Session):
+    """Name hosts as sign-in hosts in a project's authorization on record:
+    what a person does with an amendment and its document, before a login
+    that signs in there can be saved through the API."""
+
+    def _name(project: Project, *hosts: str) -> None:
+        from app import authorization
+
+        record = project.authorization
+        assert record is not None, "an active project has a record"
+        authorization.issue(
+            db,
+            project,
+            None,
+            origin=authorization.AMENDMENT,
+            document=db.get(Document, project.roe_document_id),
+            terms=authorization.Terms(
+                note="written by the test fixtures",
+                sign_in_hosts=[*(record.sign_in_hosts or []), *hosts],
+            ),
+        )
+        db.commit()
+
+    return _name
 
 
 @pytest.fixture

@@ -189,6 +189,7 @@ def check_view(renderer: Renderer, page_url: str, route: str, param: str) -> Ite
                 "and add a content security policy that refuses inline script."
             ),
             test_class=TestClass.INPUT_REFLECTION.value,
+            check="input_reflection.dom_xss",
         )
         finding.screenshot = getattr(renderer, "last_shot", None)
         yield finding
@@ -237,6 +238,7 @@ def check(renderer: Renderer, page_url: str, params: list[str]) -> Iterator[RawF
                     "policy that refuses inline script."
                 ),
                 test_class=TestClass.INPUT_REFLECTION.value,
+                check="input_reflection.dom_xss",
             )
             finding.screenshot = getattr(renderer, "last_shot", None)
             yield finding

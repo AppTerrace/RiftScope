@@ -59,17 +59,18 @@ import urllib.request
 import warnings
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.config import get_settings
 from app.enums import TargetAuthKind
 from app.logquiet import quiet_http_libraries
-from app.scanning import exchanges
+from app.scanning import exchanges, tls_groups
 from app.scanning import signing as request_signing
+from app.scanning import ssh_algorithms as ssh_read
 from app.scanning.actions import action_word
 from app.scanning.auth import (
     MIN_CAPTURED_SECRET_LENGTH,
@@ -81,6 +82,9 @@ from app.scanning.auth import (
 )
 from app.scanning.client_cert import ClientCertificate
 from app.scanning.exchanges import Exchange
+from app.scanning.impact import WRITES, Declared, Impact
+from app.scanning.impact import of as declared_for
+from app.scanning.impact import tally as tally_impact
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
@@ -143,8 +147,19 @@ class EgressDenied(Exception):
         super().__init__(f"Egress denied for {url}: {'; '.join(reasons)}")
 
 
+def _sent_at(elapsed_ms: int) -> datetime:
+    """When a request that was just answered was sent, by this machine's
+    clock: now, less the time the answer took."""
+    return datetime.now(UTC) - timedelta(milliseconds=max(0, int(elapsed_ms)))
+
+
 class NonDestructiveViolation(Exception):
     pass
+
+
+class ImpactRefused(NonDestructiveViolation):
+    """A request under an impact class the scan's approved plan does not
+    carry (app/scanning/impact.py)."""
 
 
 class ScanHalted(Exception):
@@ -349,6 +364,9 @@ class RequestRecord:
     # kept, and the same request was sent once more (the next record). This
     # one is then not a request that looked at nothing.
     asked_again: bool = False
+    # The impact class it was sent or refused under (app/scanning/impact.py):
+    # "" where nothing named the check that sent it.
+    impact: str = ""
 
     @property
     def got_answer(self) -> bool:
@@ -450,6 +468,132 @@ class TcpProbe:
 # Production opens the connection itself; tests inject a stand-in.
 TcpSender = Callable[[str, int, float, float], tuple[str, bytes]]
 
+# ── A service asked something (``tcp_dialogue``, ``udp_query``, ``icmp_sweep``) ──
+# How long one conversation with a TCP service may take in all, and how long
+# one read of it waits: a greeting and its answer, or one sign-in.
+TCP_DIALOGUE_TIMEOUT = 8.0
+TCP_READ_WAIT = 2.0
+TCP_DIALOGUE_BYTES = 4096
+# What one UDP query showed.
+UDP_ANSWERED = "answered"  # a datagram came back
+UDP_CLOSED = "closed"  # the host said the port is not served (ICMP port unreachable)
+UDP_SILENT = "silent"  # nothing came back: no service, a filter, or one that ignores this query
+UDP_REFUSED = "refused"  # the egress policy refused it: nothing was sent
+UDP_WAIT = 2.0
+UDP_REPLY_BYTES = 2048
+# What an ICMP echo showed.
+ICMP_ANSWERED = "answered"
+ICMP_SILENT = "silent"
+ICMP_REFUSED = "refused"
+ICMP_WAIT = 2.0
+
+
+@dataclass
+class UdpProbe:
+    """One UDP port of one host, as one query found it."""
+
+    host: str
+    port: int
+    state: str
+    reply: bytes = b""
+    address: str = ""
+    detail: str = ""
+
+
+@dataclass
+class Dialogue:
+    """One conversation with a TCP service: how the connection ended up
+    (``TCP_OPEN``: it was accepted and the conversation ran), what the
+    conversation returned, and why not where it did not run."""
+
+    host: str
+    port: int
+    state: str
+    result: Any = None
+    detail: str = ""
+
+
+class Wire:
+    """An accepted TCP connection, for the length of one conversation: what
+    is sent and read is held to one deadline, and a read that gets nothing
+    in its time returns nothing instead of raising."""
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+        self.sent = 0
+
+    def _left(self, wait: float) -> float:
+        return max(0.05, min(wait, self._deadline - time.monotonic()))
+
+    def send(self, data: bytes) -> bool:
+        try:
+            self._sock.settimeout(self._left(TCP_READ_WAIT))
+            self._sock.sendall(data)
+        except OSError:
+            return False
+        self.sent += len(data)
+        return True
+
+    def read(self, wait: float = TCP_READ_WAIT, limit: int = TCP_DIALOGUE_BYTES) -> bytes:
+        """What the service says next, waiting ``wait`` at most: b"" for
+        silence, and for a connection the service closed."""
+        if time.monotonic() >= self._deadline:
+            return b""
+        try:
+            self._sock.settimeout(self._left(wait))
+            return self._sock.recv(limit)
+        except OSError:
+            return b""
+
+    def read_until(
+        self, done: Callable[[bytes], bool], wait: float = TCP_READ_WAIT, limit: int = 65536
+    ) -> bytes:
+        """Read until ``done`` says the answer is whole, the service falls
+        silent or closes, or ``limit`` bytes are read."""
+        got = b""
+        while len(got) < limit and not done(got):
+            more = self.read(wait)
+            if not more:
+                break
+            got += more
+        return got
+
+
+def icmp_socket() -> tuple[socket.socket | None, bool, str]:
+    """A socket an ICMP echo can be sent from, as (socket, whether it is a
+    raw one, why there is none). The kernel's unprivileged echo socket is
+    asked for first (``net.ipv4.ping_group_range``), then a raw socket, which
+    takes a privilege (CAP_NET_RAW) the scanner does not usually run with."""
+    why = ""
+    for kind, raw in ((socket.SOCK_DGRAM, False), (socket.SOCK_RAW, True)):
+        try:
+            sock = socket.socket(socket.AF_INET, kind, socket.IPPROTO_ICMP)
+        except OSError as e:
+            why = why or str(e)
+            continue
+        sock.setblocking(False)
+        return sock, raw, ""
+    return None, False, why or "no ICMP socket"
+
+
+def _icmp_checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\x00"
+    total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2))
+    total = (total >> 16) + (total & 0xFFFF)
+    total += total >> 16
+    return ~total & 0xFFFF
+
+
+def icmp_echo_request(ident: int, seq: int) -> bytes:
+    """An ICMP echo request (RFC 792): type 8, code 0, with sixteen bytes of
+    data that say what sent it."""
+    body = b"riftscope-echo.."
+    head = bytes([8, 0, 0, 0]) + ident.to_bytes(2, "big") + seq.to_bytes(2, "big")
+    check = _icmp_checksum(head + body)
+    return head[:2] + check.to_bytes(2, "big") + head[4:] + body
+
 
 @dataclass
 class _Flight:
@@ -473,6 +617,21 @@ Sender = Callable[
 # (host, port, vetted ips, timeout, verify, version) -> TlsHandshake. Production
 # uses :func:`pinned_tls_handshake`; tests inject a fake.
 TlsSender = Callable[[str, int, list[str], float, bool, str | None], TlsHandshake]
+# (host, port, vetted ips, timeout, groups, server name) -> GroupAnswer.
+# Production uses :func:`app.scanning.tls_groups.ask`; tests inject a fake.
+TlsGroupSender = Callable[
+    [str, int, Sequence[str], float, Sequence[int], str | None], tls_groups.GroupAnswer
+]
+# The request log's name for a ClientHello that asks which group a server picks.
+TLS_GROUPS = "TLS-GROUPS"
+# (vetted address, port, connect timeout, wait, whether the scanner's
+# identification line may be sent) -> Offer. Production uses
+# :func:`app.scanning.ssh_algorithms.ask`; tests inject a fake.
+SshSender = Callable[[str, int, float, float, bool], ssh_read.Offer]
+# The request log's name for the read of an SSH server's algorithm lists, and
+# how long a server has to send them.
+SSH_READ = "SSH"
+SSH_WAIT = 5.0
 
 
 def _is_ip_literal(host: str) -> bool:
@@ -1346,6 +1505,47 @@ def path_is_excluded(url: str, prefixes: tuple[str, ...]) -> str | None:
     return None
 
 
+OUTSIDE_FUNCTIONS = "Focus scan: the address is not one of the functions this scan was approved for"
+
+
+@functools.cache
+def _function_pattern(template: str) -> re.Pattern[str]:
+    """One approved function's path as a pattern: a ``{placeholder}`` stands
+    for one segment that is not empty; everything else is as written. A
+    trailing slash makes no difference."""
+    parts = []
+    for segment in template.strip().split("?", 1)[0].strip("/").split("/"):
+        if "{" in segment or "}" in segment:
+            # A placeholder with text around it (``{id}.json``) still fills
+            # one segment and no more.
+            literal = re.split(r"\{[^{}/]*\}", segment)
+            parts.append("[^/]+".join(re.escape(piece) for piece in literal))
+        else:
+            parts.append(re.escape(segment))
+    return re.compile("/" + "/".join(parts) + "/?", re.IGNORECASE)
+
+
+def path_outside_functions(url: str, templates: tuple[str, ...]) -> bool:
+    """Whether ``url``'s path is none of the approved functions' paths
+    (``templates``, as a specification writes them). The path has to be one
+    of them as written **and** with what is literally in it resolved (``.``
+    and ``..`` segments, repeated slashes, ``;parameters``, a backslash): an
+    address that leaves a function that way is outside.
+
+    What fills a ``{placeholder}`` is the function's own input, whatever it
+    holds — an attack class the plan lists puts its payload there, an
+    encoded slash or encoded dots included — as long as it is one segment
+    of the address as written. The paths a person excluded are held
+    separately and more strictly, percent-decoded (:func:`path_is_excluded`).
+    With no templates nothing is outside."""
+    if not templates:
+        return False
+    raw = urlsplit(url).path or "/"
+    forms = {raw, _path_as_served(raw)}
+    patterns = [_function_pattern(t) for t in templates]
+    return not all(any(p.fullmatch(form) for p in patterns) for form in forms)
+
+
 def _merge_headers(*layers: dict[str, str] | None) -> dict[str, str]:
     """Combine header sets; a later layer wins, whatever the name's letter case
     (``x-api-key`` and ``X-API-Key`` are one header on the wire)."""
@@ -1410,11 +1610,14 @@ class ScopedHttpClient:
         user_agent: str = DEFAULT_USER_AGENT,
         max_requests: int = 0,
         excluded_paths: tuple[str, ...] = (),
+        only_paths: tuple[str, ...] = (),
         extra_headers: dict[str, str] | None = None,
         verify_tls: bool = True,
         tls_sender: TlsSender | None = None,
         keep_connections: bool = False,
         tcp_sender: TcpSender | None = None,
+        tls_group_sender: TlsGroupSender | None = None,
+        ssh_sender: SshSender | None = None,
         max_seconds: float = 0,
         unanswered_in_a_row: int = UNANSWERED_IN_A_ROW,
         clock: Callable[[], float] = time.monotonic,
@@ -1456,6 +1659,13 @@ class ScopedHttpClient:
         # sent on every request (a probe's own headers, then the credentials,
         # win), and whether its certificate is verified.
         self.excluded_paths = tuple(excluded_paths)
+        # A Focus scan that stays on its functions: the paths of the functions
+        # a person approved, as their specification writes them. A request of
+        # the scan's own to any other path is refused here, whatever asked
+        # for it. Signing the scan's accounts in and out is not held to them:
+        # a sign-in page is not a function, and a scan signs in or does not
+        # run. Empty: every path in scope may be asked.
+        self.only_paths = tuple(only_paths)
         self.extra_headers = dict(extra_headers or {})
         self.verify_tls = verify_tls
         # Whether a request may go through an outbound proxy the environment
@@ -1467,6 +1677,22 @@ class ScopedHttpClient:
         # Words this target's settings add to those that mark a link as doing
         # something when it is asked for (app/scanning/actions.py).
         self.action_words = frozenset(action_words)
+        # What is sending now, as the request log names it, and what it
+        # declared (app/scanning/impact.py). None: nothing named it (a client
+        # no run drives), and the context alone decides what may be sent.
+        self.sending = ""
+        self._declared: Declared | None = None
+        # Who says what a name declared: the table as it stands, or — set by
+        # the run — the table as it stands in the run's plan.
+        self.declares: Callable[[str], Declared] = declared_for
+        # The impact classes the run's approved plan carries. None: not
+        # restricted (a client built by hand); the runner always sets it.
+        self.carries: frozenset[Impact] | None = None
+        # Set while the sign-in machinery sends: its requests are a class of
+        # their own, whatever check was at work when a session had to be made.
+        self._impact_now: Impact | None = None
+        # What was sent, counted by label and class: {label: {class: n}}.
+        self.sent_by: dict[str, dict[str, int]] = {}
         # The addresses a POST may be sent to without the destructive
         # authorization: the functions a person marked as only reading
         # (patterns of whole paths; set by the run from its plan). Empty: none.
@@ -1475,6 +1701,10 @@ class ScopedHttpClient:
         self.tls_sender = tls_sender
         # None = the built-in connection attempt, to the vetted address.
         self.tcp_sender = tcp_sender
+        # None = the built-in ClientHello, to the vetted address.
+        self.tls_group_sender = tls_group_sender
+        # None = the built-in read of an SSH opening, at the vetted address.
+        self.ssh_sender = ssh_sender
         # TCP connection attempts made by sweeps. They have a bound of their
         # own (hosts times ports, in the plan) and are not counted against
         # ``max_requests``, which is about requests.
@@ -1738,9 +1968,89 @@ class ScopedHttpClient:
     def _record(self, rec: RequestRecord) -> None:
         if self._sending_as and not rec.who:
             rec.who = self._sending_as
+        if not rec.impact and self._declared is not None:
+            rec.impact = self._class_of(rec.method, rec.url).value
+        if rec.impact and rec.allowed:
+            tally_impact(self.sent_by, self.sending, rec.impact)
         self.records.append(rec)
         if self.on_record is not None:
             self.on_record(rec)
+
+    # ── impact classes (app/scanning/impact.py) ──────────────────────────────
+
+    def now_sending(self, label: str) -> None:
+        """What sends from here on, as the request log names it: its
+        declaration decides what it may send, and its requests are counted
+        under it. A name nothing declared is held to reading."""
+        self.sending = str(label)
+        self._declared = self.declares(str(label))
+
+    def may_write(self) -> bool:
+        """Whether what is sending now may send a request that changes state:
+        the scan holds both keys of the destructive authorization, and what
+        is sending declared that it writes in such a scan. A client nothing
+        named a check to is decided by the context alone."""
+        if not self.ctx.allow_destructive:
+            return False
+        if self._declared is None:
+            return True
+        if self._declared.in_scan(True) not in WRITES:
+            return False
+        return self.carries is None or bool(self.carries & WRITES)
+
+    def _class_of(self, method: str, url: str) -> Impact:
+        """The impact class of one request of what is sending now: its
+        declared class — or, for a request that writes (by its method, or a
+        link named for an action) from something whose own class is lower,
+        the class it declared for a scan that holds both keys. A request of
+        the sign-in machinery is ``signs_in`` whatever was at work."""
+        if self._impact_now is not None:
+            return self._impact_now
+        declared = self._declared or self.declares("")
+        own = declared.impact
+        if own in WRITES:
+            return own
+        writes = method.upper() in DESTRUCTIVE_METHODS and not (
+            method.upper() == "POST" and self.marked_reads_only(url)
+        )
+        if not writes:
+            try:
+                writes = action_word(url, self.action_words) is not None
+            except ValueError:
+                writes = False
+        if not writes:
+            return own
+        risen = declared.in_scan(True)
+        return risen if risen in WRITES else Impact.CHANGES_STATE
+
+    def _carried(self, method: str, url: str) -> None:
+        """Refuse a request under a class the run's plan does not carry.
+        Nothing is asked of a client no run drives."""
+        if self._declared is None or self.carries is None:
+            return
+        impact = self._class_of(method, url)
+        if impact in self.carries:
+            return
+        why = f"impact class not carried by this scan's plan: {impact.value}"
+        self._record(
+            RequestRecord(self._scrub(url), method, False, None, [why], impact=impact.value)
+        )
+        raise ImpactRefused(f"{method} {self._scrub(url)}: {why}")
+
+    @contextlib.contextmanager
+    def _signing_in(self) -> Iterator[None]:
+        """While the sign-in machinery sends: its requests are ``signs_in``."""
+        was = self._impact_now
+        self._impact_now = Impact.SIGNS_IN
+        try:
+            yield
+        finally:
+            self._impact_now = was
+
+    def count_sent(self, label: str, impact: Impact | str) -> None:
+        """One request something else sent for this run (an engine, through
+        the scope proxy), counted with the client's own."""
+        tally_impact(self.sent_by, label, impact)
 
     @property
     def request_count(self) -> int:
@@ -1855,7 +2165,9 @@ class ScopedHttpClient:
         if skip is not None and skip != "logout link":
             self._record(RequestRecord(self._scrub(url), "GET", False, None, [skip], who=label))
             raise EgressDenied(url, [skip])
-        return self._dispatch("GET", url, None, MAX_BODY_BYTES, None, False, session)
+        # Ending a session opened to be ended is signing an account out.
+        with self._signing_in():
+            return self._dispatch("GET", url, None, MAX_BODY_BYTES, None, False, session)
 
     def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
@@ -1921,8 +2233,9 @@ class ScopedHttpClient:
                 url, [f"{skip}: not requested without the destructive authorization"]
             )
         # A state-changing method is allowed only for an explicitly authorized
-        # destructive scan; everything else stays non-destructive by default.
-        authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
+        # destructive scan, and there only to what declared that it writes
+        # (app/scanning/impact.py); everything else stays non-destructive.
+        authorized_destructive = method in DESTRUCTIVE_METHODS and self.may_write()
         # …or, for a POST alone, to a function a person marked as one that
         # only reads (a search sent by POST): their word, given one function
         # at a time in the Function Catalog, and nobody else's.
@@ -1932,10 +2245,16 @@ class ScopedHttpClient:
             and not (method == "POST" and self.marked_reads_only(url))
         ):
             raise NonDestructiveViolation(
-                f"{method} is not allowed — RiftScope is non-destructive by default"
+                f"{method} is not allowed — "
+                + (
+                    f"{self.sending} declared that it sends nothing that changes state"
+                    if self.ctx.allow_destructive and method in DESTRUCTIVE_METHODS
+                    else "RiftScope is non-destructive by default"
+                )
             )
         if body is not None and method not in DESTRUCTIVE_METHODS:
             raise NonDestructiveViolation(f"{method} with a body is not a request a scan sends")
+        self._carried(method, url)
         resp = self._dispatch(method, url, headers, max_body, body, anonymous, session)
         auth = self.auth
         if (
@@ -1971,6 +2290,18 @@ class ScopedHttpClient:
             self._not_followed_up = True
             return resp
         seen_at = self.request_count
+        if (body is not None or method in DESTRUCTIVE_METHODS) and self._check_passes(auth):
+            # This request is not sent again (see below), so a fresh login
+            # could not show that its path answers this way to everyone. The
+            # target's logged-in check can, and it passes with the session as
+            # it stands: the session was not lost. The answer is this
+            # request's own — a token the request itself carried was turned
+            # away, a sign-in form refused what a test typed into it. Nobody
+            # is signed in again for it, and the path is not followed up
+            # again; the session is still watched by every other path and by
+            # the check itself.
+            self._logged_out_anyway.add(urlsplit(url).path)
+            return resp
         # A token that can be renewed is renewed first: one request, where a
         # whole sign-in is several — and for pasted credentials the only way
         # there is.
@@ -2027,6 +2358,24 @@ class ScopedHttpClient:
             self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
             self._lost_at = None
         return resp
+
+    def _check_passes(self, auth: AuthSession) -> bool:
+        """Whether the target's logged-in check passes with the session as it
+        stands. False where the target has no check, where the check fails,
+        and where it was not asked or not answered — which says nothing of
+        the session, and leaves what was known of it as it was."""
+        if not auth.spec.logged_in_url:
+            return False
+        was = auth.verified
+        try:
+            auth._verify(self._login_send)
+        except AuthError:
+            return False
+        except (EgressDenied, RequestFailed):
+            auth.verified = was
+            return False
+        self._session_checked_at = self.request_count
+        return True
 
     def _session_back(self) -> None:
         """The session stands again: what was lost is a stretch, not the end."""
@@ -2251,7 +2600,7 @@ class ScopedHttpClient:
             return "excluded path"
         if self.auth is not None and self.auth.should_skip(url):
             return "logout link"
-        if not self.ctx.allow_destructive:
+        if not self.may_write():
             # A scan asks with GET and takes GET for reading. A link named for
             # what it does (/cart/add, ?delete=1) is not read by asking.
             try:
@@ -2356,6 +2705,7 @@ class ScopedHttpClient:
             who=who,
             seq=self.exchange_seq,
             scrub=scrub if renewed is not sent_with else sent_with,
+            sent_at=_sent_at(elapsed),
         )
         self.exchanges.append(exchange)
         return ScopedResponse(
@@ -2379,9 +2729,10 @@ class ScopedHttpClient:
         # header must reach the login page); what the login itself sets wins.
         ctx = self._refresh_context(url)
         extra = self.extra_headers if ctx is None else {}
-        status, resp_headers, text, _elapsed, _ips = self._egress_send(
-            method.upper(), url, _merge_headers(extra, headers) or None, body, ctx=ctx
-        )
+        with self._signing_in():
+            status, resp_headers, text, _elapsed, _ips = self._egress_send(
+                method.upper(), url, _merge_headers(extra, headers) or None, body, ctx=ctx
+            )
         return status, resp_headers, text
 
     def _refresh_context(self, url: str) -> EgressContext | None:
@@ -2396,7 +2747,7 @@ class ScopedHttpClient:
         if session is None or host in self.ctx.allowed_hosts:
             return None
         spec = session.spec
-        hosts = frozenset(spec.sign_in_hosts)
+        hosts = self._recorded(frozenset(spec.sign_in_hosts))
         if (
             not spec.refresh_url
             or url != spec.refresh_url
@@ -2408,10 +2759,21 @@ class ScopedHttpClient:
 
     # ── a login the scan's browser signs in to ───────────────────────────────
 
+    def _recorded(self, sign_in_hosts: frozenset[str]) -> frozenset[str]:
+        """``sign_in_hosts`` less the ones the project's authorization on
+        record does not name. The gate refuses a target whose login names
+        such a host before a scan starts; this is the same rule where the
+        request is made, for whatever reached here another way."""
+        permitted = self.ctx.sign_in_permitted
+        if permitted is None:
+            return sign_in_hosts
+        return frozenset(h for h in sign_in_hosts if h.lower().partition(":")[0] in permitted)
+
     def login_context(self, sign_in_hosts: frozenset[str]) -> EgressContext:
         """The scan's scope with the hosts a browser login may also reach
         while it signs in (single sign-on): named in the login's settings by
         whoever set it up, and nothing else's to use."""
+        sign_in_hosts = self._recorded(sign_in_hosts)
         if not sign_in_hosts:
             return self.ctx
         names, served_on = sign_in_places(sign_in_hosts)
@@ -2438,8 +2800,12 @@ class ScopedHttpClient:
         host = normalize_host(urlsplit(url).hostname or "")
         own = host in self.ctx.allowed_hosts
         logged = self._scrub(url.split("?", 1)[0].split("#", 1)[0])
-        if not own and host not in sign_in_places(sign_in_hosts)[0]:
-            reason = "not the target, and not a sign-in host of its login"
+        if not own and host not in sign_in_places(self._recorded(sign_in_hosts))[0]:
+            reason = (
+                "a sign-in host the project's authorization on record does not name"
+                if host in sign_in_places(sign_in_hosts)[0]
+                else "not the target, and not a sign-in host of its login"
+            )
             self._record(RequestRecord(logged, method, False, None, [reason], who="login"))
             raise EgressDenied(url, [reason])
         _ips, logged = self._vet(
@@ -2476,9 +2842,11 @@ class ScopedHttpClient:
         except render.RenderUnavailable as e:
             raise AuthError(f"the browser this login needs did not start ({str(e)[:200]})") from e
         try:
-            return browser.sign_in(
-                spec, code, ask_code=session.person_code if spec.code_from_person else None
-            )
+            # Whatever the browser asks while it signs in is the sign-in's.
+            with self._signing_in():
+                return browser.sign_in(
+                    spec, code, ask_code=session.person_code if spec.code_from_person else None
+                )
         finally:
             browser.close()
 
@@ -2504,6 +2872,17 @@ class ScopedHttpClient:
             raise EgressDenied(
                 url, [f"target scan settings: paths under {excluded} are excluded from scans"]
             )
+        if (
+            self.only_paths
+            and ctx is None
+            and self._impact_now != Impact.SIGNS_IN
+            # The one GET by which a run tells whether a target that stopped
+            # answering answers again (``answering``) asks the base address.
+            and not self._probing
+            and path_outside_functions(url, self.only_paths)
+        ):
+            self._record(RequestRecord(logged_url, method, False, None, [OUTSIDE_FUNCTIONS]))
+            raise EgressDenied(url, [OUTSIDE_FUNCTIONS])
         if self.sender is None and not self.allow_env_proxy and _outbound_proxy_applies(url):
             # (With a stand-in sender nothing is dialled, and no proxy is in
             # anybody's way.) The address below would be vetted, and the proxy
@@ -2745,6 +3124,7 @@ class ScopedHttpClient:
             raise EgressDenied(url, [skip])
         if method not in SAFE_METHODS:
             raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         return send_url, self._as_sent(method, send_url, headers, None), logged_url
@@ -2763,12 +3143,11 @@ class ScopedHttpClient:
                 RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
             )
             raise EgressDenied(url, ["logout link"])
-        if method not in SAFE_METHODS and not (
-            method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
-        ):
+        if method not in SAFE_METHODS and not (method in DESTRUCTIVE_METHODS and self.may_write()):
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         # A write of a flow carries a body the browser made: a rule that
@@ -2803,7 +3182,7 @@ class ScopedHttpClient:
         parts = urlsplit(url)
         if (
             method != "POST"
-            or not self.ctx.allow_destructive
+            or not self.may_write()
             or not endpoint_path
             or parts.path != endpoint_path
             or parts.query
@@ -2812,6 +3191,7 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
         if self.would_skip(url) is not None:
             raise EgressDenied(url, ["logout link, or an address the target's settings exclude"])
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         sent = self._as_sent(method, send_url, headers, body.encode("utf-8"))
@@ -2834,13 +3214,14 @@ class ScopedHttpClient:
         None for one of the two that got no answer."""
         method = method.upper()
         self._halt_guard()
-        if method not in DESTRUCTIVE_METHODS or not self.ctx.allow_destructive:
+        if method not in DESTRUCTIVE_METHODS or not self.may_write():
             raise NonDestructiveViolation(
                 f"{method} is not sent as a pair — only a request the destructive "
                 "authorization allows is"
             )
         if self.would_skip(url) is not None:
             raise EgressDenied(url, ["not a request a scan sends"])
+        self._carried(method, url)
         send_url, sent_headers = self._decorate(url, headers, self.auth)
         vetted = [self._vet(send_url, method) for _ in range(2)]
         # Each of the two leaves with a signature of its own (its own nonce).
@@ -2911,6 +3292,7 @@ class ScopedHttpClient:
                 who="",
                 seq=self.exchange_seq,
                 scrub=self._scrub,
+                sent_at=_sent_at(elapsed),
             )
             self.exchanges.append(exchange)
             out.append(
@@ -2968,6 +3350,7 @@ class ScopedHttpClient:
         netloc = (f"[{host}]" if ":" in host else host) + f":{port}"
         probe_url = urlunsplit(("https", netloc, "/", "", ""))
         method = version or "TLS"
+        self._carried(method, probe_url)
         ips, logged_url = self._vet(probe_url, method)
         t0 = time.monotonic()
         send = self.tls_sender or pinned_tls_handshake
@@ -3014,6 +3397,77 @@ class ScopedHttpClient:
             )
         return result
 
+    def tls_group_probe(
+        self, url: str, groups: Sequence[int], *, address: str | None = None
+    ) -> tls_groups.GroupAnswer:
+        """Ask the host and port of ``url`` which of ``groups`` (TLS
+        key-exchange groups, by code point) it picks: one TLS 1.3 ClientHello
+        that names them and offers a key share for none, to which a server
+        answers with the group it wants or with a refusal
+        (app/scanning/tls_groups.py). The connection is closed on the answer:
+        no handshake is completed and nothing else is sent.
+
+        Guarded exactly like :meth:`tls_probe`: kill switch / stop, excluded
+        paths, egress policy, request budget and rate limit come first; the
+        message goes only to an address vetted for this very probe
+        (``address`` asks for one of them in particular); it is refused behind
+        an outbound proxy, which would look the name up for itself; and it is
+        written to the request log (method ``TLS-GROUPS``)."""
+        if self.tls_group_sender is None and (
+            self.sender is not None or self.tls_sender is not None
+        ):
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door. Nothing is sent, so
+            # nothing is vetted or logged either.
+            raise TlsProbeUnsupported("no TLS group sender is configured for this client")
+        host = urlsplit(url).hostname or ""
+        port = url_port(url)
+        netloc = (f"[{host}]" if ":" in host else host) + f":{port}"
+        probe_url = urlunsplit(("https", netloc, "/", "", ""))
+        self._carried(TLS_GROUPS, probe_url)
+        ips, logged_url = self._vet(probe_url, TLS_GROUPS)
+        t0 = time.monotonic()
+        try:
+            if self.tls_group_sender is None and _outbound_proxy_applies(probe_url):
+                raise TlsProbeUnsupported(
+                    "a direct TLS exchange is not possible behind an outbound proxy"
+                )
+            if address is not None and address not in ips:
+                # Only an address vetted for this very probe is dialled.
+                raise RuntimeError(f"{address} is not one of the host's vetted addresses")
+            name = host.rstrip(".")
+            answer = (self.tls_group_sender or tls_groups.ask)(
+                host,
+                port,
+                ips if address is None else [address],
+                self.timeout,
+                tuple(groups),
+                None if _is_ip_literal(name) else name,
+            )
+        except Exception as e:  # no TCP connection, timeout, or no direct route
+            self._forget_addresses(probe_url)
+            elapsed = int((time.monotonic() - t0) * 1000)
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, TLS_GROUPS, True, None, [why[:200]], elapsed))
+            if isinstance(e, TlsProbeUnsupported):
+                raise
+            raise RequestFailed(probe_url, why, shown=logged_url) from e
+        elapsed = int((time.monotonic() - t0) * 1000)
+        named = answer.group is not None
+        self._record(
+            RequestRecord(
+                logged_url,
+                TLS_GROUPS,
+                True,
+                0 if named else None,
+                [] if named else [(answer.detail or answer.how)[:200]],
+                elapsed,
+                # A refusal is an answer; bytes that are not TLS are not.
+                answered=answer.answered,
+            )
+        )
+        return answer
+
     def _vet_tcp(
         self, host: str, port: int, ports: frozenset[int], rate_key: str | None
     ) -> tuple[str, str, list[str]]:
@@ -3022,16 +3476,51 @@ class ScopedHttpClient:
         and the port, which must be one the plan lists (``ports``) or one the
         scan may reach anyway — then the rate limiter. Returns (the address
         to dial or "", the address as logged, why it was refused)."""
+        return self._vet_port(host, port, ports, rate_key, "tcp", "TCP")
+
+    def _vet_port(
+        self,
+        host: str,
+        port: int | None,
+        ports: frozenset[int],
+        rate_key: str | None,
+        scheme: str,
+        method: str,
+        what: str = "",
+        impact: Impact | None = None,
+    ) -> tuple[str, str, list[str]]:
+        """What :meth:`_vet_tcp` says, for anything sent to a port of a host
+        (or, with no port, to the host: an ICMP echo): a TCP connection, a
+        conversation over one, a UDP query. ``what`` is what is sent, in a
+        word, for the request log — never a password. ``impact`` is the class
+        it is sent under where that is not the check's own: a sign-in with a
+        guessed password is ``destructive``, and is refused in a scan that
+        does not hold both keys whatever its plan says."""
         self._halt_guard()
-        logged = f"tcp://{f'[{host}]' if ':' in host else host}:{port}"
+        at = f"[{host}]" if ":" in host else host
+        logged = f"{scheme}://{at}" + (f":{port}" if port is not None else "")
+        logged += f"#{what}" if what else ""
         ips = self._addresses(host)
         ctx = self.ctx
-        if ctx.allowed_ports is not None:
+        if ctx.allowed_ports is not None and port is not None:
             ctx = replace(ctx, allowed_ports=ctx.allowed_ports | ports)
         decision = evaluate(ctx, host, ips, self.now(), port)
+        said = impact.value if impact is not None else ""
         if not decision.allowed:
-            self._record(RequestRecord(logged, "TCP", False, None, decision.reasons))
+            self._record(RequestRecord(logged, method, False, None, decision.reasons, impact=said))
             return "", logged, decision.reasons
+        if impact in WRITES and not self.ctx.allow_destructive:
+            why = "the scan does not hold the destructive authorization"
+            self._record(RequestRecord(logged, method, False, None, [why], impact=said))
+            return "", logged, [why]
+        was = self._impact_now
+        self._impact_now = impact if impact is not None else was
+        try:
+            self._carried(method, logged)
+        except ImpactRefused as e:
+            return "", logged, [str(e)]
+        finally:
+            self._impact_now = was
         # One clock for the whole sweep when the caller names one: a sweep of
         # a range is paced as a whole, not once per address.
         self.rate_limiter.acquire(rate_key or host, interrupt=self.halt_check)
@@ -3111,6 +3600,56 @@ class ScopedHttpClient:
                     sock.close()
             selector.close()
 
+    def ssh_algorithms(
+        self,
+        host: str,
+        port: int,
+        *,
+        ports: frozenset[int],
+        rate_key: str | None = None,
+        wait: float = SSH_WAIT,
+    ) -> ssh_read.Offer:
+        """Read which key-exchange methods and host-key algorithms the SSH
+        server at ``host:port`` offers (app/scanning/ssh_algorithms.py): its
+        identification string and its KEXINIT are read, and the connection is
+        closed. Nothing is sent, so a server that waits for the client's
+        identification line is not read — unless the installation has decided
+        that the scanner's own line is sent to such a server
+        (``RS_SCAN_SSH_IDENTIFICATION``): one line, and nothing after it. No
+        key exchange is begun and no login is tried.
+
+        One more connection to a port a sweep found open, and guarded as the
+        sweep's own attempts are (:meth:`_vet_tcp`): kill switch / stop, the
+        egress policy with the plan's ``ports``, the impact classes the plan
+        carries, the rate limiter; only the vetted address is dialled; and it
+        is written to the request log (method ``SSH``). Never raises for what
+        the policy or the server does: an offer that was not read says why."""
+        if self.ssh_sender is None and (self.sender is not None or self.tcp_sender is not None):
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door.
+            return ssh_read.Offer(detail="no SSH sender is configured for this client")
+        address, logged, why = self._vet_tcp(host, port, ports, rate_key)
+        if not address:
+            return ssh_read.Offer(detail="; ".join(why)[:200])
+        t0 = time.monotonic()
+        offer = (self.ssh_sender or ssh_read.ask)(
+            address, port, TCP_CONNECT_TIMEOUT, wait, bool(get_settings().scan_ssh_identification)
+        )
+        offer.address = offer.address or address
+        self._record(
+            RequestRecord(
+                logged,
+                SSH_READ,
+                True,
+                0 if offer.read else None,
+                [] if offer.read else [(offer.detail or "not read")[:200]],
+                int((time.monotonic() - t0) * 1000),
+                # A server that said who it is has answered, whatever came after.
+                answered=offer.read or bool(offer.software),
+            )
+        )
+        return offer
+
     def _tcp_poll(
         self,
         selector: selectors.BaseSelector,
@@ -3179,6 +3718,209 @@ class ScopedHttpClient:
             )
         )
         return TcpProbe(flight.host, flight.port, state, banner, flight.address, why)
+
+    def _no_side_door(self, what: str) -> None:
+        if self.sender is not None or self.tcp_sender is not None:
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door.
+            raise RuntimeError(f"no {what} sender is configured for this client")
+
+    def tcp_dialogue(
+        self,
+        host: str,
+        port: int,
+        talk: Callable[[Wire], Any],
+        *,
+        ports: frozenset[int],
+        what: str,
+        rate_key: str | None = None,
+        method: str = "TCP-PROBE",
+        impact: Impact | None = None,
+        timeout: float = TCP_DIALOGUE_TIMEOUT,
+    ) -> Dialogue:
+        """One conversation with the service on a TCP port: a connection is
+        opened to the vetted address, ``talk`` is handed it for ``timeout``
+        seconds at most, and it is closed.
+
+        Vetted like a connection attempt of a sweep (:meth:`_vet_port`), with
+        ``impact`` where what is sent is of another class than the check's
+        own. Written to the request log under ``method``, with ``what`` — the
+        greeting sent, or the account a sign-in was tried as; never a
+        password — after the address."""
+        self._no_side_door("TCP")
+        address, logged, why = self._vet_port(
+            host, port, ports, rate_key, "tcp", method, what, impact
+        )
+        if not address:
+            return Dialogue(host, port, TCP_REFUSED, detail="; ".join(why))
+        said = impact.value if impact is not None else ""
+        t0 = time.monotonic()
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        state, result, detail = TCP_FILTERED, None, ""
+        try:
+            sock.settimeout(min(TCP_CONNECT_TIMEOUT, timeout))
+            try:
+                sock.connect((address, port))
+            except ConnectionRefusedError:
+                state, detail = TCP_CLOSED, "closed"
+            except OSError as e:
+                detail = str(e) or "no answer"
+            else:
+                state = TCP_OPEN
+                result = talk(Wire(sock, t0 + timeout))
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+        elapsed = int((time.monotonic() - t0) * 1000)
+        self._record(
+            RequestRecord(
+                logged,
+                method,
+                True,
+                0 if state == TCP_OPEN else None,
+                [] if state == TCP_OPEN else [detail or state],
+                elapsed,
+                answered=state in (TCP_OPEN, TCP_CLOSED),
+                impact=said,
+            )
+        )
+        return Dialogue(host, port, state, result, detail)
+
+    def udp_query(
+        self,
+        host: str,
+        port: int,
+        payload: bytes,
+        *,
+        ports: frozenset[int],
+        what: str,
+        rate_key: str | None = None,
+        method: str = "UDP",
+        impact: Impact | None = None,
+        wait: float = UDP_WAIT,
+    ) -> UdpProbe:
+        """One datagram to a UDP port of a host, and what came back within
+        ``wait`` seconds from that address and port. Vetted and logged as
+        :meth:`tcp_dialogue` is. Silence is not an answer either way: a UDP
+        service that does not know the query says nothing, and so does a
+        filter."""
+        self._no_side_door("UDP")
+        address, logged, why = self._vet_port(
+            host, port, ports, rate_key, "udp", method, what, impact
+        )
+        if not address:
+            return UdpProbe(host, port, UDP_REFUSED, detail="; ".join(why))
+        said = impact.value if impact is not None else ""
+        t0 = time.monotonic()
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_DGRAM)
+        state, reply, detail = UDP_SILENT, b"", "no answer"
+        try:
+            # Connected: only this address and port is heard, and the host's
+            # "port unreachable" comes back as a refusal.
+            sock.connect((address, port))
+            sock.settimeout(wait)
+            sock.send(payload)
+            reply = sock.recv(UDP_REPLY_BYTES)
+            state, detail = UDP_ANSWERED, ""
+        except ConnectionRefusedError:
+            state, detail = UDP_CLOSED, "port unreachable"
+        except TimeoutError:
+            pass
+        except OSError as e:
+            detail = str(e) or "no answer"
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+        elapsed = int((time.monotonic() - t0) * 1000)
+        self._record(
+            RequestRecord(
+                logged,
+                method,
+                True,
+                0 if state == UDP_ANSWERED else None,
+                [] if state == UDP_ANSWERED else [detail],
+                elapsed,
+                answered=state in (UDP_ANSWERED, UDP_CLOSED),
+                impact=said,
+            )
+        )
+        return UdpProbe(host, port, state, reply, address, detail)
+
+    def icmp_sweep(
+        self, hosts: Iterable[str], *, rate_key: str | None = None, wait: float = ICMP_WAIT
+    ) -> tuple[dict[str, str], str]:
+        """An ICMP echo request to each host, and which of them answered:
+        ({host: ``ICMP_ANSWERED`` / ``ICMP_SILENT`` / ``ICMP_REFUSED``}, why
+        none was sent). Each is vetted like a connection attempt (scope,
+        window, addresses; there is no port) and written to the request log
+        (method ``ICMP``). Where this process may open no ICMP socket nothing
+        is sent, and the second value says why. IPv4 only."""
+        self._no_side_door("ICMP")
+        sock, raw, why = icmp_socket()
+        if sock is None:
+            return {}, why
+        ident = os.getpid() & 0xFFFF
+        seen: dict[str, str] = {}
+        sent: dict[str, tuple[str, str, float]] = {}  # address -> host, logged, when
+
+        def drain() -> None:
+            while True:
+                try:
+                    data, peer = sock.recvfrom(1024)
+                except OSError:
+                    return
+                if raw:
+                    data = data[(data[0] & 0x0F) * 4 :] if data else b""
+                    if len(data) < 8 or int.from_bytes(data[4:6], "big") != ident:
+                        continue
+                # Type 0 is the echo reply; the request itself is heard on a
+                # raw socket of the same host, and is not one.
+                if len(data) >= 8 and data[0] == 0 and peer[0] in sent:
+                    host = sent[peer[0]][0]
+                    seen[host] = ICMP_ANSWERED
+
+        try:
+            for seq, host in enumerate(hosts):
+                address, logged, refused = self._vet_port(
+                    host, None, frozenset(), rate_key, "icmp", "ICMP"
+                )
+                if not address or ":" in address:
+                    seen[host] = ICMP_REFUSED
+                    continue
+                seen[host] = ICMP_SILENT
+                try:
+                    sock.sendto(icmp_echo_request(ident, seq & 0xFFFF), (address, 0))
+                except OSError as e:
+                    self._record(RequestRecord(logged, "ICMP", True, None, [str(e)], 0))
+                    continue
+                sent[address] = (host, logged, time.monotonic())
+                drain()
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline and any(
+                seen[h] == ICMP_SILENT for h, _l, _t in sent.values()
+            ):
+                self._halt_guard()
+                time.sleep(0.05)
+                drain()
+        finally:
+            sock.close()
+            now = time.monotonic()
+            for host, logged, when in sent.values():
+                answered = seen.get(host) == ICMP_ANSWERED
+                self._record(
+                    RequestRecord(
+                        logged,
+                        "ICMP",
+                        True,
+                        0 if answered else None,
+                        [] if answered else ["no answer"],
+                        int((now - when) * 1000),
+                        answered=answered,
+                    )
+                )
+        return seen, ""
 
     @property
     def answered(self) -> bool:

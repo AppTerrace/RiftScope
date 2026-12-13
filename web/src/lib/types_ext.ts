@@ -299,7 +299,7 @@ export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {
   enabled: boolean;
-  mode: string; // heuristic | self_hosted | anthropic | disabled | misconfigured
+  mode: string; // heuristic | self_hosted | hosted | disabled | misconfigured
   configured_mode: string;
   model_label: string;
   offline: boolean;
@@ -314,11 +314,26 @@ export interface AiStatus {
   error: string | null;
 }
 
-export type AiMode = "heuristic" | "anthropic" | "self_hosted" | "disabled";
+export type AiMode = "heuristic" | "hosted" | "self_hosted" | "disabled";
 
 /** How much of the AI agents' work a model does. What an agent costs is how
  *  often it asks: planning asks a few times a pentest, the agents that read
  *  findings ask once for each. */
+/** What a model was sent for one proposal and what it answered
+ *  (GET /ai/proposals/{id}/exchange; for whoever manages the system). */
+export interface AiExchange {
+  held: boolean;
+  /** Recorded once, and emptied when the AI log's retention period passed. */
+  removed: boolean;
+  prompt: string;
+  answer: string;
+  prompt_sha256: string;
+  prompt_version: string;
+  mode: string;
+  model: string;
+  seat: string;
+}
+
 export type AiLevel = "none" | "less" | "half" | "full";
 
 /** What models were asked this calendar month (UTC). */
@@ -343,6 +358,9 @@ export interface AiMonth {
   /** Models that were asked and have no price: their tokens count as nothing in the sum. */
   unpriced?: string[];
   reached: boolean;
+  /** The caps one project is held to in a month, set on the server; 0: none. */
+  project_cap?: number;
+  project_cost_cap?: number;
 }
 
 export type AiSeatKey = "planning" | "run" | "reading";
@@ -421,6 +439,11 @@ export interface AiSettings {
   /** Each mode, and why it cannot be chosen here ("" when it can). */
   modes: { value: AiMode; unavailable: string }[];
   hosted_models: string[];
+  /** The provider the hosted mode asks, by name; the version of the model
+   *  catalog in force; whether that catalog is the installation's own file. */
+  hosted_backend?: string;
+  catalog_version?: string;
+  catalog_own?: boolean;
   level: AiLevel;
   level_source: "saved" | "environment";
   /** A second model for the agents that read findings; "" = the one model. */
@@ -579,6 +602,12 @@ export interface AiProposal {
   rationale: string;
   mode: string;
   model: string;
+  /** The version of the agent's prompt that asked the model, as
+   *  "<version>@<start of its digest>" ("" where no model was asked, or the
+   *  proposal is older than the record). */
+  prompt_version?: string;
+  /** Whether what the model was sent and what it answered were recorded. */
+  has_exchange?: boolean;
   /** The AI level in force when it was made ("" where no model was configured). */
   level?: string;
   /** Why the built-in proposer answered although a model is configured ("" where it did not). */

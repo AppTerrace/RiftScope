@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 
 import { LogoMark } from "@/components/brand/Logo";
 import { Spinner } from "@/components/ui";
+import { PasswordChangeRequiredScreen } from "@/features/account/PasswordChangeRequiredScreen";
 import { SecondFactorRequiredScreen } from "@/features/account/SecondFactorRequiredScreen";
 import { useAuth } from "@/features/auth/useAuth";
 import { NotAllowedPage } from "@/pages/NotAllowedPage";
@@ -39,6 +40,10 @@ export function ProtectedRoute({
   // The installation requires a second factor and this account has none: the
   // enrolment in place of the app (the API refuses everything else meanwhile).
   if (user.must_enrol_second_factor) return <SecondFactorRequiredScreen />;
+  // The password was made for this account by someone else: its owner chooses
+  // one first (the API refuses everything else meanwhile). After the second
+  // factor, as the API orders the two.
+  if (user.must_change_password) return <PasswordChangeRequiredScreen />;
   if ((permission && !can(permission)) || (anyOf && !anyOf.some((p) => can(p)))) {
     return <NotAllowedPage />;
   }

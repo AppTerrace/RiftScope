@@ -166,6 +166,7 @@ def _template_finding(endpoint: str, field: str, sent: str, said: str, status: i
         endpoint=endpoint,
         param=field,
         evidence=f"Sent {field}={sent!r} -> HTTP {status}; the answer holds the product: {said}.",
+        check="injection_probes.template_injection",
     )
 
 
@@ -189,6 +190,7 @@ def _header_finding(endpoint: str, field: str, marker: str, status: int) -> RawF
             f"Sent {field}='rs' + CR LF + 'X-Rs-Probe: {marker}' -> HTTP {status}; the response "
             f"carries the header X-Rs-Probe: {marker}."
         ),
+        check="injection_probes.header_injection",
     )
 
 
@@ -215,6 +217,7 @@ def _traversal_finding(
             f"Sent {field}={sent!r} -> HTTP {status}; the answer holds a line of {name}:\n"
             f"{line[:160]}"
         ),
+        check="injection_probes.path_traversal",
     )
 
 
@@ -293,7 +296,9 @@ def only_looked_up(hits: list[Hit]) -> bool:
     return bool(hits) and all(h.kind == "dns" for h in hits)
 
 
-def _lookup_finding(planted: Planted, hits: list[Hit], what: str, late: str) -> RawFinding:
+def _lookup_finding(
+    planted: Planted, hits: list[Hit], what: str, late: str, stage: str
+) -> RawFinding:
     """A probe whose name was looked up, and whose address nobody fetched.
 
     It is a lead, not a finding: the lookup shows that the value reached
@@ -334,20 +339,29 @@ def _lookup_finding(planted: Planted, hits: list[Hit], what: str, late: str) -> 
             + ". No request for the address arrived."
             + late
         ),
+        check=f"{stage}.name_looked_up",
     )
 
 
 def _oob_finding(
-    planted: Planted, hits: list[Hit], target_ips: set[str], *, late: str = ""
+    planted: Planted,
+    hits: list[Hit],
+    target_ips: set[str],
+    *,
+    late: str = "",
+    stage: str = TestClass.OUT_OF_BAND.value,
 ) -> RawFinding:
     """The finding of one probe that was called back. ``late``: a sentence
-    for the evidence, where the callback came after the run had ended."""
+    for the evidence, where the callback came after the run had ended.
+    ``stage``: whose probe it was, where not this check's own (the input
+    tests', a model's request): the finding names that stage's check
+    (app/scanning/check_registry.yaml)."""
     if planted.param.startswith("header:"):
         what = f"the {planted.param.split(':', 1)[1]} request header"
     else:
         what = f"parameter '{planted.param}'"
     if only_looked_up(hits):
-        return _lookup_finding(planted, hits, what, late)
+        return _lookup_finding(planted, hits, what, late, stage)
     lookups = sum(1 for h in hits if h.kind == "dns")
     hits = [h for h in hits if h.kind != "dns"]
     first = hits[0]
@@ -384,6 +398,7 @@ def _oob_finding(
             + (f" Its name was looked up by DNS as well ({lookups} lookup(s))." if lookups else "")
             + late
         ),
+        check=f"{stage}.address_fetched",
     )
 
 

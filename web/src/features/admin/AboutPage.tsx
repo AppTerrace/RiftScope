@@ -9,7 +9,8 @@ import { useAuth } from "@/features/auth/useAuth";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api } from "@/lib/api";
 import { toast } from "@/lib/toast";
-import type { AboutInfo } from "@/lib/types";
+import { dayDate } from "@/lib/format";
+import type { AboutInfo, InstalledStandards } from "@/lib/types";
 import { supportText } from "./support";
 
 /** About this installation, for everyone: its version and build, which
@@ -18,6 +19,10 @@ import { supportText } from "./support";
 export function AboutPage() {
   const { can } = useAuth();
   const about = useQuery({ queryKey: ["about"], queryFn: () => api.get<AboutInfo>("/system/about") });
+  const standards = useQuery({
+    queryKey: ["standards"],
+    queryFn: () => api.get<InstalledStandards>("/system/standards"),
+  });
   const edition = useEntitlements().data?.edition_label ?? null;
 
   const copy = async () => {
@@ -85,6 +90,37 @@ export function AboutPage() {
                 <div className="space-y-2 p-4">
                   <Skeleton className="w-40" />
                   <Skeleton className="w-32" />
+                </div>
+              )}
+            </Panel>
+            <Panel className="max-w-3xl">
+              <PanelHeader
+                title="Standards"
+                info="The standards files this installation reads: findings are filed and mapped by these, in these versions. A report's list of standards prints the same file names and digests, so a reader can hold a report to the files it was made with. A table marked as this product's own is not a publisher's list."
+              />
+              {standards.isError ? (
+                <ErrorState message={(standards.error as Error).message} onRetry={() => void standards.refetch()} />
+              ) : standards.data ? (
+                <ul aria-label="Standards" className="divide-y divide-border text-sm">
+                  {standards.data.standards.map((s) => (
+                    <li key={`${s.id} ${s.version}`} className="px-4 py-2.5">
+                      <div className="flex items-baseline justify-between gap-4">
+                        <span className="min-w-0 text-fg">{s.title}</span>
+                        <span className="shrink-0 font-mono text-xs text-fg-muted">{s.version}</span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-fg-subtle">
+                        <span>Read {dayDate(s.retrieved)}</span>
+                        <span className="font-mono" title={`SHA-256 ${s.sha256}`}>
+                          {s.file.replace(/^.*\//, "")} · {s.sha256.slice(0, 12)}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="space-y-2 p-4">
+                  <Skeleton className="w-56" />
+                  <Skeleton className="w-40" />
                 </div>
               )}
             </Panel>

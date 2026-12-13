@@ -135,7 +135,7 @@ def test_mode_selection_and_airgap_guard() -> None:
     )
     # Hosted model on an air-gapped host is refused.
     try:
-        current_mode(_settings(ai_mode="anthropic", air_gapped=True))
+        current_mode(_settings(ai_mode="hosted", air_gapped=True))
         raise AssertionError("expected AiConfigError")
     except AiConfigError:
         pass
@@ -151,16 +151,16 @@ def test_the_hosted_model_needs_its_key(monkeypatch) -> None:
     """Without a key the SDK fails at the first proposal, with an error no
     caller reports; the configuration says so before anyone asks."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert current_mode(_settings(ai_mode="anthropic", ai_api_key="k")) == AiMode.ANTHROPIC
+    assert current_mode(_settings(ai_mode="hosted", ai_api_key="k")) == AiMode.HOSTED
     try:
-        current_mode(_settings(ai_mode="anthropic"))
+        current_mode(_settings(ai_mode="hosted"))
         raise AssertionError("expected AiConfigError")
     except AiConfigError as e:
         assert "RS_AI_API_KEY" in str(e)
-    assert service.status(_app_settings(ai_mode="anthropic"))["mode"] == "misconfigured"
+    assert service.status(_app_settings(ai_mode="hosted"))["mode"] == "misconfigured"
     # The SDK's own variable counts as a key.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    assert current_mode(_settings(ai_mode="anthropic")) == AiMode.ANTHROPIC
+    assert current_mode(_settings(ai_mode="hosted")) == AiMode.HOSTED
 
 
 def _app_settings(**kw):
@@ -194,6 +194,12 @@ def test_the_compose_files_hand_the_ai_settings_to_the_processes_that_ask() -> N
         "RS_AI_LEVEL",
         "RS_AI_BULK_MODEL",
         "RS_AI_MONTHLY_TOKEN_CAP",
+        "RS_AI_RUN_BASE_URL",
+        "RS_AI_RUN_API_KEY",
+        "RS_AI_PLANNING_BASE_URL",
+        "RS_AI_PLANNING_API_KEY",
+        "RS_AI_PROJECT_MONTHLY_TOKEN_CAP",
+        "RS_AI_PROJECT_MONTHLY_COST_CAP",
     )
     root = pathlib.Path(__file__).resolve().parents[2]
     for path, services in (
@@ -302,7 +308,10 @@ def test_remediation_approve_sets_the_fix_note_only(client, make_user, login, ma
     assert a.status_code == 200 and a.json()["apply_ref"] == f"finding:{finding.id}"
 
     assert library() == before
-    assert db.get(Finding, finding.id).fix_note == p["proposed"]["permanent_fix"]
+    # The words are a model's, and the note says so wherever it is shown.
+    label, _, note = db.get(Finding, finding.id).fix_note.partition("\n")
+    assert label.startswith("[AI-proposed remediation, approved by ") and label.endswith("]")
+    assert note == p["proposed"]["permanent_fix"]
 
 
 # ── API: reporter (advisory) ────────────────────────────────────────────────────

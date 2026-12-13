@@ -58,6 +58,7 @@ from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import keys
 from app.config import get_settings
 from app.models import SamlReplay
 
@@ -79,7 +80,6 @@ PERSISTENT = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
 STATE_COOKIE = "rs_saml"
 STATE_PATH = "/api/auth/saml"
 STATE_MINUTES = 10
-_STATE_AUDIENCE = "riftscope:saml-request"
 # A response is a few kilobytes; a long list of groups makes it tens.
 MAX_RESPONSE_BYTES = 256 * 1024
 CLOCK_SKEW = timedelta(seconds=60)
@@ -207,18 +207,16 @@ def issue_state(response: Response, request_id: str) -> None:
     brings back."""
     settings = get_settings()
     now = datetime.now(UTC)
-    token = jwt.encode(
+    token = keys.sign_note(
+        keys.SAML_REQUEST_NOTE,
         {
             "rid": request_id,
-            "aud": _STATE_AUDIENCE,
             "iat": now,
             "exp": now + timedelta(minutes=STATE_MINUTES),
         },
-        settings.secret_key,
-        algorithm="HS256",
     )
     response.set_cookie(
-        STATE_COOKIE,
+        settings.cookie_name(STATE_COOKIE),
         token,
         max_age=STATE_MINUTES * 60,
         httponly=True,
@@ -226,22 +224,16 @@ def issue_state(response: Response, request_id: str) -> None:
         # The provider posts from its own site: only a SameSite=None cookie
         # comes along, and browsers keep one only when it is Secure.
         samesite="none" if settings.secure_cookies else "lax",
-        path=STATE_PATH,
+        path=settings.cookie_path(STATE_PATH),
     )
 
 
 def read_state(request: Request) -> str | None:
-    token = request.cookies.get(STATE_COOKIE)
+    token = request.cookies.get(get_settings().cookie_name(STATE_COOKIE))
     if not token or len(token) > 2000:
         return None
     try:
-        payload = jwt.decode(
-            token,
-            get_settings().secret_key,
-            algorithms=["HS256"],
-            audience=_STATE_AUDIENCE,
-            options={"require": ["exp", "aud", "rid"]},
-        )
+        payload = keys.read_note(keys.SAML_REQUEST_NOTE, token, require=("rid",))
     except jwt.PyJWTError:
         return None
     rid = payload.get("rid")
@@ -251,8 +243,8 @@ def read_state(request: Request) -> str | None:
 def clear_state(response: Response) -> None:
     settings = get_settings()
     response.delete_cookie(
-        STATE_COOKIE,
-        path=STATE_PATH,
+        settings.cookie_name(STATE_COOKIE),
+        path=settings.cookie_path(STATE_PATH),
         secure=settings.secure_cookies,
         httponly=True,
         samesite="none" if settings.secure_cookies else "lax",

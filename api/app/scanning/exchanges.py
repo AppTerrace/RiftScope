@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -100,6 +101,8 @@ class Exchange:
     # The run's mask at the moment the request was sent: a session renewed
     # since is no longer in the client's mask, and was in this answer.
     scrub: Scrub = field(default=no_mask, compare=False, repr=False)
+    # When it was sent, by this installation's clock (None: not recorded).
+    sent_at: datetime | None = field(default=None, compare=False)
 
     @property
     def path(self) -> str:
@@ -297,6 +300,7 @@ def stored(p: Proof, now: Scrub, position: int = 0) -> dict[str, Any]:
         "response_body_cut": answer_cut,
         "elapsed_ms": int(ex.elapsed_ms),
         "note": storable(_clean(p.note, scrubs))[:MAX_NOTE],
+        "sent_at": ex.sent_at,
     }
 
 

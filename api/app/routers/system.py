@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit, uploads
+from app import cwe as cwe_list
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
@@ -71,6 +72,7 @@ from app.schemas import (
     WordlistEntryPatch,
     WordlistsOut,
 )
+from app.scoping import closed_projects
 from app.serializers import system_state_out
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -88,7 +90,7 @@ def scan_state(user: Reader, db: DbSession) -> SystemStateOut:
 
 @router.get("/scan-monitor", response_model=ScanMonitorOut)
 def scan_monitor(
-    _: Operator,
+    reader: Operator,
     db: DbSession,
     response: Response,
     strict: Annotated[bool, Query()] = False,
@@ -102,10 +104,12 @@ def scan_monitor(
     level ``danger`` stands — no executor to run what is waiting, or one that
     stopped responding with scans in its hands — so a plain HTTP check can
     page on it. The body is the same either way."""
+    closed = closed_projects(reader)
     snap = monitor.snapshot(
         db,
         external=dispatch.is_external(),
         timeout=get_settings().scan_executor_timeout_seconds,
+        closed=set(db.scalars(closed)) if closed is not None else (),
     )
     if strict and not snap["ok"]:
         response.status_code = http_status.HTTP_503_SERVICE_UNAVAILABLE
@@ -234,6 +238,42 @@ def compliance_frameworks(_: CurrentUser) -> list[dict]:
         }
         for key, fw in compliance.FRAMEWORKS.items()
     ]
+
+
+@router.get("/standards")
+def installed_standards(_: CurrentUser) -> dict:
+    """Every standards file this installation reads (app/standards): which
+    standard and version it is, what kind of thing it holds, where and when
+    it was read, and the file's digest — the same a report's list of
+    standards prints. And which editions of the Top 10 a project can count
+    by. Names and versions only: nothing of a project."""
+    from app import standards_registry as registry
+    from app import top10
+
+    return {
+        "standards": [
+            {
+                "id": read.id,
+                "version": read.version,
+                "kind": read.kind,
+                "title": read.title,
+                "source": read.source,
+                "published_at": read.published_at,
+                "retrieved": read.retrieved,
+                "file": read.file,
+                "sha256": read.sha256,
+                # A table of this product's own (a crosswalk, its choices),
+                # not a publisher's list.
+                "ours": read.kind == registry.CROSSWALK,
+            }
+            for read in sorted(registry.everything(), key=lambda s: (s.title.lower(), s.version))
+        ],
+        "top10": {
+            "editions": list(top10.editions()),
+            "new_projects_count_by": top10.new_project_edition(),
+            "a_project_that_chose_nothing": top10.LEGACY_EDITION,
+        },
+    }
 
 
 @router.get("/scan-engines")
@@ -832,6 +872,13 @@ def put_header_rule(
     current = header_rules.base(db)
     base = header_rules.default_rule(header, current)
     existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
+    # A weakness typed here is read against the installed CWE list
+    # (app/cwe.py); the one the rule already carries is not refused.
+    if body.cwe not in {existing.cwe if existing is not None else "", base.cwe if base else ""}:
+        try:
+            cwe_list.typed(body.cwe)
+        except ValueError as e:
+            raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
 
     # Setting a base rule back to exactly what the base says = revert (drop the
     # row), unless that leaves it in a different on/off state than it arrives in.

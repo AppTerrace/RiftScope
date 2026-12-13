@@ -301,6 +301,7 @@ def directories_below(
                 endpoint=child,
                 param="",
                 evidence=f"HTTP 200 with a directory index at {child} (asked for beneath {d})",
+                check="directory_listing.enabled",
             )
 
 
@@ -429,6 +430,7 @@ def backup_copies(client: Any, base_url: str, ctx: Any) -> Iterator[RawFinding]:
                 f"of the same shape, and not the page {of} is served as. The contents are "
                 "not kept here: fetch the file to see what it exposes."
             ),
+            check="sensitive_files.backup_copy",
         )
 
 

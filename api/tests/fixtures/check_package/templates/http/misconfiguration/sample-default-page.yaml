@@ -1,0 +1,17 @@
+id: sample-default-page
+info:
+  name: Sample default page
+  author: riftscope-tests
+  severity: info
+  description: The page a sample platform serves until it is configured.
+  classification:
+    cwe-id: CWE-1188
+    cvss-metrics: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers:
+      - type: word
+        words:
+          - "It works! This sample platform is not configured yet."

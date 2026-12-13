@@ -36,11 +36,14 @@ const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
   models_licensed: true,
   modes: [
     { value: "heuristic", unavailable: "" },
-    { value: "anthropic", unavailable: "A Claude API key is needed" },
+    { value: "hosted", unavailable: "An API key is needed for the hosted model" },
     { value: "self_hosted", unavailable: "The model's address is set on the server (RS_AI_BASE_URL), and none is set" },
     { value: "disabled", unavailable: "" },
   ],
   hosted_models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+  hosted_backend: "anthropic",
+  catalog_version: "2026-12-12",
+  catalog_own: false,
   level: "less",
   level_source: "environment",
   bulk_model: "",
@@ -53,14 +56,14 @@ const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
 });
 
 const HOSTED = settings({
-  mode: "anthropic",
+  mode: "hosted",
   mode_source: "saved",
   model: "claude-sonnet-5-5",
   model_source: "saved",
   has_saved_key: true,
   key_hint: "WXYZ",
   key_source: "saved",
-  status: status({ mode: "anthropic", configured_mode: "anthropic", model_label: "claude-sonnet-5-5 (hosted)", offline: false }),
+  status: status({ mode: "hosted", configured_mode: "hosted", model_label: "claude-sonnet-5-5 (hosted)", offline: false }),
   updated_at: "2026-11-26T10:00:00Z",
   updated_by_name: "Ana Admin",
 });
@@ -107,7 +110,7 @@ describe("AiSettingsPage", () => {
     expect(screen.getByRole("radio", { name: /Self-hosted model.*no address is set on the server/ })).toBeDisabled();
     // Nothing was saved, so there is nothing to give back.
     expect(screen.queryByRole("button", { name: "Use the server's settings" })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Claude API key")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
   });
 
   it("saves the hosted model with its key, and never shows the key again", async () => {
@@ -115,15 +118,15 @@ describe("AiSettingsPage", () => {
     const { puts } = serve(settings());
     renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
 
-    await user.click(await screen.findByRole("radio", { name: /Claude, hosted/ }));
+    await user.click(await screen.findByRole("radio", { name: /Hosted model/ }));
     // What leaves the installation is said on the page, not behind a tip.
-    expect(screen.getByText(/is sent to Anthropic, with secrets masked first/)).toBeInTheDocument();
+    expect(screen.getByText(/is sent to the provider of the hosted model \(anthropic\), with secrets masked first/)).toBeInTheDocument();
     expect(screen.getByLabelText("Model")).toHaveValue("claude-opus-5-5");
     // Without a key anywhere, the hosted model cannot be saved.
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByText("A key is needed for the hosted model")).toBeInTheDocument();
 
-    const key = screen.getByLabelText("Claude API key");
+    const key = screen.getByLabelText("API key");
     expect(key).toHaveAttribute("type", "password");
     await user.type(key, "sk-ant-test-0123456789WXYZ");
     await user.clear(screen.getByLabelText("Model"));
@@ -132,11 +135,11 @@ describe("AiSettingsPage", () => {
 
     const now = await screen.findByRole("region", { name: "Answering now" });
     await within(now).findByText("claude-sonnet-5-5, hosted");
-    expect(puts).toEqual([{ mode: "anthropic", model: "claude-sonnet-5-5", api_key: "sk-ant-test-0123456789WXYZ" }]);
+    expect(puts).toEqual([{ mode: "hosted", model: "claude-sonnet-5-5", api_key: "sk-ant-test-0123456789WXYZ" }]);
     expect(within(now).getByText("saved here")).toBeInTheDocument();
     expect(within(now).getByText(/by Ana Admin/)).toBeInTheDocument();
     // The form starts over from what was saved: the key field is empty again.
-    expect(screen.getByLabelText("Claude API key")).toHaveValue("");
+    expect(screen.getByLabelText("API key")).toHaveValue("");
     expect(screen.getByText("Saved, ends in WXYZ. Leave empty to keep it.")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("sk-ant-test");
   });
@@ -151,7 +154,7 @@ describe("AiSettingsPage", () => {
     await user.type(model, "claude-opus-5-5");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("claude-opus-5-5, hosted");
-    expect(puts).toEqual([{ mode: "anthropic", model: "claude-opus-5-5" }]);
+    expect(puts).toEqual([{ mode: "hosted", model: "claude-opus-5-5" }]);
   });
 
   it("tests the connection and says what the server answered", async () => {
@@ -167,7 +170,7 @@ describe("AiSettingsPage", () => {
   it("gives the settings back to the server, and removes the key only when asked twice", async () => {
     const user = userEvent.setup();
     const { puts } = serve(HOSTED, (body) =>
-      body.clear_api_key ? apiError(422, "A Claude API key is needed") : settings(),
+      body.clear_api_key ? apiError(422, "An API key is needed for the hosted model") : settings(),
     );
     renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
 
@@ -177,8 +180,8 @@ describe("AiSettingsPage", () => {
     expect(puts).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Remove key" }));
     // The server refused (the hosted model would be left without a key), and says why.
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("A Claude API key is needed");
-    expect(puts).toEqual([{ mode: "anthropic", model: "claude-sonnet-5-5", clear_api_key: true }]);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("An API key is needed for the hosted model");
+    expect(puts).toEqual([{ mode: "hosted", model: "claude-sonnet-5-5", clear_api_key: true }]);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     await user.click(screen.getByRole("button", { name: "Use the server's settings" }));
@@ -206,7 +209,7 @@ describe("AiSettingsPage", () => {
     expect(screen.getByText(/not part of this edition/)).toBeInTheDocument();
     const now = screen.getByRole("region", { name: "Answering now" });
     expect(within(now).getByText("Off")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Claude, hosted.*this installation is air-gapped/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Hosted model.*this installation is air-gapped/ })).toBeDisabled();
   });
 
   it("chooses how much of the work a model does and a month's cap", async () => {

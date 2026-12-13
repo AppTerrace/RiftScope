@@ -318,6 +318,7 @@ def start_round(
     finding_ids: Sequence[uuid.UUID] = (),
     statuses: Sequence[FindingStatus] | None = None,
     ip: str = "",
+    by_token: bool = False,
 ) -> RetestRound:
     """Make a round of the findings chosen: each sorted by who retests it,
     the plans made for those that need one. Commits. The caller then starts
@@ -413,6 +414,8 @@ def start_round(
             "findings": len(findings),
             **counts,
             **({"report_id": str(report_id)} if round_.report_id else {}),
+            # A token's start is a request (app/scanning/retest_approval.py).
+            **({"by_token": True} if by_token else {}),
         },
     )
     db.commit()

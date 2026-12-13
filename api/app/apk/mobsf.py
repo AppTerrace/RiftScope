@@ -417,6 +417,7 @@ class _Reader:
                 engine=ScanEngine.APK,
                 test_class=TEST_CLASS,
                 references=references or [],
+                check="apk.mobsf_result",
             )
         )
 

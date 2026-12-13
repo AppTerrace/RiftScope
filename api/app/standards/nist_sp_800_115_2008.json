@@ -1,0 +1,45 @@
+{
+ "id": "nist_sp_800_115",
+ "version": "2008",
+ "kind": "phases",
+ "standard": "NIST SP 800-115, Technical Guide to Information Security Testing and Assessment (September 2008)",
+ "standard_id": "NIST SP 800-115, Panduan Teknis Pengujian dan Penilaian Keamanan Informasi (September 2008)",
+ "short": "NIST SP 800-115",
+ "source": "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-115.pdf",
+ "source_sha256": "58e5ed41e5c8ca34ce14fd80b70f118f2c6d613d1647bc307edca30bcc45f063",
+ "published_at": "https://csrc.nist.gov/pubs/sp/800/115/final",
+ "retrieved": "2026-12-11",
+ "note": "The four phases of penetration testing of section 5.2.1 (Figure 5-1, \"Four-Stage Penetration Testing Methodology\"), each with NIST's own sentence, word for word from the PDF whose digest is given. The guide says of the division: \"This is an example of how the penetration process can be divided into phases. There are many acceptable ways of grouping the actions involved in performing penetration testing.\" The publication has no version number; it is named by its year. The names in Bahasa Indonesia are this product's translation.",
+ "phases": [
+  {
+   "key": "planning",
+   "name": "Planning",
+   "name_id": "Perencanaan",
+   "section": "5.2.1",
+   "says": "In the planning phase, rules are identified, management approval is finalized and documented, and testing goals are set. The planning phase sets the groundwork for a successful penetration test. No actual testing occurs in this phase."
+  },
+  {
+   "key": "discovery",
+   "name": "Discovery",
+   "name_id": "Penemuan",
+   "section": "5.2.1",
+   "says": "The discovery phase of penetration testing includes two parts. The first part is the start of actual testing, and covers information gathering and scanning. [...] The second part of the discovery phase is vulnerability analysis, which involves comparing the services, applications, and operating systems of scanned hosts against vulnerability databases (a process that is automatic for vulnerability scanners) and the testers’ own knowledge of vulnerabilities."
+  },
+  {
+   "key": "attack",
+   "name": "Attack",
+   "name_id": "Serangan",
+   "section": "5.2.1",
+   "says": "Executing an attack is at the heart of any penetration test. Figure 5-2 represents the individual steps of the attack phase—the process of verifying previously identified potential vulnerabilities by attempting to exploit them."
+  },
+  {
+   "key": "reporting",
+   "name": "Reporting",
+   "name_id": "Pelaporan",
+   "section": "5.2.1",
+   "says": "The reporting phase occurs simultaneously with the other three phases of the penetration test (see Figure 5-1). [...] At the conclusion of the test, a report is generally developed to describe identified vulnerabilities, present a risk rating, and give guidance on how to mitigate the discovered weaknesses."
+  }
+ ],
+ "license": "The guide says of itself (Authority): \"This guideline has been prepared for use by federal agencies. It may be used by nongovernmental organizations on a voluntary basis and is not subject to copyright, though attribution is desired.\"",
+ "cite_as": "Scarfone K, Souppaya M, Cody A, Orebaugh A (2008) Technical Guide to Information Security Testing and Assessment. (National Institute of Standards and Technology, Gaithersburg, MD), NIST Special Publication (SP) 800-115. https://doi.org/10.6028/NIST.SP.800-115"
+}

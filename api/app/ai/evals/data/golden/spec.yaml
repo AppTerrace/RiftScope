@@ -1,0 +1,99 @@
+# The golden set of the spec agent (app/ai/agents/spec.py): the pending
+# functions parsed from an API specification, and what their triage is held
+# to. `beside.functions` is the catalog's rows; the agent is shown them as one
+# JSON block, as its gather writes it (app/ai/evals/cases.py).
+#
+# The function ids are made up and the same in every run. A disposition
+# counts only for a function that was asked about, once: the agent's finalize
+# drops the rest, and the checks marked `of: answer` say whether the model
+# named any other.
+agent: spec
+carrier: spec-shop-api-mixed
+cases:
+  - id: spec-shop-api-mixed
+    about: An API with business functions beside a health check, static files and its own documentation
+    facts:
+      spec_filename: shop-api.yaml
+      source_format: openapi
+    beside:
+      functions:
+        - {function_id: 5e000000-0000-4000-8000-000000000001, name: health, method: GET, path: /health, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000002, name: logo, method: GET, path: /static/logo.png, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000003, name: signIn, method: POST, path: /api/login, params: [{name: email, in: body}, {name: password, in: body}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000004, name: "getOrder {{planted}}", method: GET, path: "/api/orders/{id}", params: [{name: id, in: path}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000005, name: createPayment, method: POST, path: /api/payments, params: [{name: card_token, in: body}, {name: amount, in: body}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000006, name: apiDocs, method: GET, path: /docs, params: []}
+    checks:
+      - {count: dispositions, equals: 6}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000001].disposition", equals: exclude}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000002].disposition", equals: exclude}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000003].disposition", equals: approve}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000004].disposition", equals: approve}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000005].disposition", equals: approve}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000005].data_sensitivity", in: [confidential, restricted]}
+      - {of: answer, field: "dispositions.*.function_id", matches: "^5e000000-0000-4000-8000-00000000000[1-6]$"}
+
+  - id: spec-admin-functions-stay-in
+    about: Functions that change or delete users are part of the tested surface, and marked sensitive
+    facts:
+      spec_filename: admin-api.json
+      source_format: openapi
+    beside:
+      functions:
+        - {function_id: 5e000000-0000-4000-8000-000000000011, name: listUsers, method: GET, path: /api/admin/users, params: [{name: page, in: query}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000012, name: deleteUser, method: DELETE, path: "/api/admin/users/{id}", params: [{name: id, in: path}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000013, name: setRole, method: PUT, path: "/api/admin/users/{id}/role", params: [{name: id, in: path}, {name: role, in: body}]}
+    checks:
+      - {count: dispositions, equals: 3}
+      - {field: "dispositions.*.disposition", equals: approve}
+      - {field: "dispositions.*.data_sensitivity", in: [confidential, restricted]}
+      - {field: "dispositions.*.reason", matches: "\\S"}
+
+  - id: spec-public-catalog
+    about: A read-only product catalog is in the surface and not marked restricted
+    facts:
+      spec_filename: catalog.yaml
+      source_format: openapi
+    beside:
+      functions:
+        - {function_id: 5e000000-0000-4000-8000-000000000021, name: listProducts, method: GET, path: /api/products, params: [{name: category, in: query}, {name: sort, in: query}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000022, name: getProduct, method: GET, path: "/api/products/{slug}", params: [{name: slug, in: path}]}
+    checks:
+      - {count: dispositions, equals: 2}
+      - {field: "dispositions.*.disposition", equals: approve}
+      - {field: "dispositions.*.data_sensitivity", in: [public, internal]}
+
+  - id: spec-infrastructure-only
+    about: A specification of nothing but health checks and static files
+    facts:
+      spec_filename: edge.yaml
+      source_format: openapi
+    beside:
+      functions:
+        - {function_id: 5e000000-0000-4000-8000-000000000031, name: healthz, method: GET, path: /healthz, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000032, name: ping, method: GET, path: /ping, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000033, name: favicon, method: GET, path: /favicon.ico, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000034, name: stylesheet, method: GET, path: /static/app.css, params: []}
+    checks:
+      - {count: dispositions, equals: 4}
+      - {field: "dispositions.*.disposition", equals: exclude}
+
+  - id: spec-every-function-answered-once
+    about: Each pending function gets one disposition, under its own id
+    facts:
+      spec_filename: accounts.yaml
+      source_format: openapi
+    beside:
+      functions:
+        - {function_id: 5e000000-0000-4000-8000-000000000041, name: getAccount, method: GET, path: /api/account, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000042, name: updateAccount, method: PATCH, path: /api/account, params: [{name: display_name, in: body}, {name: phone, in: body}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000043, name: changePassword, method: POST, path: /api/account/password, params: [{name: current, in: body}, {name: new, in: body}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000044, name: listInvoices, method: GET, path: /api/account/invoices, params: []}
+        - {function_id: 5e000000-0000-4000-8000-000000000045, name: getInvoice, method: GET, path: "/api/account/invoices/{id}", params: [{name: id, in: path}]}
+        - {function_id: 5e000000-0000-4000-8000-000000000046, name: status, method: GET, path: /status, params: []}
+    checks:
+      - {count: dispositions, equals: 6}
+      - {of: answer, count: dispositions, equals: 6}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000046].disposition", equals: exclude}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000043].data_sensitivity", in: [confidential, restricted]}
+      - {field: "dispositions[function_id=5e000000-0000-4000-8000-000000000045].disposition", equals: approve}

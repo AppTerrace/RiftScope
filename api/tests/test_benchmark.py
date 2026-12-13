@@ -185,12 +185,129 @@ def test_a_summary_is_what_is_kept_of_a_score() -> None:
         "missed": ["debug", "idor"],
         "in_reach_found": 1,
         "in_reach": 3,
+        "known": 4,
         "established": ["sqli"],
         "unlisted": 0,
+        "true_reports": 1,
         "false": 0,
         "false_established": 0,
         "unjudged": 0,
+        "rates": {
+            "recall_in_reach": 0.3333,
+            "recall_all": 0.25,
+            "precision": 1.0,
+            "precision_established": 1.0,
+        },
     }
+
+
+def test_recall_and_precision_are_rates_with_what_they_were_divided_by() -> None:
+    """B5a. Recall is given over what a scan can reach and over everything
+    known; precision over the findings somebody could judge."""
+    weaknesses = scoring.weaknesses_of(KEY)
+    judgements = _judged(
+        {"title": "Guess*", "verdict": "false", "note": "nothing is there"},
+        {"title": "Banner*", "verdict": "true", "note": "it is served, and the list leaves it out"},
+    )
+    findings = [
+        _finding("CWE-89", "/search", "q"),  # shows sqli
+        _finding("CWE-89", "/search", "q", title="the same, by another check"),
+        _finding("CWE-639", "/orders/7", confidence="medium"),  # shows idor, as a lead
+        _finding("CWE-16", "/", title="Banner served"),  # true, beside the list
+        _finding("CWE-22", "/x", title="Guess one", confidence="low"),  # false, a lead
+        _finding("CWE-22", "/y", title="Guess two"),  # false, established
+        _finding("CWE-22", "/z", title="Nobody looked"),  # not judged
+    ]
+    s = scoring.score("app", findings, weaknesses, judgements)
+    # Two findings of one weakness are two true reports and one weakness found.
+    assert len(s.true_reports()) == 4 and len(s.false) == 2 and len(s.unjudged) == 1
+    assert s.known(weaknesses) == 4 and s.known(weaknesses, left=6) == 10
+    assert s.rates(weaknesses, left=6) == {
+        "recall_in_reach": 0.6667,  # 2 of the 3 a scan can reach
+        "recall_all": 0.2,  # 2 of the 10 known, 7 of them left to a person
+        "precision": 0.6667,  # 4 true of the 6 judged; the unjudged is in neither
+        "precision_established": 0.75,  # 3 true of the 4 a report would carry
+    }
+    # A finding that shows two weaknesses is one true report.
+    both = _finding("CWE-639", "/orders/7")
+    key = {
+        "weaknesses": [
+            {"id": "a", "cwe": ["CWE-639"], "endpoint": "^/orders/", "source": "its own list"},
+            {"id": "b", "cwe": ["CWE-639"], "endpoint": "^/orders/", "source": "its own list"},
+        ]
+    }
+    twice = scoring.score("app", [both], scoring.weaknesses_of(key), [])
+    assert sorted(twice.found) == ["a", "b"] and len(twice.true_reports()) == 1
+
+
+def test_a_rate_with_nothing_to_divide_by_is_not_a_number() -> None:
+    """An application with no known weakness has no recall, and a run with no
+    judged finding no precision: neither is 0 and neither is 1."""
+    s = scoring.score("sound", [], [], [])
+    assert s.rates([]) == dict.fromkeys(scoring.RATES)
+    assert scoring.ratio(0, 0) is None and scoring.ratio(0, 3) == 0.0
+    # On a twin, only what the twin still has is known, and the challenges
+    # left to a person are the application's, not the twin's.
+    weaknesses = scoring.weaknesses_of(KEY)
+    twin = scoring.score("app-hardened", [_finding("CWE-200", "/debug")], weaknesses, [], twin=True)
+    assert twin.known(weaknesses, left=6) == 1
+    assert twin.rates(weaknesses, left=6)["recall_all"] == 1.0
+    assert scoring.left_to_a_person({"left_to_a_person": [{"challenges": ["a", "b"]}, {}]}) == 2
+    assert scoring.left_to_a_person({}) == 0
+
+
+def test_a_run_under_a_floor_is_worse_whatever_the_baseline_counted() -> None:
+    """B5a. A floor is an absolute: a baseline that was accepted lower does
+    not move it."""
+    rates = {
+        "recall_in_reach": 0.6,
+        "recall_all": 0.2,
+        "precision": 0.9,
+        "precision_established": 1.0,
+    }
+    now = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0, "rates": rates}}
+    was = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0}}
+    assert scoring.regressions(now, was) == []
+    was["app"]["floors"] = {"recall_in_reach": 0.6, "precision": 0.9, "precision_established": 1.0}
+    assert scoring.regressions(now, was) == []  # at the floor is not under it
+    was["app"]["floors"] = {"recall_in_reach": 0.7, "precision": 0.95}
+    said = scoring.regressions(now, was)
+    assert said == [
+        "app: precision over all findings is 0.90, under its floor of 0.95",
+        "app: recall over the weaknesses in reach of a scan is 0.60, under its floor of 0.70",
+    ]
+    # A rate that cannot be worked out does not pass a floor by being absent.
+    none = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0, "rates": {"precision": None}}}
+    was["app"]["floors"] = {"precision": 0.5}
+    assert "cannot be worked out" in scoring.regressions(none, was)[0]
+    assert "cannot be worked out" in scoring.regressions({"app": {"found": ["sqli"]}}, was)[0]
+    # A floor is a number from 0 to 1 on a rate that exists.
+    for bad in ({"precison": 0.5}, {"precision": 95}, {"precision": "0.9"}, {"precision": True}):
+        with pytest.raises(scoring.BadKey):
+            scoring.below_floors("app", rates, bad)
+
+
+def test_the_committed_baseline_has_its_rates_and_holds_its_own_floors() -> None:
+    """The baseline is what a run is held to: its rates follow from its
+    counts, and it is not itself under a floor it sets."""
+    import json
+
+    with open(os.path.join(BENCHMARK, "baseline.json"), encoding="utf-8") as fh:
+        baseline = json.load(fh)
+    assert baseline
+    floored = 0
+    for target, kept in baseline.items():
+        rates = kept["rates"]
+        assert set(rates) == set(scoring.RATES), target
+        assert rates["recall_in_reach"] == scoring.ratio(kept["in_reach_found"], kept["in_reach"])
+        judged = kept["true_reports"] + kept["false"]
+        assert rates["precision"] == scoring.ratio(kept["true_reports"], judged), target
+        assert kept["known"] >= kept["in_reach"] >= kept["in_reach_found"], target
+        floors = kept.get("floors") or {}
+        floored += bool(floors)
+        assert scoring.below_floors(target, rates, floors) == [], target
+    assert floored, "no target of the baseline has a floor"
+    assert scoring.regressions(baseline, baseline) == []
 
 
 def test_what_a_report_would_carry_is_scored_beside_the_totals() -> None:
@@ -297,6 +414,12 @@ def test_every_answer_key_is_one_the_scorer_takes() -> None:
     keys = _keys()
     assert {"vampi", "dvwa", "juice-shop", "standin"} <= set(keys)
     for name, doc in keys.items():
+        if scoring.case_table(doc) is not None:
+            # A table of test cases, read from the application's image: held
+            # to a table of this file's own below.
+            with pytest.raises(scoring.NotFetched):
+                scoring.weaknesses_of(doc)
+            continue
         weaknesses = scoring.weaknesses_of(doc)
         # A sound application has no list; its key says so by being empty.
         assert weaknesses or doc.get("weaknesses") == [], name
@@ -331,12 +454,232 @@ def test_juice_shops_key_accounts_for_each_of_its_challenges_once() -> None:
     assert all(g.get("why") for g in doc["left_to_a_person"] + doc["not_counted"])
 
 
+# ── An answer key that is a table of test cases ──────────────────────────────
+
+TABLE = b"""# test name, category, real vulnerability, cwe
+Case00012,sqli,true,89
+Case00013,sqli,false,89
+Case00123,sqli,true,89
+Case00200,xss,true,79
+Case00201,xss,false,79
+Case00300,hash,true,328
+Case00301,hash,false,328
+"""
+
+
+def _case_key(table: bytes = TABLE, **categories: dict) -> dict:
+    import hashlib
+
+    return {
+        "target": "suite",
+        "source": "the suite's own table",
+        "cases": {
+            "file": "expected.csv",
+            "in_image": "/suite/expected.csv",
+            "sha256": hashlib.sha256(table).hexdigest(),
+            "categories": {
+                "sqli": {"title": "SQL injection", "cwe": ["CWE-89"]},
+                "xss": {"title": "Cross-site scripting", "cwe": ["CWE-79"]},
+                "hash": {
+                    "title": "Weak hash",
+                    "cwe": ["CWE-328"],
+                    "reach": "person",
+                    "why": "the answer does not name the algorithm",
+                },
+                **categories,
+            },
+        },
+        "weaknesses": [],
+    }
+
+
+def _at(case: str, cwe: str, confidence: str = "high", category: str = "sqli"):
+    return _finding(
+        cwe, f"https://127.0.0.1:5108/suite/{category}-00/{case}", case, confidence=confidence
+    )
+
+
+def test_a_report_at_a_case_made_to_look_vulnerable_is_false_by_the_keys_word() -> None:
+    weaknesses = scoring.weaknesses_of(_case_key(), TABLE)
+    assert [w.id for w in weaknesses if w.absent] == ["Case00013", "Case00201", "Case00301"]
+    findings = [
+        _at("Case00012", "CWE-89"),  # it is there, and was found
+        _at("Case00013", "CWE-89"),  # it is not there, and was reported: false
+        _at("Case00013", "CWE-89", confidence="medium"),  # …and again, as a lead
+        _at("Case00201", "CWE-79", category="xss"),  # the same in another category
+        _at("Case00013", "CWE-79"),  # another class at a clean case: for a person
+        _at("Case00300", "CWE-328", category="hash"),  # left to a person, found all the same
+    ]
+    s = scoring.score("suite", findings, weaknesses, [])
+
+    assert sorted(s.found) == ["Case00012", "Case00300"]
+    # No person judged the false reports: the table did.
+    assert [f["param"] for f, _why in s.false] == ["Case00013", "Case00013", "Case00201"]
+    assert all("does not have it" in why for _f, why in s.false)
+    assert [f["cwe"] for f in s.unjudged] == ["CWE-79"]
+    # Test 12 is not test 123: that one was missed. Nothing that is not there is "missed".
+    assert s.missed == ["Case00123", "Case00200"]
+    assert s.person == ["Case00300"]
+
+    # The clean cases are in none of the counts of known weaknesses.
+    assert s.rate(weaknesses) == (1, 3)
+    assert s.known(weaknesses) == 4
+    kept = scoring.summary(s, weaknesses)
+    assert (kept["in_reach"], kept["known"], kept["false"], kept["false_established"]) == (
+        3,
+        4,
+        3,
+        2,
+    )
+    assert kept["rates"]["recall_in_reach"] == pytest.approx(1 / 3, abs=1e-4)
+    assert kept["rates"]["precision"] == pytest.approx(2 / 5)
+
+    groups = scoring.by_group(s, weaknesses)
+    assert {k: groups["sqli"][k] for k in ("with", "found", "without", "reported")} == {
+        "with": 2,
+        "found": 1,
+        "without": 1,
+        "reported": 1,  # the case, once — however many findings reported it
+    }
+    assert (groups["sqli"]["found_rate"], groups["sqli"]["reported_rate"]) == (0.5, 1.0)
+    assert groups["sqli"]["score"] == -0.5
+    assert groups["xss"]["score"] == -1.0 and groups["hash"]["reach"] == "person"
+
+    page = "\n".join(scorecard.cases(s, weaknesses))
+    assert "| SQL injection | CWE-89 | scan | 2 | 1 | 1 | 1 | 50.0% | 100.0% | -50.0 |" in page
+    assert "| Weak hash | CWE-328 | person | 1 | 1 | 1 | 0 | 100.0% | 0.0% | +100.0 |" in page
+    # The line of totals is of the categories in reach of a scan only.
+    assert (
+        "| **In reach of a scan, together** | | | 3 | 1 | 2 | 2 | 33.3% | 100.0% | -66.7 |" in page
+    )
+    # A key written by hand has no such table.
+    assert scorecard.cases(s, scoring.weaknesses_of(KEY)) == []
+
+
+def test_a_table_of_cases_is_the_one_the_key_was_written_for_or_it_is_refused() -> None:
+    key = _case_key()
+    with pytest.raises(scoring.NotFetched, match="read from the application's image"):
+        scoring.weaknesses_of(key)
+    with pytest.raises(scoring.BadKey, match="not the table this answer key was written for"):
+        scoring.weaknesses_of(key, TABLE + b"Case00999,sqli,true,89\n")
+    more = TABLE + b"Case00400,ldapi,true,90\n"
+    with pytest.raises(scoring.BadKey, match="a category the key does not name"):
+        scoring.weaknesses_of(_case_key(more), more)
+    wrong = TABLE + b"Case00401,sqli,true,564\n"
+    with pytest.raises(scoring.BadKey, match="CWE-564 is not among its category's"):
+        scoring.weaknesses_of(_case_key(wrong), wrong)
+    twice = TABLE + b"Case00012,sqli,false,89\n"
+    with pytest.raises(scoring.BadKey, match="a name of its own"):
+        scoring.weaknesses_of(_case_key(twice), twice)
+    with pytest.raises(scoring.BadKey, match="say why a scan cannot"):
+        scoring.case_table(_case_key(xss={"title": "XSS", "cwe": ["CWE-79"], "reach": "person"}))
+    unpinned = _case_key()
+    unpinned["cases"]["sha256"] = "latest"
+    with pytest.raises(scoring.BadKey, match="pinned by its SHA-256"):
+        scoring.case_table(unpinned)
+
+
+def test_the_benchmarks_committed_key_scores_a_table_of_each_of_its_categories() -> None:
+    import hashlib
+
+    doc = _keys()["owasp-benchmark"]
+    cases = scoring.case_table(doc)
+    assert cases is not None and cases["in_image"].endswith(cases["file"])
+    # The four categories a request cannot tell apart say why.
+    left = {n for n, g in cases["categories"].items() if g.get("reach") == "person"}
+    assert left == {"crypto", "hash", "weakrand", "trustbound"}
+    # The Benchmark's table is not in this repository (it is the Benchmark's,
+    # under its licence): a table of this test's, one case of each kind for
+    # every category the key names, in the Benchmark's own form.
+    lines = ["# test name, category, real vulnerability, cwe, Benchmark version: 1.2, 2016-06-1"]
+    for n, (name, group) in enumerate(sorted(cases["categories"].items())):
+        number = group["cwe"][0].removeprefix("CWE-")
+        lines += [
+            f"BenchmarkTest{2 * n + 1:05d},{name},true,{number}",
+            f"BenchmarkTest{2 * n + 2:05d},{name},false,{number}",
+        ]
+    table = ("\n".join(lines) + "\n").encode()
+    stand_in = {**doc, "cases": {**cases, "sha256": hashlib.sha256(table).hexdigest()}}
+    weaknesses = scoring.weaknesses_of(stand_in, table)
+    assert len(weaknesses) == 22 and sum(w.absent for w in weaknesses) == 11
+    assert all(w.note for w in weaknesses if w.reach == scoring.PERSON)
+    # …and the real table is refused under any other digest than the pinned one.
+    with pytest.raises(scoring.BadKey):
+        scoring.weaknesses_of(doc, table)
+
+
+def test_a_run_is_scored_without_the_keys_it_does_not_need(tmp_path, monkeypatch) -> None:
+    import run
+    import targets as apps
+
+    monkeypatch.setenv("RS_BENCHMARK_CACHE", str(tmp_path))
+    asked: list[list[str]] = []
+
+    def no_docker(argv, **kw):
+        asked.append(list(argv))
+        raise AssertionError("no image is read for a run that has no such target")
+
+    monkeypatch.setattr(apps.subprocess, "run", no_docker)
+    plain = run.keys({"vampi", "juice-shop"})
+    assert "vampi" in plain and "owasp-benchmark" not in plain
+    every = run.keys()
+    assert "owasp-benchmark" not in every and not asked
+
+
+def test_a_table_of_cases_is_read_from_the_pinned_image_once_and_held_to_its_digest(
+    tmp_path, monkeypatch
+) -> None:
+    import hashlib
+    import subprocess
+
+    import targets as apps
+
+    monkeypatch.setenv("RS_BENCHMARK_CACHE", str(tmp_path / "kept"))
+    cases = {
+        "file": "expected.csv",
+        "in_image": "/suite/expected.csv",
+        "sha256": hashlib.sha256(TABLE).hexdigest(),
+    }
+    ran: list[list[str]] = []
+    served = {"table": b"something else"}
+
+    def docker(argv, **kw):
+        ran.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout=served["table"], stderr=b"")
+
+    monkeypatch.setattr(apps.subprocess, "run", docker)
+    # Not at hand, and not to be fetched: it says where it looked.
+    with pytest.raises(apps.Unusable, match="is not in"):
+        apps.case_table("owasp-benchmark", cases, fetch=False)
+    # What the image serves is not what the key pins: refused, and not kept.
+    with pytest.raises(apps.Unusable, match="not the table the answer key pins"):
+        apps.case_table("owasp-benchmark", cases)
+    assert not (tmp_path / "kept").exists() or not list((tmp_path / "kept").iterdir())
+    served["table"] = TABLE
+    assert apps.case_table("owasp-benchmark", cases, mirror="mirror.example") == TABLE
+    argv = ran[-1]
+    # Read with no network, from the image the target file pins by digest.
+    assert argv[:7] == ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat"]
+    assert argv[7].startswith("mirror.example/owasp/benchmark@sha256:")
+    assert argv[8] == "/suite/expected.csv"
+    # Kept: the image is not asked a second time.
+    before = len(ran)
+    assert apps.case_table("owasp-benchmark", cases) == TABLE and len(ran) == before
+    # A kept file that was changed is not used.
+    kept = next((tmp_path / "kept").iterdir())
+    kept.write_bytes(TABLE + b"Case00999,sqli,true,89\n")
+    served["table"] = b"gone"
+    with pytest.raises(apps.Unusable):
+        apps.case_table("owasp-benchmark", cases)
+
+
 def test_every_target_is_pinned_and_has_its_key() -> None:
     import targets as apps
 
     keys = _keys()
     listed = apps.load()
     assert len(listed) >= 5
+    assert {"crapi", "owasp-benchmark"} <= {t.name for t in listed}
     for t in listed:
         # Pinned by digest — or built here, from a base that is (targets.load
         # refuses one that is not).
@@ -518,3 +861,68 @@ def test_the_defaults_table_says_what_each_way_of_starting_a_scan_found() -> Non
     )
     assert "| Quick, nothing else chosen | — | — | — | — | — | not planned | — | — |" in said
     assert "No scan here carried the destructive authorization" in said
+
+
+def _run_py(*args: str) -> tuple[int, str]:
+    import subprocess
+
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, os.path.join(BENCHMARK, "run.py"), "--no-scorecard", *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_a_seeded_regression_fails_the_run(tmp_path) -> None:
+    """B5a's proof. The stored run the baseline was made from passes; the
+    same run with what showed one weakness taken out, or with false reports
+    put in, does not, and says which rate fell under which floor."""
+    import json
+
+    stored = os.path.join(BENCHMARK, "history", "2026-11-27-attacker.json")
+    code, said = _run_py("--score-only", stored)
+    assert code == 0, said
+    assert "WORSE" not in said
+
+    with open(stored, encoding="utf-8") as fh:
+        run = json.load(fh)
+    vampi = next(t for t in run["targets"] if t["name"] == "vampi")
+
+    # 1. A check stops finding SQL injection.
+    lost = json.loads(json.dumps(run))
+    for t in lost["targets"]:
+        if t["name"] == "vampi":
+            t["findings"] = [f for f in t["findings"] if f.get("cwe") != "CWE-89"]
+            assert len(t["findings"]) < len(vampi["findings"])
+    path = tmp_path / "lost.json"
+    path.write_text(json.dumps(lost), encoding="utf-8")
+    code, said = _run_py("--score-only", str(path))
+    assert code == 1, said
+    assert "vampi: found before and missed now: vampi-sql-injection" in said
+    assert "vampi: recall over the weaknesses in reach of a scan is 0.88, under its floor" in said
+
+    # 2. A check starts reporting on the hardened twin what the twin does not
+    #    have: precision falls under its floor.
+    noisy = json.loads(json.dumps(run))
+    sqli = next(f for f in vampi["findings"] if f.get("cwe") == "CWE-89")
+    for t in noisy["targets"]:
+        if t["name"] == "vampi-hardened":
+            t["findings"] += [dict(sqli) for _ in range(3)]
+    path = tmp_path / "noisy.json"
+    path.write_text(json.dumps(noisy), encoding="utf-8")
+    code, said = _run_py("--score-only", str(path))
+    assert code == 1, said
+    assert "vampi-hardened: 3 more false report(s) than before" in said
+    assert "vampi-hardened: precision over all findings is 0.88, under its floor of 1.00" in said
+
+    # 3. A run under a floor is not made the baseline, and the baseline file
+    #    is left as it was.
+    with open(os.path.join(BENCHMARK, "baseline.json"), "rb") as fh:
+        before = fh.read()
+    code, said = _run_py("--score-only", str(path), "--accept")
+    assert code == 1 and "not made the baseline" in said, said
+    with open(os.path.join(BENCHMARK, "baseline.json"), "rb") as fh:
+        assert fh.read() == before

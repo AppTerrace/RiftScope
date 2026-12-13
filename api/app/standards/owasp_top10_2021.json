@@ -1,4 +1,7 @@
 {
+ "id": "owasp_top10",
+ "version": "2021",
+ "kind": "weakness_list",
  "standard": "OWASP Top 10:2021",
  "source": "https://github.com/OWASP/Top10/tree/master/2021/docs/en",
  "published_at": "https://owasp.org/Top10/2021/",

@@ -22,6 +22,12 @@ export interface Me extends User {
   /** The installation requires a second factor and this account, which has a
    *  password, has none yet: it can do nothing else until it sets one up. */
   must_enrol_second_factor?: boolean;
+  /** Not required, but this account runs scans or manages the installation
+   *  and has no second factor. */
+  second_factor_suggested?: boolean;
+  /** The password was made for this account by someone else: it can do
+   *  nothing but change it until it has. */
+  must_change_password?: boolean;
   /** Unused recovery codes of the second factor. */
   recovery_codes_left?: number;
 }
@@ -68,6 +74,8 @@ export interface GroupMapping {
 export interface SignInSettings {
   password_login_enabled: boolean;
   require_second_factor: boolean;
+  /** The roles a second factor is required of (RS_SECOND_FACTOR_ROLES). */
+  second_factor_roles?: string[];
   max_failed_logins: number;
   lockout_minutes: number;
   local_accounts: number;
@@ -145,6 +153,63 @@ export interface DocumentMeta {
   uploaded_at: string;
 }
 
+/** One version of a project's authorization record: what the client's
+ *  signatory permitted, and the document that says so. Never changed once
+ *  recorded; an amendment is the next version. */
+export interface Authorization {
+  id: string;
+  project_id: string;
+  version: number;
+  /** How the version came to be: at activation, by an amendment, or from the
+   *  project's own fields when records were introduced. */
+  origin: "activation" | "amendment" | "migration";
+  in_force: boolean;
+  project_name?: string;
+  organization_name?: string;
+  project_exists?: boolean;
+  approver_name: string;
+  approver_title: string;
+  approver_organization: string;
+  approver_contact: string;
+  signed_on: string | null;
+  window_start: string;
+  window_end: string;
+  timezone: string;
+  /** Hours of the day testing is allowed in, in `timezone`; null: any hour.
+   *  `days`: ISO weekdays, 1 (Monday) to 7. */
+  daily_hours: { from: string; to: string; days: number[] } | null;
+  scope: { target_id: string; type: string; hostname: string; base_url: string }[];
+  out_of_scope: string[];
+  sign_in_hosts: string[];
+  /** What the document permits, by technique (see features/projects/authorization.ts). */
+  techniques: Record<string, boolean>;
+  rate_ceiling: number | null;
+  emergency_contact: string;
+  data_handling: string;
+  document_id: string | null;
+  document_sha256: string;
+  document_filename: string;
+  note: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+/** Someone who is, or could be, a member of a restricted project. */
+export interface ProjectPerson {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+/** GET/PUT /projects/:id/access. */
+export interface ProjectAccess {
+  restricted: boolean;
+  members: ProjectPerson[];
+  /** Every account that could be named, members included. */
+  candidates: ProjectPerson[];
+}
+
 export interface Project {
   id: string;
   organization_id: string;
@@ -163,6 +228,8 @@ export interface Project {
   /** The sample project: around the install's practice target, with no RoE,
    *  no client and no report. It cannot be edited, only removed. */
   is_sample?: boolean;
+  /** Only its named members and administrators can open it. */
+  restricted?: boolean;
   roe_document: DocumentMeta | null;
   roe_signed_by: string;
   roe_signed_on: string | null;
@@ -171,6 +238,8 @@ export interface Project {
   destructive_authorized_at: string | null;
   /** The RoE authorizes scanning private, internal and loopback addresses. */
   allow_private_ips: boolean;
+  /** The RoE authorizes testing a cloud metadata address. */
+  allow_metadata_ip?: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
   /** The RoE allows proof of impact: one harmless fact read where a weakness is proven. */
@@ -188,9 +257,21 @@ export interface Project {
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
   /** The edition of the OWASP Top 10 its reports count findings by. */
-  owasp_top10?: "2021" | "2025";
+  /** The edition of the OWASP Top 10 its reports count by: one of those
+   *  installed (GET /system/standards). */
+  owasp_top10?: string;
   window_open: boolean;
   created_at: string;
+  /** The version of its authorization record in force: none on a draft and
+   *  on the sample project. */
+  authorization?: Authorization | null;
+  /** Set while the project's testing is halted: no scan of its targets
+   *  starts or goes on until the halt is lifted. */
+  halted_at?: string | null;
+  /** Who halted it: the account, and the name as it was then. */
+  halted_by?: string | null;
+  halted_by_name?: string;
+  halt_reason?: string;
 }
 
 export interface Target {
@@ -241,6 +322,9 @@ export interface TargetScanSettings {
   /** The idle-session test: minutes after which a session nobody uses should
    *  have ended (0 or absent: not tested; 60 at most). */
   idle_session_minutes?: number;
+  /** A person's word that the target is an AI application: a scan with both
+   *  keys asks its functions marked as taking a prompt the probes for one. */
+  ai_application?: boolean;
 }
 
 /** A compliance framework a project can be held to. */
@@ -386,7 +470,13 @@ export interface GateDecision {
 export interface AuditEntry {
   id: number;
   created_at: string;
+  /** The actor's address as it is now; "" for the system, and for an account
+   *  that was deleted or whose personal data was erased. */
   actor_email: string;
+  /** The account that did it (null: the system). An entry names its actor by
+   *  this and by `actor_pseudonym`, not by an address. */
+  actor_id?: string | null;
+  actor_pseudonym?: string;
   action: string;
   entity_type: string;
   entity_id: string;
@@ -410,10 +500,31 @@ export interface AuditFacets {
   actors: string[];
 }
 
-export interface AuditVerification {
+/** How the signed checkpoints of the audit log stand against it. */
+export interface AuditCheckpoints {
   ok: boolean;
+  count: number;
+  newest_seq: number | null;
+  newest_at: string | null;
+  newest_through_id: number | null;
+  /** Entries after the newest checkpoint: the chain alone covers them. */
+  entries_after: number;
+  /** SHA-256 of the key checkpoints are signed with now. */
+  key_fingerprint: string;
+  /** One sentence for each checkpoint that does not hold. */
+  problems: string[];
+  /** Stretches without a checkpoint. */
+  gaps: { after: string; before: string }[];
+}
+
+export interface AuditVerification {
+  /** The chain verifies and every checkpoint holds. */
+  ok: boolean;
+  /** The chain alone. Absent from an older server: read as `ok`. */
+  chain_ok?: boolean;
   entries: number;
   first_bad_id: number | null;
+  checkpoints?: AuditCheckpoints | null;
 }
 
 // ── Phase 2 ──────────────────────────────────────────────────────────────
@@ -435,6 +546,10 @@ export type ScanStatus =
 export type ScanIntensity = "passive" | "active" | "thorough" | "safe";
 export type ScanProfile = "quick" | "full" | "focus";
 export type ScanEngine = "baseline" | "nuclei" | "zap" | "apk";
+export type EvidenceState = "recorded" | "described" | "none";
+/** Why a finding holds a report back from release. */
+export type Awaiting = "evidence" | "sign_off" | "";
+
 export type FindingStatus =
   | "open"
   | "confirmed"
@@ -523,6 +638,8 @@ export interface Scan {
       /** Connections an engine tried outside the scope, which the scope proxy refused (count, and the first). */
       refused?: number;
       refused_example?: string;
+      /** An engine that was started in a network of its own, whose only way out was the scope proxy. */
+      confined?: boolean;
       /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
       held_back?: string;
       /** What an engine said that is no finding: ZAP's informational alerts, each kind once
@@ -719,6 +836,9 @@ export interface ScopedEndpoint {
 
 export interface ScanPlan {
   test_classes: string[];
+  /** The impact classes the plan carries, least first (features/scans/impact.ts);
+   *  absent on plans made before they were listed. */
+  impact?: string[];
   severity_floor: Severity;
   scope_hosts: string[];
   estimated_requests: number;
@@ -750,6 +870,16 @@ export interface ScanPlan {
   crawl_max_depth?: number;
   /** The TCP ports a port scan asks (absent on a plan without one). */
   ports?: number[];
+  /** The UDP services a port scan sends one query each (absent on a plan made
+   *  before it did, which opens TCP connections and sends nothing). */
+  udp_ports?: number[];
+  /** A service that says nothing first is sent a short greeting to learn what it is. */
+  service_probes?: boolean;
+  /** Host discovery also sends an ICMP echo, where the scanner's host permits it. */
+  icmp_discovery?: boolean;
+  /** Default credentials are tried at the network services found (both keys
+   *  of the destructive authorization). */
+  network_logins?: boolean;
   /** Approved input tests: the forms and the tests of their fields; those
    *  the plan cannot run, and why (absent on a plan without any). */
   input_tests?: {
@@ -820,22 +950,40 @@ export interface ComplianceControl {
   title: string;
 }
 
-/** EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
- *  use carries it. `known` false: the feed scores none of its CVEs, or there is
- *  no feed — "not known", never zero. */
+/** What the vulnerability feed in use says of a finding's CVEs today, given
+ *  only where that is not what the finding keeps. */
+export interface FindingEpssNow {
+  /** The CVE scored: the highest of those the finding names. */
+  cve: string;
+  score: number;
+  percentile: number;
+  scored_on: string | null;
+  model_version: string;
+}
+
+/** EPSS (FIRST) for a finding that names a CVE: the score the finding keeps,
+ *  as it stood when the finding was last stored. `known` false: it keeps none
+ *  (no feed scored its CVEs then): "not known", never zero. */
 export interface FindingEpss {
   known: boolean;
-  /** The CVE scored: the highest of those the finding names. */
+  /** The CVE scored: the one the finding names or, of several, the one the
+   *  feed in use still gives that score to; "" where it has moved on since
+   *  (the score is the highest of theirs). */
   cve: string;
   /** Probability of exploitation activity in the next 30 days, 0 to 1. */
   score: number | null;
   /** Share of all scored CVEs at or below it, 0 to 1. */
   percentile: number | null;
+  /** The day of the scores it came from: "as of". */
   scored_on: string | null;
+  /** The EPSS model that made it ("v2026.06.15"). */
+  model_version?: string;
   age_days: number | null;
-  /** Older than `stale_after_days`: the feed in use has not been updated since. */
+  /** Older than `stale_after_days`. */
   stale: boolean;
   stale_after_days: number;
+  /** The feed in use today, where it says something else. */
+  now?: FindingEpssNow | null;
 }
 
 export interface Finding {
@@ -849,12 +997,23 @@ export interface Finding {
   confidence: Confidence;
   cvss_vector: string;
   cvss_score: number;
+  /** The CVSS version `cvss_vector` is written in ("3.1", "3.0", "2.0",
+   *  "4.0"), as the vector declares it; "" with no vector. */
+  cvss_version?: string;
   owasp_category: string;
   /** Its category of the Top 10 of 2021 and of 2025, and of the API Security
    *  Top 10 of 2023 on a target that is an API; "" where none applies. */
   owasp_2021?: string;
   owasp_2025?: string;
   owasp_api?: string;
+  /** Every mapping it was issued under, with the standard's version and
+   *  where each came from. A list never has it; one finding read alone does. */
+  mappings?: FindingMapping[];
+  /** What the installed CWE list says of `cwe`: its name there, whether the
+   *  list allows classifying a vulnerability by it (none, unknown, grouping,
+   *  view, deprecated, prohibited, discouraged, allowed_with_review, allowed),
+   *  which version of the list said so, and its reason where it does not. */
+  cwe_listed?: { name: string; state: string; list_version: string; why_not: string } | null;
   cwe: string;
   /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
   cve: string;
@@ -880,11 +1039,16 @@ export interface Finding {
   priority: Priority | null;
   /** One of its CVEs is known to be exploited: why the priority is a step higher. */
   known_exploited?: boolean;
+  /** The day CISA added the CVE to its catalogue, and the version and release
+   *  day of the catalogue that was read, where the feed carried it. */
+  kev_added_on?: string | null;
+  kev_catalog_version?: string;
+  kev_catalog_date?: string | null;
   /** When a newer CVE feed matched a version on record and filed it, with no
    *  request sent; null once a scan, a build or a retest has seen it, and for
    *  every finding that was observed. */
   feed_matched_at?: string | null;
-  /** EPSS for a finding that names a CVE, from the CVE feed in use; null when
+  /** EPSS for a finding that names a CVE, as the finding keeps it; null when
    *  it names none. It changes neither severity nor priority. */
   epss?: FindingEpss | null;
   assignee: FindingAssignee | null;
@@ -910,6 +1074,19 @@ export interface Finding {
   suppressed_by_rule_id?: string | null;
   /** A lead, not yet a finding (see FindingRow.lead). */
   lead?: boolean;
+  /** What stands behind it: a kept request and answer, a screenshot or an
+   *  attached file ("recorded"), text only ("described"), or nothing. */
+  evidence_state?: EvidenceState;
+  /** The person who vouched for it, and when; null until someone has.
+   *  `signed_off_origin` is "migration" for a sign-off read from the audit
+   *  log when sign-offs began to be recorded. */
+  signed_off_at?: string | null;
+  signed_off_by?: string | null;
+  signed_off_by_name?: string;
+  signed_off_origin?: "person" | "migration" | "";
+  /** Why a report with this finding in its body is not released: nothing is
+   *  on record behind it, or nobody signed it off. "" where nothing holds. */
+  awaiting?: Awaiting;
   allowed_transitions: FindingStatus[];
   /** Where it is and which runs report it (GET /findings/{id}). */
   target_label?: string;
@@ -991,6 +1168,10 @@ export interface FindingRow {
    *  no person has looked at it. Reports list it apart and count it in nothing
    *  until someone confirms it. Absent from a server older than leads. */
   lead?: boolean;
+  /** As on a finding (see Finding.evidence_state, Finding.awaiting). */
+  evidence_state?: EvidenceState;
+  signed_off?: boolean;
+  awaiting?: Awaiting;
   last_seen_at: string;
   target_hostname: string;
   /** Still current as of its target's latest completed scan — or, for a
@@ -1086,8 +1267,86 @@ export interface FindingRemediation {
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
-export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
+export type ReportFormat = "pdf" | "html" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
 export type ReportLang = "en" | "id";
+
+/** One mapping a finding was issued under: the standard, its version, the
+ *  item, and where it came from. `origin`: `filed` (the check's own
+ *  category), `cwe` (the list's own weaknesses; `basis` names the one),
+ *  `continued` (carried on from the 2021 category in `basis`), `ours` (this
+ *  product's reading of a list that names no weaknesses), `person` (a person
+ *  wrote or approved it), `ai_approved` (a model proposed it, a person
+ *  approved), `migration` (worked out at an upgrade), `computed` (not on
+ *  record: worked out now, from today's tables). */
+export interface FindingMapping {
+  standard: string;
+  version: string;
+  item: string;
+  origin: "filed" | "cwe" | "continued" | "ours" | "person" | "ai_approved" | "migration" | "computed";
+  basis: string;
+  /** ISO time; "" for one that is not on record. */
+  issued_at: string;
+  /** An ATT&CK technique's name; absent or "" for every other mapping. */
+  title?: string;
+  /** For a Top 10 category that is not what the other edition would lead a
+   *  reader to expect: why. Absent or "" otherwise. */
+  note?: string;
+}
+
+/** One standards file this installation reads (GET /system/standards). */
+export interface InstalledStandard {
+  id: string;
+  version: string;
+  /** weakness_list, controls, requirements, catalogue, techniques, crosswalk… */
+  kind: string;
+  title: string;
+  source: string;
+  published_at: string;
+  /** ISO date: the day the file was read from its source. */
+  retrieved: string;
+  file: string;
+  sha256: string;
+  /** A table of this product's own, not a publisher's list. */
+  ours: boolean;
+}
+
+export interface InstalledStandards {
+  standards: InstalledStandard[];
+  top10: { editions: string[]; new_projects_count_by: string; a_project_that_chose_nothing: string };
+}
+
+/** One standard, in one version, that a stored report used. */
+export interface StandardUsed {
+  standard: string;
+  version: string;
+  title: string;
+  /** Where the list was read, and when. */
+  source?: string;
+  retrieved?: string;
+  /** The vendored file and its SHA-256, for a list this product ships. */
+  file?: string;
+  sha256?: string;
+  /** Findings of the report mapped to it on record, and those worked out
+   *  when the report was generated. */
+  findings?: number;
+  computed?: number;
+  /** The report's Top 10 table counts by this list. */
+  counted_by?: boolean;
+  /** A framework the project is held to. */
+  held_to?: boolean;
+  note?: string;
+  as_of?: string;
+}
+
+/** What today's mapping tables would move in a project, or did. */
+export interface MappingDrift {
+  findings: number;
+  moved: number;
+  /** Findings with no mapping on record that today's tables give one. */
+  never_issued: number;
+  /** The first hundred of `moved`. */
+  moves: { id: string; title: string; before: string[]; after: string[] }[];
+}
 
 export interface Report {
   id: string;
@@ -1123,6 +1382,20 @@ export interface Report {
   released_by_name: string;
   /** The reader may release it now. */
   releasable: boolean;
+  /** SHA-256 (hex) of the file a download hands out now: the marked draft
+   *  until release, the released document after. Empty where none is on
+   *  record. `digest_origin` says when it was taken: as the report was
+   *  generated, or at an upgrade, after it was stored. */
+  sha256: string;
+  digest_origin: "" | "capture" | "migration";
+  /** What holds a draft back from release, as it was generated: how many
+   *  findings of its body nobody had signed off, and how many had nothing on
+   *  record behind them. `regenerate`: a draft from before that was
+   *  recorded. Null where nothing holds it, and for a released report. */
+  held?: { sign_off: number; evidence: number; regenerate: boolean } | null;
+  /** Every standard and version it used, as stored when it was generated.
+   *  Null on a report from before that was recorded. */
+  standards?: StandardUsed[] | null;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
@@ -1247,14 +1520,38 @@ export interface FindingExchange {
   response_body_cut: boolean;
   elapsed_ms: number;
   note: string;
+  /** When the record was stored. */
   created_at: string;
+  /** When the request was sent; null where nobody recorded it. */
+  sent_at?: string | null;
+  /** SHA-256 of the stored record, the name of its form, and where it was
+   *  taken: "capture", or "migration" for a record older than digests. */
+  digest?: string;
+  digest_alg?: string;
+  digest_origin?: string;
+  /** Whether the stored record still matches its digest; null: it has none. */
+  intact?: boolean | null;
+  /** Set on a record a newer scan or retest superseded. */
+  superseded_at?: string | null;
   /** The same request as a command to send it again. */
   curl: string;
 }
 
 export interface FindingProof {
   exchanges: FindingExchange[];
-  screenshot: { content_type: string; size: number; created_at: string } | null;
+  screenshot: {
+    content_type: string;
+    size: number;
+    created_at: string;
+    digest?: string;
+    digest_alg?: string;
+    digest_origin?: string;
+    intact?: boolean | null;
+  } | null;
+  /** What a newer scan or retest superseded, newest first. */
+  earlier?: FindingExchange[];
+  /** How many records no longer match the digest taken when they were stored. */
+  changed?: number;
 }
 
 // ── Area F (UX review 2): users, audit, about ─────────────────────────────
@@ -1263,7 +1560,44 @@ export interface FindingProof {
 export interface UserRow extends User {
   /** While failed sign-ins keep the account locked: until when. */
   locked_until?: string | null;
+  /** When the account's personal data was erased (null: it was not). The row
+   *  stays because work records refer to it; it can never sign in again. */
+  erased_at?: string | null;
 }
+
+/** What erasing an account's personal data did (`POST /users/{id}/erase`). */
+export interface EraseResult {
+  user: UserRow;
+  removed: Record<string, number>;
+  rewritten: Record<string, number>;
+  kept: Record<string, number>;
+  /** Where the address can still be read: table, column and rows. */
+  address_still_found: { table: string; column: string; rows: number }[];
+  not_searched: string[];
+  /** What new audit entries carry in place of the address. */
+  pseudonym: string;
+}
+
+/** Days each class of data is kept after its project was closed (`ai_log`:
+ *  after it was written); 0 keeps the class for good. */
+export interface RetentionPeriods {
+  proof: number;
+  report: number;
+  finding: number;
+  ai_log: number;
+}
+
+export interface Retention extends RetentionPeriods {
+  updated_at: string | null;
+  /** A change is acted on a day after it was made; null where no period is set. */
+  in_force_at: string | null;
+  /** Set on the server (RS_SCAN_REQUEST_LOG_DAYS), shown beside the others. */
+  request_log_days: number;
+  /** What the next sweep would remove: class, kind of record, rows. */
+  due: RetentionDue;
+}
+
+export type RetentionDue = Partial<Record<keyof RetentionPeriods, Record<string, number>>>;
 
 /** An audit entry with the names of what it is about, as they are now
  *  (`GET /audit`); "" when unknown or gone. */

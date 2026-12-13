@@ -11,10 +11,12 @@ from sqlalchemy import ColumnElement, String, and_, cast, func, not_, or_, selec
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app import audit as audit_svc
+from app import audit_checkpoints
 from app.deps import DbSession, require
 from app.models import (
     AiProposal,
     ApkAnalysis,
+    AuditCheckpoint,
     AuditLog,
     Finding,
     Organization,
@@ -24,7 +26,17 @@ from app.models import (
     User,
 )
 from app.rbac import Permission
-from app.schemas import AuditFacetsOut, AuditLogOut, AuditPageOut, AuditVerifyOut
+from app.schemas import (
+    AuditCheckpointKeyOut,
+    AuditCheckpointOut,
+    AuditCheckpointsOut,
+    AuditFacetsOut,
+    AuditGapOut,
+    AuditLogOut,
+    AuditPageOut,
+    AuditVerifyOut,
+)
+from app.scoping import closed_projects, not_closed
 from app.serializers import audit_out
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -55,9 +67,24 @@ def _like_escape(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _open_to(reader: User) -> list[ColumnElement[bool]]:
+    """Entries about a restricted project are for its members and
+    administrators (app/scoping.py). An entry is told to be about a project by
+    the project or the target it names, or by being about the project
+    itself; one that names neither is not held back."""
+    closed = closed_projects(reader)
+    if closed is None:
+        return []
+    closed_as_text = select(cast(Project.id, String)).where(Project.id.in_(closed))
+    return [
+        *not_closed(reader, AuditLog.project_id, AuditLog.target_id),
+        or_(AuditLog.entity_type.not_in((_NEW, _OLD)), AuditLog.entity_id.not_in(closed_as_text)),
+    ]
+
+
 @router.get("", response_model=AuditPageOut)
 def list_audit(
-    _: AuditReader,
+    reader: AuditReader,
     db: DbSession,
     q: Annotated[str | None, Query(max_length=200)] = None,
     action: str | None = None,
@@ -78,7 +105,7 @@ def list_audit(
     ``before_id`` (keyset: pass the last id seen; stays fast however deep you go).
     Each entry carries the names of the people and things it is about, as they
     are now."""
-    conds: list[ColumnElement[bool]] = []
+    conds: list[ColumnElement[bool]] = _open_to(reader)
     if no_sign_ins:
         conds.append(not_(AuditLog.action.like("auth.%")))
     if action is not None:
@@ -86,7 +113,7 @@ def list_audit(
     if entity_type is not None:
         conds.append(AuditLog.entity_type.in_(_with_legacy(entity_type)))
     if actor is not None:
-        conds.append(AuditLog.actor_email == actor)
+        conds.append(audit_svc.by_actor(actor))
     if since is not None:
         conds.append(AuditLog.created_at >= since)
     if until is not None:
@@ -132,6 +159,10 @@ def _named_like(pattern: str) -> ColumnElement[bool]:
 
     return or_(
         AuditLog.actor_email.in_(select(User.email).where(like(User.name))),
+        # Entries since migration 0088 name the actor by account, not address.
+        AuditLog.actor_id.in_(
+            select(User.id).where(User.erased_at.is_(None), or_(like(User.name), like(User.email)))
+        ),
         AuditLog.target_id.in_(
             select(Target.id).where(or_(like(Target.label), like(Target.hostname)))
         ),
@@ -184,12 +215,15 @@ def _named(db: Session, entries: list[AuditLog]) -> list[AuditLogOut]:
         if e.project_id is not None:
             wanted["project"].add(e.project_id)
     names = {kind: _lookup(db, kind, ids) for kind, ids in wanted.items()}
+    # Earlier entries name their actor by address only where the account was
+    # not known; later ones by account. Both are looked up as they are now.
     emails = {e.actor_email for e in entries if e.actor_email}
-    people = (
+    by_address = (
         {u.email: u.name or u.email for u in db.scalars(select(User).where(User.email.in_(emails)))}
         if emails
         else {}
     )
+    people = audit_svc.actors(db, entries)
 
     out: list[AuditLogOut] = []
     for e in entries:
@@ -198,7 +232,9 @@ def _named(db: Session, entries: list[AuditLog]) -> list[AuditLogOut]:
         out.append(
             audit_out(e).model_copy(
                 update={
-                    "actor_name": people.get(e.actor_email, ""),
+                    "actor_email": audit_svc.actor_address(e, people),
+                    "actor_name": audit_svc.actor_name(e, people)
+                    or by_address.get(e.actor_email, ""),
                     "entity_name": names.get(kind, {}).get(entity, "") if entity else "",
                     "target_name": names["target"].get(e.target_id, "") if e.target_id else "",
                     "project_name": names["project"].get(e.project_id, "") if e.project_id else "",
@@ -216,16 +252,93 @@ def audit_facets(_: AuditReader, db: DbSession) -> AuditFacetsOut:
     return AuditFacetsOut(
         actions=distinct(AuditLog.action),
         entity_types=distinct(AuditLog.entity_type),
-        actors=list(
-            db.scalars(select(AuditLog.actor_email).distinct().order_by(AuditLog.actor_email))
+        # The addresses earlier entries were written with, and those of the
+        # accounts later entries name, as they are now.
+        actors=sorted(
+            set(db.scalars(select(AuditLog.actor_email).distinct()))
+            | set(
+                db.scalars(
+                    select(User.email).where(
+                        User.erased_at.is_(None),
+                        User.id.in_(
+                            select(AuditLog.actor_id).where(AuditLog.actor_id.is_not(None))
+                        ),
+                    )
+                )
+            )
         ),
+    )
+
+
+def checkpoints_out(db: Session) -> AuditCheckpointsOut:
+    found = audit_checkpoints.standing(db)
+    return AuditCheckpointsOut(
+        ok=found.ok,
+        count=found.count,
+        newest_seq=found.newest_seq,
+        newest_at=found.newest_at,
+        newest_through_id=found.newest_through_id,
+        entries_after=found.entries_after,
+        key_fingerprint=found.key,
+        problems=found.problems,
+        gaps=[AuditGapOut(after=a, before=b) for a, b in found.gaps],
     )
 
 
 @router.get("/verify", response_model=AuditVerifyOut)
 def verify_audit(_: AuditReader, db: DbSession) -> AuditVerifyOut:
-    ok, first_bad, entries = audit_svc.verify_chain(db)
-    return AuditVerifyOut(ok=ok, entries=entries, first_bad_id=first_bad)
+    """Recompute the chain, and hold every signed checkpoint against it: a
+    chain that was recomputed after a change verifies by itself, and no
+    longer has the hash a checkpoint signed."""
+    chain_ok, first_bad, entries = audit_svc.verify_chain(db)
+    checkpoints = checkpoints_out(db)
+    return AuditVerifyOut(
+        ok=chain_ok and checkpoints.ok,
+        chain_ok=chain_ok,
+        entries=entries,
+        first_bad_id=first_bad,
+        checkpoints=checkpoints,
+    )
+
+
+@router.get("/checkpoints", response_model=list[AuditCheckpointOut])
+def list_checkpoints(
+    _: AuditReader,
+    db: DbSession,
+    before: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[AuditCheckpointOut]:
+    """The signed checkpoints, newest first, each with the statement that was
+    signed and its signature: what someone needs to check one without this
+    installation, given the public key (``/checkpoints/key``)."""
+    q = select(AuditCheckpoint).order_by(AuditCheckpoint.seq.desc()).limit(limit)
+    if before is not None:
+        q = q.where(AuditCheckpoint.seq < before)
+    return [
+        AuditCheckpointOut(
+            seq=c.seq,
+            created_at=c.created_at,
+            through_id=c.through_id,
+            scope=c.scope,
+            chain_ok=c.chain_ok,
+            key_fingerprint=c.key_fingerprint,
+            statement=c.statement,
+            signature=c.signature,
+        )
+        for c in db.scalars(q)
+    ]
+
+
+@router.get("/checkpoints/key", response_model=AuditCheckpointKeyOut)
+def checkpoint_key(_: AuditReader) -> AuditCheckpointKeyOut:
+    """The public key checkpoints are signed with now. Its fingerprint is
+    what to write down outside this installation."""
+    pem = audit_checkpoints.signer().public_key_pem().decode()
+    return AuditCheckpointKeyOut(
+        alg=audit_checkpoints.ALG,
+        fingerprint=audit_checkpoints.fingerprint(pem),
+        public_key_pem=pem,
+    )
 
 
 # How many entries one export hands over; ``after`` asks for the next lot.
@@ -248,19 +361,34 @@ def export_audit(
 
     The screen's list shows names in place of ids and is paged for reading;
     this is the record itself, for a machine. Asking for it is written to
-    the log, as reading anything of weight is."""
+    the log, as reading anything of weight is.
+
+    An entry about a restricted project is handed to its members and to
+    administrators. Anyone else gets its place in the chain and nothing of
+    what it says: its id, the hash before it and its own, and ``withheld``.
+    The chain's links can still be followed across it; ``X-Audit-Withheld``
+    says how many there were."""
     rows = db.scalars(
         select(AuditLog).where(AuditLog.id > after).order_by(AuditLog.id).limit(limit + 1)
     ).all()
     more, rows = len(rows) > limit, list(rows[:limit])
     last = rows[-1].id if rows else after
+    shown = _open_to(actor)
+    open_ids = (
+        set(db.scalars(select(AuditLog.id).where(AuditLog.id.in_([e.id for e in rows]), *shown)))
+        if shown and rows
+        else {e.id for e in rows}
+    )
+    withheld = len(rows) - len(open_ids)
+
+    def line(e: AuditLog) -> dict[str, Any]:
+        if e.id in open_ids:
+            return audit_svc.export_line(e)
+        return {"id": e.id, "prev_hash": e.prev_hash, "hash": e.hash, "withheld": True}
 
     def lines() -> Iterable[bytes]:
         for e in rows:
-            yield (
-                json.dumps(audit_svc.export_line(e), sort_keys=True, separators=(",", ":")).encode()
-                + b"\n"
-            )
+            yield json.dumps(line(e), sort_keys=True, separators=(",", ":")).encode() + b"\n"
 
     audit_svc.record(
         db,
@@ -268,7 +396,7 @@ def export_audit(
         action="audit.export",
         entity_type="audit",
         entity_id="",
-        details={"after": after, "entries": len(rows), "last_id": last},
+        details={"after": after, "entries": len(rows), "last_id": last, "withheld": withheld},
     )
     db.commit()
     return StreamingResponse(
@@ -277,6 +405,7 @@ def export_audit(
         headers={
             "X-Audit-Last-Id": str(last),
             "X-Audit-More": "true" if more else "false",
+            "X-Audit-Withheld": str(withheld),
             "Content-Disposition": f'attachment; filename="audit-after-{after}.ndjson"',
         },
     )

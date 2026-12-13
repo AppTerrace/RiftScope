@@ -37,6 +37,37 @@ everything else it lists apart as a lead, for a person to confirm or dismiss
 show with no person in between, and *false reports, of them established* is what
 it would wrongly show. The other findings and false reports are leads.
 
+## Recall and precision
+
+| Application | Recall, in reach of a scan | Recall, every known weakness | Precision, all findings | Precision, established findings | Not judged |
+|---|---|---|---|---|---|
+| DVGA (GraphQL) | 70.0% (7 of 10) | 41.2% (7 of 17) | 100.0% (28 of 28) | 100.0% (19 of 19) | 0 |
+| DVWA (security level impossible), hardened twin | 50.0% (1 of 2) | 50.0% (1 of 2) | 95.5% (63 of 66) | 100.0% (20 of 20) | 0 |
+| DVWA (security level low) | 92.3% (12 of 13) | 60.0% (12 of 20) | 96.8% (92 of 95) | 100.0% (34 of 34) | 0 |
+| Gitea 1.24 (a sound application) | n/a (0 of 0) | n/a (0 of 0) | 90.5% (19 of 21) | 100.0% (13 of 13) | 0 |
+| OWASP Juice Shop | 71.4% (15 of 21) | 19.5% (16 of 82) | 98.5% (129 of 131) | 100.0% (70 of 70) | 0 |
+| VAmPI, hardened twin | 100.0% (3 of 3) | 100.0% (3 of 3) | 100.0% (22 of 22) | 100.0% (8 of 8) | 0 |
+| VAmPI | 100.0% (8 of 8) | 88.9% (8 of 9) | 100.0% (28 of 28) | 100.0% (13 of 13) | 0 |
+
+*Recall*: of the known weaknesses, the share a finding showed. The first column
+divides by the weaknesses an automated scan can be expected to reach; the second
+by every weakness the application is known to have, those left to a person
+included, so it says how much of the application a scan alone accounts for.
+*Precision*: of the findings somebody could judge, the share that are true: a
+finding that shows a known weakness, or one a person checked and found true,
+against one a person judged false or, on a hardened twin, a report of a weakness
+the twin does not have. A finding nobody has judged is in neither number.
+A rate with nothing to divide by is given as n/a. The floors a run is held to are
+in `tools/benchmark/baseline.json` (`floors`).
+
+| Engine | Findings judged | True | False | Precision | Not judged |
+|---|---|---|---|---|---|
+| RiftScope | 311 | 308 | 3 | 99.0% | 0 |
+| ZAP | 80 | 73 | 7 | 91.2% | 0 |
+
+A finding is counted under the engine that reported it. An engine that is not in
+this table reported nothing in this run.
+
 ## DVGA (GraphQL)
 
 Image `dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957`.
@@ -616,3 +647,4 @@ Found beside the list, each checked by a person:
 - 2026-11-27: DVWA's command injection, found by every run before, was missed: the safety work of 26 November had put "exec" among the words that mark a link as doing something when merely asked for, and the page of that module is /vulnerabilities/exec/ — not crawled without both keys, not attacked with them. "exec" is off the built-in list ("execute" stays; a target's own settings can name it). This is the nearest thing to a fitting on this list — a word taken off because an application here has a page of that name — and it is said as one; the reason given for it is that the word names the page a command is typed into, as "pay" and "send" name pages with a form. Found on the way and general: a reconnaissance that left action links alone was complete and no later round went back; where both keys can be turned it is now proposed once more, in the round that follows such links.
 - 2026-11-27: Juice Shop stood at 8 of 21 against targets of 12, 14 and 16, and the owner asked for the scanner to be brought to them. Each miss was traced on a run of the pinned image, and what kept the scan from it was changed where that is general — for every application of the kind, with a stand-in and a "must not report" twin in the test suite. No path, name or value of Juice Shop's is in the engine. What was changed: an API's answers no longer use up the crawl's page cap, so the page the server draws itself (/profile) is read; an address that sends the visitor elsewhere is asked whether its parameter decides where, also behind an allow-list; the scan's browser opens forty of an application's views in place of nine and asks about a view's own parameter (the search view's script injection); a list of an API is followed to one of its objects, which is the function the account checks need (/api/Users/{id}); an object whose address says it takes a write is sent back as it was read with no session (a product changed by anyone); a form field that asks for an address is handed the callback listener's (the profile picture's fetch); a password a script gives a name to is reported. Its number moves because of all of it; DVWA's open redirect, which only ZAP had reported, is now the engine's own finding.
 - 2026-11-27: What that work cost and what it did not reach, said here because a scorecard shows neither. A reconnaissance of Juice Shop sends about 2,100 requests where it sent 1,200, and its second round about 5,200 where it sent 2,600: the per-address checks run on up to sixty API answers beside thirty pages, and each files its own finding of what is the same for all of them (a wildcard CORS header, no Cache-Control) — "found beside the list" grows by those. ZAP reported two things on pages not read before that are not there, both leads, both judged false by hand: a reflected script in the address of the profile picture — its reflected scripts are now asked again by the scan's own client with a marker, as its pauses are, and this one is no longer filed, nor one on DVWA that ZAP had put down to the wrong field — and a debug message in the list of the shop's hints, which stays: Juice Shop has two false reports where it had one, neither established. The first form of the test for a write taken with no session filed a lead on DVWA, whose demonstration API answers a write and keeps nothing; it now reports only what the object, read again, shows. Still missed, and why: the access logs (an address nothing names), the registration's two weaknesses and the basket's negative quantity (their requests are sent by a form of the single-page application whose fields have no names, which the input tests cannot yet fill and capture), the complaint upload (the same, with a file), the vulnerable library (its version is in a backup file the server refuses without a trick of encoding).
+- 2026-12-12: On OWASP crAPI the scan gave its session up in the round that carries most of the tests. The page verifies its token by a POST that has the token in its body; the SQL injection test changed that body, crAPI answered 401 to the changed token, and the transport took each such answer for a dropped session: it signed in again, did not repeat the request (it had a body), and after five such sign-ins called the session lost and asked nothing more. The session had never been lost. A request that carries a body or changes state, answered as to someone logged out, is now followed by the target's logged-in check where it has one: if the check passes with the session as it stands, nobody is signed in again and that path's answers are not followed up further. A correction to how a session is watched on every target with a logged-in check, not a check fitted to crAPI: no test was changed to find more there. A session that is really dropped fails the check and is signed in to again as before (api/tests/test_review_net.py).

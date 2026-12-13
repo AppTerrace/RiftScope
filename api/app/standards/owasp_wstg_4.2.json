@@ -1,0 +1,592 @@
+{
+  "id": "owasp_wstg",
+  "version": "4.2",
+  "kind": "testing_guide",
+  "standard": "OWASP Web Security Testing Guide v4.2",
+  "source": "https://github.com/OWASP/wstg/tree/v4.2",
+  "published_at": "https://wstg.owasp.org/v4.2/",
+  "retrieved": "2026-12-12",
+  "license": "CC BY-SA 4.0 (OWASP Web Security Testing Guide)",
+  "read_from": [
+    {
+      "file": "checklist/checklist.json",
+      "sha256": "12e11356b02fc9d6ea1b65554145e14dfdffceb9829ff9d93edf14d3654bdf3c"
+    },
+    {
+      "file": "document/README.md",
+      "sha256": "84bbed0c0f4170d309cb10c6e66a74fb642bc897b549653d832a45704501315c"
+    }
+  ],
+  "note": "The guide's test cases, in the guide's order: per case its identifier (from the guide's checklist), its section number (from the guide's table of contents) and its page in the guide's repository, under document/4-Web_Application_Security_Testing/. No title, objective or other text of the guide is carried: the words a report prints beside an identifier are this product's own. The checklist at this tag lists WSTG-INPV-13 twice; the second page (13-Testing_for_Buffer_Overflow.md) is not in the table of contents and says only that its content has been removed, so it is not a case here.",
+  "areas": [
+    {
+      "code": "INFO",
+      "section": "4.1",
+      "folder": "01-Information_Gathering",
+      "cases": [
+        {
+          "id": "WSTG-INFO-01",
+          "section": "4.1.1",
+          "page": "01-Information_Gathering/01-Conduct_Search_Engine_Discovery_Reconnaissance_for_Information_Leakage.md"
+        },
+        {
+          "id": "WSTG-INFO-02",
+          "section": "4.1.2",
+          "page": "01-Information_Gathering/02-Fingerprint_Web_Server.md"
+        },
+        {
+          "id": "WSTG-INFO-03",
+          "section": "4.1.3",
+          "page": "01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage.md"
+        },
+        {
+          "id": "WSTG-INFO-04",
+          "section": "4.1.4",
+          "page": "01-Information_Gathering/04-Enumerate_Applications_on_Webserver.md"
+        },
+        {
+          "id": "WSTG-INFO-05",
+          "section": "4.1.5",
+          "page": "01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage.md"
+        },
+        {
+          "id": "WSTG-INFO-06",
+          "section": "4.1.6",
+          "page": "01-Information_Gathering/06-Identify_Application_Entry_Points.md"
+        },
+        {
+          "id": "WSTG-INFO-07",
+          "section": "4.1.7",
+          "page": "01-Information_Gathering/07-Map_Execution_Paths_Through_Application.md"
+        },
+        {
+          "id": "WSTG-INFO-08",
+          "section": "4.1.8",
+          "page": "01-Information_Gathering/08-Fingerprint_Web_Application_Framework.md"
+        },
+        {
+          "id": "WSTG-INFO-09",
+          "section": "4.1.9",
+          "page": "01-Information_Gathering/09-Fingerprint_Web_Application.md"
+        },
+        {
+          "id": "WSTG-INFO-10",
+          "section": "4.1.10",
+          "page": "01-Information_Gathering/10-Map_Application_Architecture.md"
+        }
+      ]
+    },
+    {
+      "code": "CONF",
+      "section": "4.2",
+      "folder": "02-Configuration_and_Deployment_Management_Testing",
+      "cases": [
+        {
+          "id": "WSTG-CONF-01",
+          "section": "4.2.1",
+          "page": "02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration.md"
+        },
+        {
+          "id": "WSTG-CONF-02",
+          "section": "4.2.2",
+          "page": "02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration.md"
+        },
+        {
+          "id": "WSTG-CONF-03",
+          "section": "4.2.3",
+          "page": "02-Configuration_and_Deployment_Management_Testing/03-Test_File_Extensions_Handling_for_Sensitive_Information.md"
+        },
+        {
+          "id": "WSTG-CONF-04",
+          "section": "4.2.4",
+          "page": "02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information.md"
+        },
+        {
+          "id": "WSTG-CONF-05",
+          "section": "4.2.5",
+          "page": "02-Configuration_and_Deployment_Management_Testing/05-Enumerate_Infrastructure_and_Application_Admin_Interfaces.md"
+        },
+        {
+          "id": "WSTG-CONF-06",
+          "section": "4.2.6",
+          "page": "02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods.md"
+        },
+        {
+          "id": "WSTG-CONF-07",
+          "section": "4.2.7",
+          "page": "02-Configuration_and_Deployment_Management_Testing/07-Test_HTTP_Strict_Transport_Security.md"
+        },
+        {
+          "id": "WSTG-CONF-08",
+          "section": "4.2.8",
+          "page": "02-Configuration_and_Deployment_Management_Testing/08-Test_RIA_Cross_Domain_Policy.md"
+        },
+        {
+          "id": "WSTG-CONF-09",
+          "section": "4.2.9",
+          "page": "02-Configuration_and_Deployment_Management_Testing/09-Test_File_Permission.md"
+        },
+        {
+          "id": "WSTG-CONF-10",
+          "section": "4.2.10",
+          "page": "02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover.md"
+        },
+        {
+          "id": "WSTG-CONF-11",
+          "section": "4.2.11",
+          "page": "02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage.md"
+        }
+      ]
+    },
+    {
+      "code": "IDNT",
+      "section": "4.3",
+      "folder": "03-Identity_Management_Testing",
+      "cases": [
+        {
+          "id": "WSTG-IDNT-01",
+          "section": "4.3.1",
+          "page": "03-Identity_Management_Testing/01-Test_Role_Definitions.md"
+        },
+        {
+          "id": "WSTG-IDNT-02",
+          "section": "4.3.2",
+          "page": "03-Identity_Management_Testing/02-Test_User_Registration_Process.md"
+        },
+        {
+          "id": "WSTG-IDNT-03",
+          "section": "4.3.3",
+          "page": "03-Identity_Management_Testing/03-Test_Account_Provisioning_Process.md"
+        },
+        {
+          "id": "WSTG-IDNT-04",
+          "section": "4.3.4",
+          "page": "03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account.md"
+        },
+        {
+          "id": "WSTG-IDNT-05",
+          "section": "4.3.5",
+          "page": "03-Identity_Management_Testing/05-Testing_for_Weak_or_Unenforced_Username_Policy.md"
+        }
+      ]
+    },
+    {
+      "code": "ATHN",
+      "section": "4.4",
+      "folder": "04-Authentication_Testing",
+      "cases": [
+        {
+          "id": "WSTG-ATHN-01",
+          "section": "4.4.1",
+          "page": "04-Authentication_Testing/01-Testing_for_Credentials_Transported_over_an_Encrypted_Channel.md"
+        },
+        {
+          "id": "WSTG-ATHN-02",
+          "section": "4.4.2",
+          "page": "04-Authentication_Testing/02-Testing_for_Default_Credentials.md"
+        },
+        {
+          "id": "WSTG-ATHN-03",
+          "section": "4.4.3",
+          "page": "04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism.md"
+        },
+        {
+          "id": "WSTG-ATHN-04",
+          "section": "4.4.4",
+          "page": "04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema.md"
+        },
+        {
+          "id": "WSTG-ATHN-05",
+          "section": "4.4.5",
+          "page": "04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password.md"
+        },
+        {
+          "id": "WSTG-ATHN-06",
+          "section": "4.4.6",
+          "page": "04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses.md"
+        },
+        {
+          "id": "WSTG-ATHN-07",
+          "section": "4.4.7",
+          "page": "04-Authentication_Testing/07-Testing_for_Weak_Password_Policy.md"
+        },
+        {
+          "id": "WSTG-ATHN-08",
+          "section": "4.4.8",
+          "page": "04-Authentication_Testing/08-Testing_for_Weak_Security_Question_Answer.md"
+        },
+        {
+          "id": "WSTG-ATHN-09",
+          "section": "4.4.9",
+          "page": "04-Authentication_Testing/09-Testing_for_Weak_Password_Change_or_Reset_Functionalities.md"
+        },
+        {
+          "id": "WSTG-ATHN-10",
+          "section": "4.4.10",
+          "page": "04-Authentication_Testing/10-Testing_for_Weaker_Authentication_in_Alternative_Channel.md"
+        }
+      ]
+    },
+    {
+      "code": "ATHZ",
+      "section": "4.5",
+      "folder": "05-Authorization_Testing",
+      "cases": [
+        {
+          "id": "WSTG-ATHZ-01",
+          "section": "4.5.1",
+          "page": "05-Authorization_Testing/01-Testing_Directory_Traversal_File_Include.md"
+        },
+        {
+          "id": "WSTG-ATHZ-02",
+          "section": "4.5.2",
+          "page": "05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema.md"
+        },
+        {
+          "id": "WSTG-ATHZ-03",
+          "section": "4.5.3",
+          "page": "05-Authorization_Testing/03-Testing_for_Privilege_Escalation.md"
+        },
+        {
+          "id": "WSTG-ATHZ-04",
+          "section": "4.5.4",
+          "page": "05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References.md"
+        }
+      ]
+    },
+    {
+      "code": "SESS",
+      "section": "4.6",
+      "folder": "06-Session_Management_Testing",
+      "cases": [
+        {
+          "id": "WSTG-SESS-01",
+          "section": "4.6.1",
+          "page": "06-Session_Management_Testing/01-Testing_for_Session_Management_Schema.md"
+        },
+        {
+          "id": "WSTG-SESS-02",
+          "section": "4.6.2",
+          "page": "06-Session_Management_Testing/02-Testing_for_Cookies_Attributes.md"
+        },
+        {
+          "id": "WSTG-SESS-03",
+          "section": "4.6.3",
+          "page": "06-Session_Management_Testing/03-Testing_for_Session_Fixation.md"
+        },
+        {
+          "id": "WSTG-SESS-04",
+          "section": "4.6.4",
+          "page": "06-Session_Management_Testing/04-Testing_for_Exposed_Session_Variables.md"
+        },
+        {
+          "id": "WSTG-SESS-05",
+          "section": "4.6.5",
+          "page": "06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery.md"
+        },
+        {
+          "id": "WSTG-SESS-06",
+          "section": "4.6.6",
+          "page": "06-Session_Management_Testing/06-Testing_for_Logout_Functionality.md"
+        },
+        {
+          "id": "WSTG-SESS-07",
+          "section": "4.6.7",
+          "page": "06-Session_Management_Testing/07-Testing_Session_Timeout.md"
+        },
+        {
+          "id": "WSTG-SESS-08",
+          "section": "4.6.8",
+          "page": "06-Session_Management_Testing/08-Testing_for_Session_Puzzling.md"
+        },
+        {
+          "id": "WSTG-SESS-09",
+          "section": "4.6.9",
+          "page": "06-Session_Management_Testing/09-Testing_for_Session_Hijacking.md"
+        }
+      ]
+    },
+    {
+      "code": "INPV",
+      "section": "4.7",
+      "folder": "07-Input_Validation_Testing",
+      "cases": [
+        {
+          "id": "WSTG-INPV-01",
+          "section": "4.7.1",
+          "page": "07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting.md"
+        },
+        {
+          "id": "WSTG-INPV-02",
+          "section": "4.7.2",
+          "page": "07-Input_Validation_Testing/02-Testing_for_Stored_Cross_Site_Scripting.md"
+        },
+        {
+          "id": "WSTG-INPV-03",
+          "section": "4.7.3",
+          "page": "07-Input_Validation_Testing/03-Testing_for_HTTP_Verb_Tampering.md"
+        },
+        {
+          "id": "WSTG-INPV-04",
+          "section": "4.7.4",
+          "page": "07-Input_Validation_Testing/04-Testing_for_HTTP_Parameter_Pollution.md"
+        },
+        {
+          "id": "WSTG-INPV-05",
+          "section": "4.7.5",
+          "page": "07-Input_Validation_Testing/05-Testing_for_SQL_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-06",
+          "section": "4.7.6",
+          "page": "07-Input_Validation_Testing/06-Testing_for_LDAP_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-07",
+          "section": "4.7.7",
+          "page": "07-Input_Validation_Testing/07-Testing_for_XML_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-08",
+          "section": "4.7.8",
+          "page": "07-Input_Validation_Testing/08-Testing_for_SSI_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-09",
+          "section": "4.7.9",
+          "page": "07-Input_Validation_Testing/09-Testing_for_XPath_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-10",
+          "section": "4.7.10",
+          "page": "07-Input_Validation_Testing/10-Testing_for_IMAP_SMTP_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-11",
+          "section": "4.7.11",
+          "page": "07-Input_Validation_Testing/11-Testing_for_Code_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-12",
+          "section": "4.7.12",
+          "page": "07-Input_Validation_Testing/12-Testing_for_Command_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-13",
+          "section": "4.7.13",
+          "page": "07-Input_Validation_Testing/13-Testing_for_Format_String_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-14",
+          "section": "4.7.14",
+          "page": "07-Input_Validation_Testing/14-Testing_for_Incubated_Vulnerability.md"
+        },
+        {
+          "id": "WSTG-INPV-15",
+          "section": "4.7.15",
+          "page": "07-Input_Validation_Testing/15-Testing_for_HTTP_Splitting_Smuggling.md"
+        },
+        {
+          "id": "WSTG-INPV-16",
+          "section": "4.7.16",
+          "page": "07-Input_Validation_Testing/16-Testing_for_HTTP_Incoming_Requests.md"
+        },
+        {
+          "id": "WSTG-INPV-17",
+          "section": "4.7.17",
+          "page": "07-Input_Validation_Testing/17-Testing_for_Host_Header_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-18",
+          "section": "4.7.18",
+          "page": "07-Input_Validation_Testing/18-Testing_for_Server-side_Template_Injection.md"
+        },
+        {
+          "id": "WSTG-INPV-19",
+          "section": "4.7.19",
+          "page": "07-Input_Validation_Testing/19-Testing_for_Server-Side_Request_Forgery.md"
+        }
+      ]
+    },
+    {
+      "code": "ERRH",
+      "section": "4.8",
+      "folder": "08-Testing_for_Error_Handling",
+      "cases": [
+        {
+          "id": "WSTG-ERRH-01",
+          "section": "4.8.1",
+          "page": "08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling.md"
+        },
+        {
+          "id": "WSTG-ERRH-02",
+          "section": "4.8.2",
+          "page": "08-Testing_for_Error_Handling/02-Testing_for_Stack_Traces.md"
+        }
+      ]
+    },
+    {
+      "code": "CRYP",
+      "section": "4.9",
+      "folder": "09-Testing_for_Weak_Cryptography",
+      "cases": [
+        {
+          "id": "WSTG-CRYP-01",
+          "section": "4.9.1",
+          "page": "09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security.md"
+        },
+        {
+          "id": "WSTG-CRYP-02",
+          "section": "4.9.2",
+          "page": "09-Testing_for_Weak_Cryptography/02-Testing_for_Padding_Oracle.md"
+        },
+        {
+          "id": "WSTG-CRYP-03",
+          "section": "4.9.3",
+          "page": "09-Testing_for_Weak_Cryptography/03-Testing_for_Sensitive_Information_Sent_via_Unencrypted_Channels.md"
+        },
+        {
+          "id": "WSTG-CRYP-04",
+          "section": "4.9.4",
+          "page": "09-Testing_for_Weak_Cryptography/04-Testing_for_Weak_Encryption.md"
+        }
+      ]
+    },
+    {
+      "code": "BUSL",
+      "section": "4.10",
+      "folder": "10-Business_Logic_Testing",
+      "cases": [
+        {
+          "id": "WSTG-BUSL-01",
+          "section": "4.10.1",
+          "page": "10-Business_Logic_Testing/01-Test_Business_Logic_Data_Validation.md"
+        },
+        {
+          "id": "WSTG-BUSL-02",
+          "section": "4.10.2",
+          "page": "10-Business_Logic_Testing/02-Test_Ability_to_Forge_Requests.md"
+        },
+        {
+          "id": "WSTG-BUSL-03",
+          "section": "4.10.3",
+          "page": "10-Business_Logic_Testing/03-Test_Integrity_Checks.md"
+        },
+        {
+          "id": "WSTG-BUSL-04",
+          "section": "4.10.4",
+          "page": "10-Business_Logic_Testing/04-Test_for_Process_Timing.md"
+        },
+        {
+          "id": "WSTG-BUSL-05",
+          "section": "4.10.5",
+          "page": "10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits.md"
+        },
+        {
+          "id": "WSTG-BUSL-06",
+          "section": "4.10.6",
+          "page": "10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows.md"
+        },
+        {
+          "id": "WSTG-BUSL-07",
+          "section": "4.10.7",
+          "page": "10-Business_Logic_Testing/07-Test_Defenses_Against_Application_Misuse.md"
+        },
+        {
+          "id": "WSTG-BUSL-08",
+          "section": "4.10.8",
+          "page": "10-Business_Logic_Testing/08-Test_Upload_of_Unexpected_File_Types.md"
+        },
+        {
+          "id": "WSTG-BUSL-09",
+          "section": "4.10.9",
+          "page": "10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files.md"
+        }
+      ]
+    },
+    {
+      "code": "CLNT",
+      "section": "4.11",
+      "folder": "11-Client-side_Testing",
+      "cases": [
+        {
+          "id": "WSTG-CLNT-01",
+          "section": "4.11.1",
+          "page": "11-Client-side_Testing/01-Testing_for_DOM-based_Cross_Site_Scripting.md"
+        },
+        {
+          "id": "WSTG-CLNT-02",
+          "section": "4.11.2",
+          "page": "11-Client-side_Testing/02-Testing_for_JavaScript_Execution.md"
+        },
+        {
+          "id": "WSTG-CLNT-03",
+          "section": "4.11.3",
+          "page": "11-Client-side_Testing/03-Testing_for_HTML_Injection.md"
+        },
+        {
+          "id": "WSTG-CLNT-04",
+          "section": "4.11.4",
+          "page": "11-Client-side_Testing/04-Testing_for_Client-side_URL_Redirect.md"
+        },
+        {
+          "id": "WSTG-CLNT-05",
+          "section": "4.11.5",
+          "page": "11-Client-side_Testing/05-Testing_for_CSS_Injection.md"
+        },
+        {
+          "id": "WSTG-CLNT-06",
+          "section": "4.11.6",
+          "page": "11-Client-side_Testing/06-Testing_for_Client-side_Resource_Manipulation.md"
+        },
+        {
+          "id": "WSTG-CLNT-07",
+          "section": "4.11.7",
+          "page": "11-Client-side_Testing/07-Testing_Cross_Origin_Resource_Sharing.md"
+        },
+        {
+          "id": "WSTG-CLNT-08",
+          "section": "4.11.8",
+          "page": "11-Client-side_Testing/08-Testing_for_Cross_Site_Flashing.md"
+        },
+        {
+          "id": "WSTG-CLNT-09",
+          "section": "4.11.9",
+          "page": "11-Client-side_Testing/09-Testing_for_Clickjacking.md"
+        },
+        {
+          "id": "WSTG-CLNT-10",
+          "section": "4.11.10",
+          "page": "11-Client-side_Testing/10-Testing_WebSockets.md"
+        },
+        {
+          "id": "WSTG-CLNT-11",
+          "section": "4.11.11",
+          "page": "11-Client-side_Testing/11-Testing_Web_Messaging.md"
+        },
+        {
+          "id": "WSTG-CLNT-12",
+          "section": "4.11.12",
+          "page": "11-Client-side_Testing/12-Testing_Browser_Storage.md"
+        },
+        {
+          "id": "WSTG-CLNT-13",
+          "section": "4.11.13",
+          "page": "11-Client-side_Testing/13-Testing_for_Cross_Site_Script_Inclusion.md"
+        }
+      ]
+    },
+    {
+      "code": "APIT",
+      "section": "4.12",
+      "folder": "12-API_Testing",
+      "cases": [
+        {
+          "id": "WSTG-APIT-01",
+          "section": "4.12.1",
+          "page": "12-API_Testing/01-Testing_GraphQL.md"
+        }
+      ]
+    }
+  ]
+}

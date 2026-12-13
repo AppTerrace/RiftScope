@@ -600,6 +600,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/login"),
         ("POST", "/auth/logout"),
         ("POST", "/auth/password"),
+        # Confirming who is signed in before a sensitive action.
+        ("POST", "/auth/step-up"),
         # The second step of a sign-in, a SAML provider's answer, and a
         # person's own second factor: signing in, never gated.
         ("POST", "/auth/login/second-factor"),
@@ -610,6 +612,12 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/second-factor/disable"),
         # Account recovery by an admin, as a new password is.
         ("POST", "/users/{user_id}/second-factor/reset"),
+        # Ending sessions, one's own or (an administrator) another account's:
+        # signing out, never gated.
+        ("POST", "/auth/sessions/end-others"),
+        ("POST", "/auth/sessions/{session_id}/end"),
+        ("POST", "/users/{user_id}/sessions/end"),
+        ("POST", "/users/sessions/end-all"),
         # Configuration: which groups give which role. Creating an account at
         # a first sign-in stays gated where it happens (app/federation.py).
         ("PUT", "/sign-in/group-mapping"),
@@ -640,6 +648,11 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/findings/import"),
         # A retest a person did by hand, on record: triage, in every edition.
         ("POST", "/findings/{finding_id}/retests"),
+        # A person's sign-off of a finding, and filing a project's findings
+        # again under the mapping tables of the release in use: how findings
+        # are held to their evidence and to a standard, in every edition.
+        ("POST", "/findings/{finding_id}/sign-off"),
+        ("POST", "/projects/{project_id}/mappings/reissue"),
         # What a person records of their own testing, like a manual finding.
         ("PUT", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
@@ -659,6 +672,15 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/projects/{project_id}"),
         ("PUT", "/projects/{project_id}/roe"),
         ("POST", "/projects/{project_id}/activate"),
+        # The record of what was authorized, and its amendments: a legal
+        # safeguard, in every edition. What an amendment permits is still
+        # asked of the license where the scan is planned (plan_refusal), and
+        # destructive testing keeps its own gated grant.
+        ("POST", "/projects/{project_id}/authorization"),
+        # Stopping a project's testing is a safety control, never gated;
+        # lifting the stop starts nothing by itself.
+        ("POST", "/projects/{project_id}/halt"),
+        ("DELETE", "/projects/{project_id}/halt"),
         ("POST", "/projects/{project_id}/close"),
         ("DELETE", "/projects/{project_id}"),
         # The sample project around the install's practice target: every
@@ -720,6 +742,13 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/ai/settings/models"),
         ("POST", "/ai/settings/test"),
         ("PUT", "/projects/{project_id}/ai-level"),
+        # Who may open a project is the installation's own access control.
+        ("PUT", "/projects/{project_id}/access"),
+        # Keeping no more than is needed, and erasing on request, are the
+        # installation's duties whatever its edition.
+        ("PUT", "/system/retention"),
+        ("POST", "/users/{user_id}/erase"),
+        ("POST", "/organizations/{org_id}/delete"),
         # The values a tactic sends are scan configuration, like wordlists.
         ("POST", "/system/attack-values"),
         ("PATCH", "/system/attack-values/{value_id}"),

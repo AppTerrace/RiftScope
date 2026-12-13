@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, practice, target_auth, target_identities, verification
 from app.crypto import encrypt_json
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, refused, require
 from app.documents import store_upload
 from app.entitlements import Feature, Limit, assert_limit, require_feature
 from app.enums import (
@@ -577,6 +577,7 @@ def set_target_auth(
         kind, config, secret = target_auth.to_storage(body, target)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    _hold_login(target.project, config)
     target.auth_kind = kind
     target.auth_config = config
     target.auth_secret_enc = encrypt_json(secret) if secret else None
@@ -653,9 +654,7 @@ def test_target_auth(
     from app.scanning import settings as scan_settings
 
     if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
-        )
+        raise refused(request, actor, str(Permission.TARGETS_MANAGE))
     # A test login is real traffic to the target, so the kill switch stops it too.
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
@@ -698,13 +697,28 @@ def test_target_auth(
     return result
 
 
+def _hold_login(project: Project, config: dict) -> None:
+    """Refuse a login that signs in at a host the project's authorization on
+    record does not name. A sign-in host is somewhere the scan's browser
+    types a password: the client says which, in the document, and a draft
+    says it at activation."""
+    from app import authorization
+
+    unnamed = authorization.login_beyond(project, config)
+    if unnamed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The project's authorization on record does not name {', '.join(unnamed)} as a "
+            f"sign-in host: {authorization.AMEND} to add it, then save this login",
+        )
+
+
 def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome.
     ``spec`` is an unsaved configuration to try; None tries the stored one."""
-    from app.scanning import killswitch, target_settings
+    from app.scanning import killswitch, target_rate, target_settings
     from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
-    from app.scanning.ratelimit import RateLimiter
     from app.scanning.runner import build_context
     from app.scanning.transport import EgressDenied, RequestFailed, ScanHalted, ScopedHttpClient
 
@@ -723,7 +737,10 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
+        # On the target's own clock, with whatever else is sending to it.
+        rate_limiter=target_rate.limiter(
+            target.id, tsettings.cap_rate(cfg.rate_active), ceiling=tsettings.max_rate_per_second
+        ),
         auth=session,
         halt_check=killswitch.is_halted,
         timeout=cfg.request_timeout_seconds,
@@ -892,6 +909,7 @@ def set_target_identity(
         kind, config, secret = target_auth.to_storage(body, identity)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    _hold_login(target.project, config)
     config.pop("rank", None)  # an account's rank is its column
     if body.label is not None and body.label.strip() != identity.label:
         label = body.label.strip()
@@ -985,9 +1003,7 @@ def test_target_identity(
     from app.scanning.auth import build_auth_spec
 
     if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
-        )
+        raise refused(request, actor, str(Permission.TARGETS_MANAGE))
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     target = get_target_or_404(db, actor, target_id)
@@ -1049,7 +1065,7 @@ def set_target_scan_settings(
         new = target_settings.TargetScanSettings(**body)
     except ValidationError as e:
         raise HTTPException(422, target_settings.validation_message(e)) from e
-    old = target_settings.load(target).model_dump(mode="json")
+    old = target_settings.own(target).model_dump(mode="json")
     current = new.model_dump(mode="json")
     changed = {k: {"from": old[k], "to": v} for k, v in current.items() if old[k] != v}
     if changed:
@@ -1130,7 +1146,7 @@ def _mark_verified(target: Target, method: VerificationMethod, actor: User) -> N
     target.verified_by = actor.id
 
 
-def _ready_with_verification(db: Session, target: Target, actor: User, ip: str | None) -> None:
+def _ready_with_verification(db: Session, target: Target, actor: User, ip: str) -> None:
     """Mark a target just verified ready, as `POST /targets/{id}/ready` would.
 
     Only for someone who may mark targets ready, only from draft (a retired

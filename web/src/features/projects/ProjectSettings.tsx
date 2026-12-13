@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, FileText, Swords } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -24,8 +24,12 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dayDate, dayTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { ComplianceFramework, Project } from "@/lib/types";
+import type { ComplianceFramework, InstalledStandards, Project } from "@/lib/types";
 import type { AiLevel, AiStatus } from "@/lib/types_ext";
+import { permits, techniqueOf, type Technique } from "./authorization";
+import { AmendProvider, useAmend } from "./amend";
+import { AmendDialog, AuthorizationPanel } from "./AuthorizationPanel";
+import { ProjectAccessPanel } from "./ProjectAccessPanel";
 import { invalidateProject } from "./queries";
 import { inWords, NETWORK_GRANT, NETWORK_GRANTS, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
 import { RoeForm } from "./RoeForm";
@@ -54,29 +58,53 @@ export function ProjectSettingsTab({
 }) {
   const { can } = useAuth();
   const editable = can("projects:manage") && e.status !== "closed";
+  // The amendment of the authorization, open with these techniques ticked.
+  const [amending, setAmending] = useState<Technique[] | null>(null);
+  // An active project's authorization is on record: it is read here and
+  // changed by amendment. A draft's is still the form it is made from.
+  const inForce = e.status !== "draft" ? (e.authorization ?? null) : null;
   if (!editable) {
     return (
       <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
-        <SettingsSummary project={e} />
+        <div className="space-y-5">
+          {inForce && <AuthorizationPanel project={e} record={inForce} />}
+          <SettingsSummary project={e} />
+        </div>
         <TrackerPanel projectId={e.id} />
       </PageBody>
     );
   }
   return (
-    <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
-      <div className="space-y-5">
-        <RoePanel project={e} />
-        <DestructiveAuthPanel project={e} />
-        <NetworkAuthPanel project={e} record={record} onRecordDone={onRecordDone} />
-        <AttackDepthPanel project={e} />
-        <EvidencePanel project={e} />
-      </div>
-      <div className="space-y-5">
-        <CompliancePanel project={e} />
-        <AiLevelPanel project={e} />
-        <TrackerPanel projectId={e.id} />
-      </div>
-    </PageBody>
+    <AmendProvider value={setAmending}>
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+        <div className="space-y-5">
+          {inForce ? (
+            <AuthorizationPanel project={e} record={inForce} onAmend={() => setAmending([])} />
+          ) : (
+            <RoePanel project={e} />
+          )}
+          <DestructiveAuthPanel project={e} />
+          <NetworkAuthPanel project={e} record={record} onRecordDone={onRecordDone} />
+          <AttackDepthPanel project={e} />
+          <EvidencePanel project={e} />
+        </div>
+        <div className="space-y-5">
+          <ProjectAccessPanel project={e} />
+          <CompliancePanel project={e} />
+          <AiLevelPanel project={e} />
+          <TrackerPanel projectId={e.id} />
+        </div>
+      </PageBody>
+      {inForce && (
+        <AmendDialog
+          project={e}
+          record={inForce}
+          permit={amending ?? []}
+          open={amending !== null}
+          onOpenChange={(o) => !o && setAmending(null)}
+        />
+      )}
+    </AmendProvider>
   );
 }
 
@@ -102,6 +130,10 @@ function SettingsSummary({ project: e }: { project: Project }) {
     <Panel aria-label="Settings">
       <PanelHeader title="Settings" actions={<Badge tone="outline">Read only</Badge>} />
       <dl className="divide-y divide-border text-sm">
+        <SummaryRow label="Who can open it">
+          {e.restricted ? "Its members and administrators" : "Everyone on the team who can see this client"}
+        </SummaryRow>
+        {!(e.status !== "draft" && e.authorization) && (
         <SummaryRow label="Rules of Engagement">
           {e.roe_document ? (
             <a
@@ -124,6 +156,7 @@ function SettingsSummary({ project: e }: { project: Project }) {
             <span className="block text-xs text-[var(--sev-medium)]">Missing: {roeMissingWords(e)}</span>
           )}
         </SummaryRow>
+        )}
         <SummaryRow label="Destructive testing">
           {e.allow_destructive ? `Authorized ${dayTime(e.destructive_authorized_at)}` : "Off"}
         </SummaryRow>
@@ -173,6 +206,15 @@ function RoePanel({ project: e }: { project: Project }) {
   );
 }
 
+/** Under a switch the authorization on record does not cover. */
+function NotCovered() {
+  return (
+    <p className="text-xs text-fg-muted">
+      Not in the authorization on record: switching it on opens an amendment.
+    </p>
+  );
+}
+
 function DestructiveAuthPanel({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const missing = roeParts(e);
@@ -181,6 +223,9 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
   const locked = !!ent.needs("scan.destructive");
   const canGrant = missing.length === 0 && !locked;
   const editable = e.allow_destructive || canGrant;
+  // On an active project the signed document has to permit it first.
+  const amend = useAmend();
+  const covered = permits(e, "allow_destructive");
 
   const toggle = useMutation({
     mutationFn: (on: boolean) =>
@@ -226,7 +271,7 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
             </span>
             <Switch
               checked={e.allow_destructive}
-              onCheckedChange={(on) => toggle.mutate(on)}
+              onCheckedChange={(on) => (on && !covered ? amend(["destructive"]) : toggle.mutate(on))}
               disabled={toggle.isPending || (!canGrant && !e.allow_destructive)}
               aria-label="Allow destructive scans"
               className="data-[state=checked]:border-danger data-[state=checked]:bg-danger"
@@ -239,6 +284,7 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
             {missing.length > 0 && (
               <p className="text-xs text-fg-muted">Missing from the Rules of Engagement: {roeMissingWords(e)}.</p>
             )}
+            {!covered && <NotCovered />}
           </>
         )}
         {e.allow_destructive && e.destructive_authorized_at && (
@@ -266,9 +312,21 @@ function NetworkAuthPanel({
   const qc = useQueryClient();
   // A switch turned on, waiting for its confirmation.
   const [asked, setAsked] = useState<NetworkGrant[]>([]);
-  // The Overview's "Record in Settings…" opens the confirmation for what is still off.
+  // The Overview's "Record in Settings…" opens the confirmation for what is
+  // still off; what the authorization on record does not permit opens its
+  // amendment instead.
+  const amend = useAmend();
   const fromOverview = record.filter((g) => !e[g]);
-  const recording = asked.length > 0 ? asked : fromOverview;
+  const beyond = fromOverview.filter((g) => !permits(e, g));
+  const recording = asked.length > 0 ? asked : fromOverview.filter((g) => permits(e, g));
+  const beyondKey = beyond.join(",");
+  useEffect(() => {
+    if (!beyondKey) return;
+    amend(beyondKey.split(",").map((g) => techniqueOf(g as NetworkGrant)));
+    onRecordDone();
+    // Once for each ask of the Overview's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [beyondKey]);
 
   const switchOff = useMutation({
     mutationFn: (grant: NetworkGrant) => api.patch<Project>(`/projects/${e.id}`, { [grant]: false }),
@@ -297,7 +355,9 @@ function NetworkAuthPanel({
               </span>
               <Switch
                 checked={e[grant]}
-                onCheckedChange={(on) => (on ? setAsked([grant]) : switchOff.mutate(grant))}
+                onCheckedChange={(on) =>
+                  on ? (permits(e, grant) ? setAsked([grant]) : amend([techniqueOf(grant)])) : switchOff.mutate(grant)
+                }
                 disabled={switchOff.isPending}
                 aria-label={NETWORK_GRANT[grant].label}
               />
@@ -498,6 +558,7 @@ function AttackDepthPanel({ project: e }: { project: Project }) {
     },
     onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
   });
+  const amend = useAmend();
   return (
     <Panel aria-label="Depth of testing">
       <PanelHeader
@@ -520,7 +581,9 @@ function AttackDepthPanel({ project: e }: { project: Project }) {
             </span>
             <Switch
               checked={!!e[d.field]}
-              onCheckedChange={(on) => toggle.mutate({ field: d.field, on })}
+              onCheckedChange={(on) =>
+                on && !permits(e, d.field) ? amend([techniqueOf(d.field)]) : toggle.mutate({ field: d.field, on })
+              }
               disabled={toggle.isPending}
               aria-label={d.label}
             />
@@ -616,6 +679,7 @@ function ModelRequestsSwitch({ project: e, full }: { project: Project; full: boo
     onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
   });
   const label = "A model may write requests";
+  const amend = useAmend();
   return (
     <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
       <span className="min-w-0">
@@ -646,7 +710,9 @@ function ModelRequestsSwitch({ project: e, full }: { project: Project; full: boo
       </span>
       <Switch
         checked={!!e.allow_model_requests}
-        onCheckedChange={(on) => toggle.mutate(on)}
+        onCheckedChange={(on) =>
+          on && !permits(e, "allow_model_requests") ? amend(["model_requests"]) : toggle.mutate(on)
+        }
         disabled={toggle.isPending || (!full && !e.allow_model_requests)}
         aria-label={label}
       />
@@ -670,6 +736,7 @@ function DesignToModelSwitch({ project: e }: { project: Project }) {
     onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
   });
   const label = "Design documents may go to a model";
+  const amend = useAmend();
   return (
     <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
       <span className="min-w-0">
@@ -692,7 +759,9 @@ function DesignToModelSwitch({ project: e }: { project: Project }) {
       </span>
       <Switch
         checked={!!e.allow_design_to_model}
-        onCheckedChange={(on) => toggle.mutate(on)}
+        onCheckedChange={(on) =>
+          on && !permits(e, "allow_design_to_model") ? amend(["design_to_model"]) : toggle.mutate(on)
+        }
         disabled={toggle.isPending}
         aria-label={label}
       />
@@ -705,11 +774,20 @@ function DesignToModelSwitch({ project: e }: { project: Project }) {
  *  banks"): the list is shown when the count beside it is pointed at. */
 const plainName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 
-type Top10Edition = NonNullable<Project["owasp_top10"]>;
-const TOP10_EDITIONS: { value: Top10Edition; label: string }[] = [
-  { value: "2021", label: "2021" },
-  { value: "2025", label: "2025" },
-];
+type Top10Edition = string;
+/** Until the installation has answered: the two editions it has always had. */
+const TOP10_EDITIONS: Top10Edition[] = ["2021", "2025"];
+
+/** The editions of the Top 10 this installation holds: one that was added
+ *  as a file is offered like the two before it. */
+function useTop10Editions() {
+  const installed = useQuery({
+    queryKey: ["standards"],
+    queryFn: () => api.get<InstalledStandards>("/system/standards"),
+    staleTime: 5 * 60_000,
+  });
+  return installed.data?.top10.editions ?? TOP10_EDITIONS;
+}
 
 /** Which compliance frameworks the project is held to: what a finding of it
  *  may be mapped to, and what its reports list. A bank is not a payment
@@ -717,6 +795,7 @@ const TOP10_EDITIONS: { value: Top10Edition; label: string }[] = [
 function CompliancePanel({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const catalog = useFrameworks();
+  const editions = useTop10Editions();
   const chosen = new Set(e.compliance_frameworks);
 
   const choose = useMutation({
@@ -759,15 +838,15 @@ function CompliancePanel({ project: e }: { project: Project }) {
           <span className="inline-flex items-center gap-1.5 text-sm text-fg">
             OWASP Top 10
             <InfoTip label="About the OWASP Top 10 edition">
-              A report's table of findings by category is of this edition. A finding shows its category of both
-              editions whichever is chosen: 2021 as it was filed, 2025 from its weakness (CWE).
+              A report's table of findings by category is of this edition. A finding shows its category of every
+              installed edition whichever is chosen: 2021 as it was filed, a later one from its weakness (CWE).
             </InfoTip>
           </span>
           <Segmented<Top10Edition>
             label="OWASP Top 10 edition"
             value={e.owasp_top10 ?? "2021"}
             onChange={(year) => year !== (e.owasp_top10 ?? "2021") && edition.mutate(year)}
-            options={TOP10_EDITIONS}
+            options={editions.map((year) => ({ value: year, label: year }))}
           />
         </div>
         <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">

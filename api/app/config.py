@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.ai import catalog as ai_catalog
+
 # The environments that may run on development defaults (the built-in signing
 # key, the development vendor key). Every other value is treated as production.
 # The development vendor key. Its private half is deploy/dev-keys/vendor-dev-private.pem.
@@ -30,11 +32,46 @@ class Settings(BaseSettings):
 
     env: str = "development"
     database_url: str = "postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope"
+    # The connection the migrations use, where the application connects as a
+    # role of its own that cannot change the schema or rewrite the audit log
+    # (app/dbroles.py; docs/guide/install.md). Unset: the same as above. Give
+    # it only to the step that runs the migrations, not to the API or worker.
+    migration_database_url: str = ""
+    # What the operator states about the disk under the database and the
+    # content volume. It cannot be checked from inside a container; the
+    # system check shows it as a statement (app/system_check.py).
+    storage_encrypted: bool = False
+    # The roles the scanner and the callback listener connect as, and their
+    # passwords (app/dbroles.py, "ensure"). Only the step that runs after the
+    # migrations reads these: it makes the two roles, or sets their passwords,
+    # and gives each the rights it needs and no more. A password left unset:
+    # no role is made for that process.
+    worker_db_role: str = "riftscope_worker"
+    worker_db_password: str = ""
+    callback_db_role: str = "riftscope_callback"
+    callback_db_password: str = ""
 
-    # Session signing. MUST be overridden outside development.
+    # Session signing. MUST be overridden outside development. Only the API
+    # needs it (app/keys.py says which process needs which key).
     secret_key: str = "dev-insecure-change-me"  # noqa: S105  (rejected in production)
+    # Session keys replaced since, separated by commas: a session signed with
+    # one is honoured until it expires. Remove an entry a day after the change.
+    secret_key_previous: str = ""
+    # Encrypts the secrets stored in the database. Unset: derived from
+    # ``secret_key``, as before the two were separate. The API and the scanner
+    # need it. After setting or changing it: python -m app.keys rotate.
+    data_key: str = ""
+    # Data keys replaced since, separated by commas: what they encrypted is
+    # still read, until ``python -m app.keys rotate`` has written it again.
+    data_key_previous: str = ""
+    # Signs the tokens of the out-of-band check. Unset: derived from
+    # ``secret_key``. The callback listener needs this key and no other.
+    oast_key: str = ""
     session_cookie: str = "rs_session"
     session_ttl_minutes: int = 60 * 8
+    # A session that no request of its holder's has used for this long ends
+    # (app/sessions.py). A page refreshing itself does not count as use.
+    session_idle_minutes: int = Field(default=60, ge=1, le=7 * 24 * 60)
     # Whether the session cookies carry ``Secure``. Left unset, it follows the
     # public URL: on behind https, off for a plain-http lab or local run.
     cookie_secure: bool | None = None
@@ -49,8 +86,35 @@ class Settings(BaseSettings):
 
     # Email/password fallback can be disabled once SSO is live.
     password_login_enabled: bool = True
+    # Passwords someone chooses (app/password_policy.py). Words that are easy
+    # to guess here, beside the product's name, the host name and the
+    # account's own address and name: the firm's name, its city, a team's
+    # name. Comma-separated.
+    password_context_words: str = ""
+    # A directory of lists of common or breached passwords the operator
+    # installed; every file in it is used. Empty or absent: the shipped list
+    # and the pattern checks alone. Nothing is fetched.
+    password_list_dir: str = ""
+    # A password someone else made for an account (the first administrator's,
+    # one an administrator typed or reset) is refused at sign-in when it was
+    # not used within this many hours (app/temporary_passwords.py).
+    temporary_password_hours: int = Field(default=72, ge=1, le=24 * 90)
+    # A scanner for uploaded files (app/upload_scan.py): a command the
+    # operator provides, written as it would be typed, with ``{file}`` where
+    # the file's path goes (or the path is added at the end). It is run with
+    # no shell, on every uploaded file, and a file it does not pass is
+    # refused. Empty: no scanner, uploads are taken as they are. RiftScope
+    # ships no scanner and contacts none.
+    upload_scan_command: str = ""
+    # How long one run may take before it is killed and the upload refused.
+    upload_scan_timeout_seconds: int = Field(default=60, ge=1, le=3600)
     max_failed_logins: int = 10
     lockout_minutes: int = 15
+    # Failed sign-ins from one client address (whatever accounts they named,
+    # existing or not) before that address is refused for the rest of the
+    # window; 0 switches the limit off (app/sign_in_throttle.py).
+    sign_in_client_failures: int = Field(default=30, ge=0, le=100_000)
+    sign_in_client_window_minutes: int = Field(default=15, ge=1, le=24 * 60)
     # A second factor (a code from an authenticator app) for every account that
     # has a password. True: such an account can do nothing but set one up
     # until it has. Accounts that sign in only through an identity provider
@@ -58,6 +122,16 @@ class Settings(BaseSettings):
     # sign-ins and keep working; a new one is refused until the factor is set
     # up. Wrong codes count towards the same lock as wrong passwords.
     require_second_factor: bool = False
+    # The same, for the accounts of these roles only (a comma-separated list
+    # of role names: Admin, Lead, Tester, Developer, ClientViewer). The
+    # example environment of a new installation names Admin, Lead and
+    # Tester; an installation from before leaves it empty and is told so by
+    # the system check, not held to it.
+    second_factor_roles: str = ""
+    # A sign-in older than this many minutes is confirmed again (a code, or
+    # the password where no factor is set up) before deleting a project,
+    # granting destructive testing or making an API token.
+    step_up_minutes: int = Field(default=10, ge=1, le=24 * 60)
 
     # OIDC SSO. Enabled when issuer + client id + secret are all set.
     oidc_issuer: str | None = None
@@ -96,11 +170,23 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
     # ── Phase 7: on-prem & offline ──────────────────────────────────────────
-    # The vendor Ed25519 public key(s) that verify licenses and content bundles:
-    # one PEM block, or several while a key is rotated. Used only when the build
-    # has no key of its own under api/vendor-keys (app/offline/trust.py). Unset,
-    # with no built-in key, nothing verifies and the install runs as Community.
+    # The vendor public key(s) that verify licenses and content bundles: one PEM
+    # block, or several while a key is rotated or while two signature schemes
+    # are in use (Ed25519, ML-DSA-65; the scheme is read from each key). Used
+    # only when the build has no key of its own under api/vendor-keys
+    # (app/offline/trust.py). Unset, with no built-in key, nothing verifies and
+    # the install runs as Community.
     vendor_public_key: str = ""
+    # The signature schemes a license, bundle, definition package, catalog or
+    # revocation list must each carry a valid signature of, from a trusted key
+    # of that scheme: a comma-separated list from app/offline/schemes.py
+    # (ed25519, ml-dsa-65). The default is what every release has done. With
+    # "ed25519,ml-dsa-65" a document needs both signatures, and one signed with
+    # Ed25519 alone is refused, the installed license included: set it only
+    # once the vendor signs with both and a key of each scheme is trusted here
+    # (docs/adr/0030-crypto-agility.md). A name this build does not know stops
+    # the API from starting.
+    signature_schemes: str = "ed25519"
     # Trust DEV_VENDOR_PUBLIC_KEY too. Development only: its private half is in
     # the repository (deploy/dev-keys), so anyone can sign a license with it.
     trust_dev_vendor_key: bool = False
@@ -170,6 +256,17 @@ class Settings(BaseSettings):
     # The older switch: true means "off" above, whatever render_sandbox says.
     render_no_sandbox: bool = False
 
+    # ── Engines (app/scanning/engine_hold.py) ───────────────────────────────
+    # Nuclei and ZAP are told to send everything through the scope proxy.
+    # "auto" (the default) also starts them in a network namespace of their
+    # own, whose only way out is that proxy, where the host lets an ordinary
+    # user make user namespaces (the condition of the browser's sandbox:
+    # deploy/seccomp-chromium.json), and as before where it does not; the
+    # system check says which. "required" never starts an engine outside
+    # one: where the host refuses, the engine does not run and the scan says
+    # so. "off" does not try.
+    engine_hold: Literal["auto", "required", "off"] = "auto"
+
     # ── Scan execution ──────────────────────────────────────────────────────
     # Where approved scans run. "embedded": in threads of the API process (the
     # single-process default). "external": the API only queues them and a
@@ -190,18 +287,35 @@ class Settings(BaseSettings):
     # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
     # go through that proxy knowingly, as it silently did before.
     scan_allow_env_proxy: bool = False
+    # A port scan sends nothing: it opens a connection, listens and closes.
+    # An SSH server that lists its algorithms only after the client's
+    # identification line (OpenSSH does) is therefore not read for the
+    # report's cryptographic inventory. True sends that one line
+    # ("SSH-2.0-RiftScope…") to a service that announced itself as SSH and
+    # did not list them unasked; nothing follows it
+    # (app/scanning/ssh_algorithms.py).
+    scan_ssh_identification: bool = False
     # How long the request log of a finished scan is kept, in days (0 keeps
     # it for good). Every request a scan sends is a row; a year of scans is
     # tens of millions. What a finding keeps as its proof is not part of the
     # log and stays with the finding.
     scan_request_log_days: int = Field(default=180, ge=0, le=3650)
     # Addresses no scan of this installation may reach, whatever a project's
-    # Rules of Engagement switches say: networks in CIDR form, separated by
-    # commas ("10.0.0.0/8, 192.168.50.0/24, fd00::/8"). A project's switch
-    # for private addresses is set by its Lead; this list is the operator's,
-    # read from the environment, and nothing in the application changes it.
-    # Put the installation's own network here when it tests other people's.
-    scan_denied_networks: str = ""
+    # Rules of Engagement switches say. A project's switch for private
+    # addresses is set by its Lead; this list is the operator's, read from
+    # the environment, and nothing in the application changes it.
+    #   auto (the default)  the installation itself: the loopback addresses
+    #                       of the process that scans and, in a container,
+    #                       the networks it sits on (where the database and
+    #                       the other services are); outside a container,
+    #                       the machine's own addresses
+    #                       (app/scanning/own_networks.py);
+    #   a list              networks in CIDR form, separated by commas
+    #                       ("auto, 10.0.0.0/8, fd00::/8"); "auto" may be one
+    #                       of them;
+    #   none, or empty      nothing is denied here: for a lab whose targets
+    #                       run on the installation's own machine or network.
+    scan_denied_networks: str = "auto"
     # Whether a Full scan crawls (and, where a browser is installed, draws
     # its pages in it) when whoever plans it says neither yes nor no. A scan
     # that does not crawl checks the base address and nothing else: on a
@@ -307,10 +421,17 @@ class Settings(BaseSettings):
     # "disabled"). Default mode is the built-in deterministic proposer, which
     # needs no external model and makes no network calls — a safe air-gapped
     # default. Switch to a self-hosted OpenAI-compatible endpoint for an
-    # offline model, or to hosted Claude on a connected install.
+    # offline model, or to a hosted model on a connected install.
     ai_enabled: bool = True
-    ai_mode: str = "heuristic"  # heuristic | self_hosted | anthropic | disabled
-    ai_model: str = "claude-opus-5-5"  # hosted model id, or the self-hosted served name
+    # heuristic | self_hosted | hosted | disabled. ("anthropic", the hosted
+    # mode's older name, is still read and means hosted.)
+    ai_mode: str = "heuristic"
+    # A hosted model's id, or the name a self-hosted endpoint serves. The
+    # default is the model catalog's (app/ai/catalog.yaml), which is data.
+    ai_model: str = Field(default_factory=ai_catalog.default_model)
+    # Which backend the hosted mode asks, where this build has more than
+    # one; unset, the model catalog's (``hosted.backend``).
+    ai_hosted_backend: str | None = None
     ai_base_url: str | None = None  # self-hosted OpenAI-compatible base, e.g. http://llm:8000/v1
     ai_api_key: str | None = None  # hosted key, or self-hosted key if required
     ai_timeout_s: int = 60  # one model call, its retries included
@@ -318,7 +439,11 @@ class Settings(BaseSettings):
     # Kept under the reverse proxy's 300 s read timeout.
     ai_total_timeout_s: int = 240
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
-    ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
+    # Mask personal data (e-mail addresses, telephone numbers, NIK, NPWP) in
+    # what a model is sent, in addition to secrets. False leaves it in for a
+    # model inside the installation only: a call that leaves the installation
+    # is never sent it (app/ai/boundary.py).
+    ai_redact_pii: bool = True
     # Minutes of a person's work an accepted proposal stands in for, by agent
     # kind — the console's "time saved" estimate is accepted proposals times
     # these. Agents carry defaults; set what your own team measures, as JSON:
@@ -348,6 +473,14 @@ class Settings(BaseSettings):
     # ai_base_url it is the operator's, in the environment only.
     ai_reading_base_url: str | None = None
     ai_reading_api_key: str | None = None
+    # The same for the other two seats: a self-hosted, OpenAI-compatible
+    # address of its own for the run seat or the planning seat, whatever
+    # answers the rest. Unset, a seat is answered at the installation's one
+    # address (ai_base_url) or by the hosted model, as the mode says.
+    ai_run_base_url: str | None = None
+    ai_run_api_key: str | None = None
+    ai_planning_base_url: str | None = None
+    ai_planning_api_key: str | None = None
     # An administrator's changes to the role table: {role: {"seat": …,
     # "effort": …}}. Empty: every role sits where the table puts it.
     ai_roles: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -370,6 +503,13 @@ class Settings(BaseSettings):
     # models in a calendar month (UTC); 0 = no cap. When it is reached the
     # built-in form of each agent answers until the month ends.
     ai_monthly_token_cap: int = Field(default=0, ge=0)
+    # The same two caps for one project: the most tokens, and the most money
+    # (US dollars), models may spend on any one project in a calendar month
+    # (UTC); 0 = no cap. Each project is held to the same figure. When a
+    # project reaches it the built-in forms answer for that project until
+    # the month ends, and other projects go on.
+    ai_project_monthly_token_cap: int = Field(default=0, ge=0)
+    ai_project_monthly_cost_cap: float = Field(default=0.0, ge=0)
     # The most model-backed proposals one user (or one API token's user) may
     # ask for in an hour; 0 = no limit. A script in a loop is stopped here
     # before it is stopped by the bill.
@@ -415,6 +555,15 @@ class Settings(BaseSettings):
     # log, which lets it check the chain from its first entry) or "now".
     audit_forward_start: str = "beginning"
 
+    # Signed checkpoints of the audit log (app/audit_checkpoints.py) are
+    # signed with a key derived from ``secret_key``. After that secret is
+    # changed, the checkpoints signed before are signed with a key this
+    # installation no longer holds: list here the fingerprints (SHA-256, hex)
+    # of the earlier keys, separated by commas, for them to be accepted. The
+    # fingerprint of the key in use is shown on the system check page and by
+    # GET /api/audit/checkpoints/key; write it down outside this installation.
+    audit_checkpoint_keys: str = ""
+
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running
     # them (e.g. a second replica).
@@ -432,6 +581,15 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = Field(default=16, ge=1, le=32)
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
+    @field_validator("ai_model", mode="before")
+    @classmethod
+    def _blank_model_is_the_catalogs(cls, v: object) -> object:
+        # A compose file passes an unset variable through as an empty string:
+        # the model is then the model catalog's default, as if it were unset.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return ai_catalog.default_model()
+        return v
+
     @field_validator(
         "cookie_secure",
         "smtp_implicit_tls",
@@ -442,6 +600,11 @@ class Settings(BaseSettings):
         "ai_reading_model",
         "ai_reading_base_url",
         "ai_reading_api_key",
+        "ai_run_base_url",
+        "ai_run_api_key",
+        "ai_planning_base_url",
+        "ai_planning_api_key",
+        "ai_hosted_backend",
         "saml_idp_entity_id",
         "saml_idp_sso_url",
         "saml_idp_certificate",
@@ -464,6 +627,21 @@ class Settings(BaseSettings):
     @property
     def secure_cookies(self) -> bool:
         return bool(self.cookie_secure)
+
+    def cookie_name(self, base: str) -> str:
+        """The name a cookie is set under. Where cookies are ``Secure`` (the
+        address is https) it carries the ``__Host-`` prefix: a browser keeps
+        such a cookie only when a secure page set it, with ``Path=/`` and no
+        ``Domain``, so neither another host of the same domain nor a
+        plain-http page can plant one or overwrite ours. Over plain http a
+        browser refuses the prefix, so there the name stays as it is."""
+        return f"__Host-{base}" if self.secure_cookies else base
+
+    def cookie_path(self, narrow: str) -> str:
+        """The path a short-lived cookie is set for: the routes that read it,
+        or ``/`` where the name has the ``__Host-`` prefix, which a browser
+        accepts with no other path."""
+        return "/" if self.secure_cookies else narrow
 
     @property
     def secret_key_problem(self) -> str | None:
@@ -550,6 +728,30 @@ class Settings(BaseSettings):
                 f"{how} must be smaller than RS_SCAN_EXECUTOR_TIMEOUT_SECONDS "
                 f"({self.scan_executor_timeout_seconds:g}): a scan has to end itself before "
                 "its executor is taken for lost, not after"
+            )
+        return None
+
+    @property
+    def second_factor_role_names(self) -> frozenset[str]:
+        """The role names of RS_SECOND_FACTOR_ROLES, as the roles spell them."""
+        from app.rbac import Role
+
+        by_lower = {r.value.lower(): r.value for r in Role}
+        asked = {n.strip().lower() for n in self.second_factor_roles.split(",") if n.strip()}
+        return frozenset(by_lower[n] for n in asked if n in by_lower)
+
+    @property
+    def second_factor_roles_problem(self) -> str | None:
+        """A name in RS_SECOND_FACTOR_ROLES that is no role (None = none): a
+        misspelt role would be an account left without the rule, silently."""
+        from app.rbac import Role
+
+        known = {r.value.lower() for r in Role}
+        asked = [n.strip() for n in self.second_factor_roles.split(",") if n.strip()]
+        unknown = [n for n in asked if n.lower() not in known]
+        if unknown:
+            return f"RS_SECOND_FACTOR_ROLES names {', '.join(unknown)}: the roles are " + ", ".join(
+                r.value for r in Role
             )
         return None
 

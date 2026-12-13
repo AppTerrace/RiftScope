@@ -15,10 +15,11 @@ findings. But the roles are not one kind of work:
 
 Those are the three **seats**. An administrator puts a model in each (Admin →
 AI settings); an empty seat is answered by the planning seat's model, so an
-installation with one model works as it always did. The reading seat may
-also have an address of its own (``RS_AI_READING_BASE_URL``, set on the
-server): a self-hosted model inside the network for documents that must not
-leave it, beside a hosted model for the rest.
+installation with one model works as it always did. Each seat may also
+have an address of its own (``RS_AI_PLANNING_BASE_URL``, ``RS_AI_RUN_BASE_URL``,
+``RS_AI_READING_BASE_URL``, set on the server): a self-hosted model inside the
+network for the work that must not leave it, beside whatever answers the
+rest.
 
 Every role has a seat and an effort by default (``ROLES``), and an
 administrator may move a role (``ai_roles``). The table is data a person can
@@ -41,6 +42,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.ai import catalog
+from app.ai.boundary import Boundary
 from app.ai.providers.base import Generation, ModelRefused, Provider
 from app.ai.types import AgentKind
 
@@ -131,33 +134,32 @@ ROLES: tuple[Role, ...] = (
 BY_KEY: dict[str, Role] = {role.key: role for role in ROLES}
 
 # The presets an administrator is offered: a model for each seat. "" in a
-# seat means the planning seat's model answers it.
-PRESETS: tuple[dict[str, str], ...] = (
-    {
-        "key": "one",
-        "title": "One model",
-        "does": "The planning model answers every role.",
-        "planning": "",
-        "run": "",
-        "reading": "",
-    },
-    {
-        "key": "balanced",
-        "title": "Balanced",
-        "does": "A high model plans, a middle one works in the scan, a small one reads.",
-        "planning": "claude-opus-5-5",
-        "run": "claude-sonnet-5-5",
-        "reading": "claude-haiku-5-5",
-    },
-    {
-        "key": "lowest",
-        "title": "Lowest cost",
-        "does": "A middle model plans; the small one does the rest.",
-        "planning": "claude-sonnet-5-5",
-        "run": "claude-haiku-5-5",
-        "reading": "claude-haiku-5-5",
-    },
+# seat means the planning seat's model answers it. What a preset is called
+# is said here; which models it names is data (app/ai/catalog.yaml), and a
+# preset the catalog has no models for is not offered.
+_PRESET_WORDS: tuple[tuple[str, str, str], ...] = (
+    ("one", "One model", "The planning model answers every role."),
+    (
+        "balanced",
+        "Balanced",
+        "A high model plans, a middle one works in the scan, a small one reads.",
+    ),
+    ("lowest", "Lowest cost", "A middle model plans; the small one does the rest."),
 )
+
+
+def presets() -> list[dict[str, str]]:
+    named = catalog.current().presets
+    out: list[dict[str, str]] = []
+    for key, title, does in _PRESET_WORDS:
+        if key == "one":
+            seats = {"planning": "", "run": "", "reading": ""}
+        elif key in named:
+            seats = dict(named[key])
+        else:
+            continue
+        out.append({"key": key, "title": title, "does": does, **seats})
+    return out
 
 
 class BadRoles(ValueError):
@@ -244,9 +246,15 @@ def seat_model(settings: Any, seat: Seat) -> str:
     return main
 
 
+def seat_address(settings: Any, seat: Seat) -> str:
+    """``seat``'s own address, where the server has one ("" = the
+    installation's one address, or the hosted model, as the mode says)."""
+    return _text(settings, f"ai_{seat.value}_base_url")
+
+
 def reading_address(settings: Any) -> str:
     """The reading seat's own address, where the server has one."""
-    return _text(settings, "ai_reading_base_url")
+    return seat_address(settings, Seat.READING)
 
 
 def with_(settings: Any, **update: Any) -> Any:
@@ -270,22 +278,21 @@ class Route:
     model: str
     effort: str
     settings: Any
-    # The reading seat's own address ("" = the installation's one).
+    # The seat's own address ("" = the installation's one).
     address: str = ""
 
 
 def _seat_route(settings: Any, role: str, seat: Seat, effort: str) -> Route:
     model = seat_model(settings, seat)
     update: dict[str, Any] = {"ai_model": model}
-    address = ""
-    if seat == Seat.READING and reading_address(settings):
+    address = seat_address(settings, seat)
+    if address:
         # A model of its own, at an address of its own: asked as a
         # self-hosted one whatever answers the other seats.
-        address = reading_address(settings)
         update.update(
             ai_mode="self_hosted",
             ai_base_url=address,
-            ai_api_key=getattr(settings, "ai_reading_api_key", None),
+            ai_api_key=getattr(settings, f"ai_{seat.value}_api_key", None),
         )
     if seat == Seat.PLANNING:
         # A call that is asked to think takes longer than one that rates a
@@ -317,6 +324,11 @@ def chain(settings: Any, role: str) -> list[Route]:
     return out
 
 
+STAYED_INSIDE = (
+    "It was not put to the model outside the installation: what this request carries stays inside."
+)
+
+
 @dataclass
 class Asked:
     """One answered call: what the model gave, where it was asked, and which
@@ -325,6 +337,10 @@ class Asked:
     gen: Generation
     route: Route
     refusals: list[dict[str, str]] = field(default_factory=list)
+    # What the boundary masked on the way out, by kind (app/ai/boundary.py).
+    masked: dict[str, int] = field(default_factory=dict)
+    # (system, user) as the backend was sent them, after that masking.
+    sent: tuple[str, str] = ("", "")
 
     def usage(self) -> dict[str, int]:
         """The call's token counts, with how many models declined first."""
@@ -345,6 +361,7 @@ def ask(
     system: str,
     user: str,
     *,
+    boundary: Boundary,
     max_tokens: int,
     timeout_s: int | None = None,
     **more: Any,
@@ -353,14 +370,32 @@ def ask(
     once. ``build`` makes a provider from a route's settings (the caller's
     own ``model_provider``, so a test's stand-in is the one asked).
 
+    ``boundary`` (app/ai/boundary.py) is not optional: what is sent is
+    cleaned by it inside the provider call (app/ai/providers/guard.py), and
+    it says whether a request a model inside the installation declined may
+    be put to one outside. Where it may not, the refusal stands
+    (``.stayed_inside`` on the error) and the caller's built-in form answers.
+
     ``timeout_s`` bounds each attempt (the route's own bound where it is
     shorter). ``more`` is handed to ``generate`` where the provider takes it
     (``schema``, ``fixed``). Raises what the provider raises; a refusal by
     the last route is raised with every refusal on it (``.refusals``)."""
+    from app.ai.providers import guarded, leaves
+
     refusals: list[dict[str, str]] = []
     routes = chain(settings, role)
+    inside = not leaves(routes[0].settings)
+    declined: ModelRefused | None = None
     for position, at in enumerate(routes):
-        provider = build(at.settings)
+        if declined is not None and inside and leaves(at.settings) and not boundary.may_leave:
+            # The model inside the installation declined. What the call
+            # carries was meant to stay inside, and does: the refusal stands,
+            # and says why no other model was asked.
+            kept = ModelRefused(f"{declined} {STAYED_INSIDE}")
+            kept.refusals = refusals  # type: ignore[attr-defined]
+            kept.stayed_inside = True  # type: ignore[attr-defined]
+            raise kept from declined
+        provider = guarded(build(at.settings), at.settings)
         bound = int(getattr(at.settings, "ai_timeout_s", 60) or 60)
         extras: dict[str, Any] = {}
         if at.effort and provider.takes_effort:
@@ -377,6 +412,7 @@ def ask(
             gen = provider.generate(
                 system,
                 user,
+                boundary=boundary,
                 max_tokens=max_tokens,
                 timeout_s=max(1, min(bound, timeout_s) if timeout_s else bound),
                 **extras,
@@ -393,8 +429,16 @@ def ask(
             if position == len(routes) - 1:
                 e.refusals = refusals  # type: ignore[attr-defined]
                 raise
+            declined = e
             continue
-        return Asked(gen, at, refusals)
+        sent = getattr(provider, "last_sent", None)
+        return Asked(
+            gen,
+            at,
+            refusals,
+            dict(provider.last_hits),
+            sent if isinstance(sent, tuple) and len(sent) == 2 else ("", ""),
+        )
     raise AssertionError("a role has at least one route")  # pragma: no cover
 
 
@@ -417,7 +461,7 @@ def describe(settings: Any) -> dict[str, Any]:
                 # What an administrator put in it ("" = the planning seat's).
                 "own": own,
                 "model": model or main,
-                "own_address": bool(seat == Seat.READING and reading_address(settings)),
+                "own_address": bool(seat_address(settings, seat)),
             }
         )
     roles = []
@@ -436,7 +480,7 @@ def describe(settings: Any) -> dict[str, Any]:
                 "model": seat_model(settings, seat),
             }
         )
-    return {"seats": seats, "roles": roles, "presets": [dict(p) for p in PRESETS]}
+    return {"seats": seats, "roles": roles, "presets": presets()}
 
 
 def models_in_use(settings: Any) -> list[str]:

@@ -318,12 +318,12 @@ def test_choosing_the_level_leaves_the_model_and_its_key_as_they_were(
     admin = login(make_user(Role.ADMIN))
     key = "sk-ant-test-0123456789abcdefWXYZ"
     saved = admin.put(
-        "/api/ai/settings", json={"mode": "anthropic", "model": "claude-opus-5-5", "api_key": key}
+        "/api/ai/settings", json={"mode": "hosted", "model": "claude-opus-5-5", "api_key": key}
     )
     assert saved.status_code == 200, saved.text
     s = admin.put(LEVEL_URL, json={"level": "less"}).json()
     assert (s["mode"], s["model"], s["has_saved_key"], s["level"]) == (
-        "anthropic",
+        "hosted",
         "claude-opus-5-5",
         True,
         "less",

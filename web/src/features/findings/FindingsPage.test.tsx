@@ -241,6 +241,19 @@ describe("FindingsPage", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("/findings?view=triage");
   });
 
+  it("asks for what holds a report back when a link says so, across every state", async () => {
+    all = [...FINDINGS, row({ id: "u", title: "Confirmed by nobody", status: "fix_claimed", awaiting: "sign_off" })];
+    renderPage("/findings?status=unsigned");
+    expect(await screen.findByText("Confirmed by nobody")).toBeInTheDocument();
+    expect(requests.find((u) => u.startsWith("/api/findings?"))).toContain("awaiting=true");
+    expect(requests.find((u) => u.startsWith("/api/findings/summary?"))).toContain("awaiting=true");
+    expect(requests.find((u) => u.startsWith("/api/findings?"))).not.toContain("view=");
+    expect(screen.getByRole("tab", { name: /^All/ })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove the filter: Holding a report back only" }));
+    await vi.waitFor(() => expect(requests.at(-1)).not.toContain("awaiting="));
+  });
+
   it("keeps a link to a status exact, on the view that holds it", async () => {
     all = [...FINDINGS, row({ id: "r", title: "Being retested", status: "retest" }), row({ id: "x", title: "Fix waiting", status: "fix_claimed" })];
     renderPage("/findings?status=fix_claimed");

@@ -511,7 +511,9 @@ def test_a_banner_says_what_the_file_name_does_not() -> None:
         }
     )
     f = _only(_run(TestClass.CLIENT_SCRIPTS, site)[0])
-    assert (f.endpoint, f.confidence) == ("/assets/vendor.js", Confidence.HIGH)
+    # A version matched against a list of CVEs is a lead, however it was read
+    # (docs/adr/0013-evidence-gate.md).
+    assert (f.endpoint, f.confidence) == ("/assets/vendor.js", Confidence.MEDIUM)
     assert "banner" in f.evidence and "loaded by /" in f.evidence
 
 
@@ -685,7 +687,7 @@ def test_a_library_bundled_into_the_applications_own_script_is_read_from_its_sou
     assert jquery.title == "Known-vulnerable JavaScript library: jQuery 3.4.1"
     assert (jquery.endpoint, jquery.confidence, jquery.cwe) == (
         "/assets/app.*.js",
-        Confidence.HIGH,
+        Confidence.MEDIUM,
         "CWE-1395",
     )
     assert {"CVE-2020-11022", "CVE-2020-11023"} <= set(jquery.cve.split(", "))

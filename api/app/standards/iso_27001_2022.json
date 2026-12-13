@@ -1,0 +1,71 @@
+{
+ "id": "iso_27001",
+ "version": "2022",
+ "kind": "controls",
+ "standard": "ISO/IEC 27001:2022 Annex A",
+ "standard_id": "ISO/IEC 27001:2022 Lampiran A",
+ "short": "ISO 27001",
+ "source": "https://www.iso.org/standard/27001",
+ "retrieved": "2026-11-13",
+ "note": "Annex A controls. Identifiers and subjects were checked in November 2026 against published reproductions of the standard, whose official text is not freely readable; nobody who holds the standard has read this list against it. Titles are our own short descriptions, not the standard's text (ISO/IEC 27001 is copyrighted).",
+ "titles": "ours",
+ "applies_to": "any",
+ "controls": {
+  "A.5.15": {
+   "en": "Access control",
+   "id": "Kontrol akses"
+  },
+  "A.5.17": {
+   "en": "Authentication information",
+   "id": "Informasi autentikasi"
+  },
+  "A.5.34": {
+   "en": "Privacy and protection of PII",
+   "id": "Privasi dan pelindungan data pribadi"
+  },
+  "A.8.3": {
+   "en": "Information access restriction",
+   "id": "Pembatasan akses informasi"
+  },
+  "A.8.4": {
+   "en": "Access to source code",
+   "id": "Akses ke kode sumber"
+  },
+  "A.8.5": {
+   "en": "Secure authentication",
+   "id": "Autentikasi yang aman"
+  },
+  "A.8.8": {
+   "en": "Management of technical vulnerabilities",
+   "id": "Pengelolaan kerentanan teknis"
+  },
+  "A.8.9": {
+   "en": "Configuration management",
+   "id": "Manajemen konfigurasi"
+  },
+  "A.8.12": {
+   "en": "Data leakage prevention",
+   "id": "Pencegahan kebocoran data"
+  },
+  "A.8.15": {
+   "en": "Logging",
+   "id": "Pencatatan log"
+  },
+  "A.8.20": {
+   "en": "Networks security",
+   "id": "Keamanan jaringan"
+  },
+  "A.8.24": {
+   "en": "Use of cryptography",
+   "id": "Penggunaan kriptografi"
+  },
+  "A.8.26": {
+   "en": "Application security requirements",
+   "id": "Persyaratan keamanan aplikasi"
+  },
+  "A.8.28": {
+   "en": "Secure coding",
+   "id": "Pengodean yang aman"
+  }
+ }
+}

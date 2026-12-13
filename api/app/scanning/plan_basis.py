@@ -226,7 +226,7 @@ class Basis:
             "target_settings": _digest(
                 {
                     "base_url": target.base_url,
-                    "settings": target_settings.changed_values(target_settings.load(target)),
+                    "settings": target_settings.changed_values(target_settings.own(target)),
                 }
             ),
             # When it changed stands in for what it is: the secret itself, or

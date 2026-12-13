@@ -1,8 +1,17 @@
 /* What a finding is, where it stands and what can be done next, as the list,
    the finding's page and its dialog all say it. Pure functions, no requests. */
-import { dayDate, isNetworkFinding } from "@/lib/format";
+import { calendarDate, dayDate, isNetworkFinding } from "@/lib/format";
 import { FINDING_STATUS, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
-import type { Finding, FindingRow, FindingStatus, LatestRun, RetestKind, RunRef, ScanProfile } from "@/lib/types";
+import type {
+  Awaiting,
+  Finding,
+  FindingRow,
+  FindingStatus,
+  LatestRun,
+  RetestKind,
+  RunRef,
+  ScanProfile,
+} from "@/lib/types";
 import { toolName } from "./work";
 
 /** The lifecycle the API enforces (api/app/triage.py, ALLOWED_TRANSITIONS).
@@ -214,13 +223,28 @@ export function checkRerun(f: Retestable & Pick<Finding, "status">, canRun: bool
 export type Marked = Pick<FindingRow, "lead" | "engine"> & {
   latest_run?: LatestRun | null;
   known_exploited?: boolean;
+  /** Where the feed carried CISA's catalogue (a finding, not a list row). */
+  kev_added_on?: string | null;
+  kev_catalog_version?: string;
   feed_matched_at?: string | null;
+  awaiting?: Awaiting;
+  is_manual?: boolean;
+  status?: FindingStatus;
 };
 
 export interface Marker {
-  key: "lead" | "feed" | "exploited" | "not_checked" | "gone";
+  key: "lead" | "unsigned" | "bare" | "feed" | "exploited" | "not_checked" | "gone";
   label: string;
   reason: string;
+}
+
+/** When CISA added the CVE and which catalogue said so, as the finding keeps
+ *  them: a sentence for the marker's tip, or nothing where neither is known. */
+export function catalogueEntry(f: Pick<Marked, "kev_added_on" | "kev_catalog_version">): string {
+  const added = f.kev_added_on ? ` CISA added it on ${calendarDate(f.kev_added_on)}` : "";
+  const version = f.kev_catalog_version ? `catalogue version ${f.kev_catalog_version}` : "";
+  if (added) return `${added}${version ? ` (${version})` : ""}.`;
+  return version ? ` Read from ${version}.` : "";
 }
 
 /** What sets a finding apart from one a person has decided about and the
@@ -234,8 +258,26 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
     out.push({
       key: "lead",
       label: "Unconfirmed",
+      reason: f.is_manual
+        ? "It did not come from a scan of this product, and nobody has signed it off yet. Reports list it apart until someone confirms it."
+        : "An engine reported it without being sure, and nobody has looked at it yet. Reports list it apart until someone confirms it.",
+    });
+  } else if (f.awaiting === "sign_off" && f.status !== "open" && !client) {
+    // An open finding says by its status that nobody has decided about it.
+    // Past open, one that nobody vouched for is the exception worth a mark.
+    out.push({
+      key: "unsigned",
+      label: "Not signed off",
       reason:
-        "An engine reported it without being sure, and nobody has looked at it yet. Reports list it apart until someone confirms it.",
+        "It was taken further without anybody vouching for it. A draft report marks it, and a report with it in its body is not released until a person signs it off.",
+    });
+  }
+  if (f.awaiting === "evidence" && !client) {
+    out.push({
+      key: "bare",
+      label: "No evidence",
+      reason:
+        "Nothing is on record behind it. Attach a file or write the steps to reproduce it: a report with it in its body is not released.",
     });
   }
   if (f.feed_matched_at) {
@@ -252,7 +294,8 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
       key: "exploited",
       label: "Known exploited",
       reason:
-        "One of its CVEs is on CISA's list of vulnerabilities attackers are known to use. Its proposed priority is one step higher for that.",
+        "One of its CVEs is on CISA's list of vulnerabilities attackers are known to use. Its proposed priority is one step higher for that." +
+        catalogueEntry(f),
     });
   }
   if (f.latest_run === "not_checked") {

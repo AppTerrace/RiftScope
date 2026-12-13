@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import threading
 import uuid
 from collections.abc import Callable
@@ -47,6 +46,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from app.ai import levels, prompts, routing
+from app.ai.boundary import NO_PROJECT, Boundary
+from app.ai.boundary import of as boundary_of
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
@@ -132,6 +133,10 @@ class Who:
     note: str = ""
     # Whether what is read leaves the installation.
     leaves: bool = False
+    # What a call to the model may carry and where it may go
+    # (app/ai/boundary.py). Not part of who reads: two answers that differ
+    # only here are the same answer.
+    bound: Boundary = field(default=NO_PROJECT, compare=False)
 
 
 def leaves_installation(settings: Any) -> bool:
@@ -142,7 +147,7 @@ def leaves_installation(settings: Any) -> bool:
         mode = current_mode(at)
     except AiConfigError:
         return False
-    if mode == AiMode.ANTHROPIC:
+    if mode == AiMode.HOSTED:
         return True
     return mode == AiMode.SELF_HOSTED and bool(public_address_of(at.ai_base_url or ""))
 
@@ -164,7 +169,7 @@ def who_reads(db: Session, project_id: uuid.UUID) -> Who:
     level = service.level_for(db, settings, project_id)
     if level == levels.AiLevel.NONE:
         return Who(BUILT_IN, "the AI level is No AI")
-    month = service.month_spend(db, settings)
+    month = service.month_spend(db, settings, project_id)
     if month["reached"]:
         return Who(BUILT_IN, service.cap_says(month))
     leaves = leaves_installation(settings)
@@ -176,7 +181,10 @@ def who_reads(db: Session, project_id: uuid.UUID) -> Who:
             "installation",
             leaves=True,
         )
-    return Who(MODEL, leaves=leaves)
+    # A section a model inside the installation declines goes to one outside
+    # only where the project lets its design documents leave (ADR 0015).
+    allowed = bool(getattr(project, "allow_design_to_model", False))
+    return Who(MODEL, leaves=leaves, bound=boundary_of(db, project_id, may_leave=allowed))
 
 
 # ── one section ──────────────────────────────────────────────────────────────
@@ -200,20 +208,27 @@ def prompt_for(filename: str, title: str, page: int, text: str) -> tuple[str, st
     """(system, user, how much of the system text never changes) for one
     section. The section — the document's name and the section's title with
     it, which the customer wrote too — is fenced as data."""
-    nonce = secrets.token_hex(6)
+    nonce = prompts.fresh_nonce()
     system, fixed = prompts.split_system(RULES, nonce)
     where = f"{title}" + (f" (page {page})" if page else "")
     user = "\n\n".join(
         [
-            f"<<<DATA:{nonce} label=document>>>\n{filename[:200]}\n<<<END:{nonce}>>>",
-            f"<<<DATA:{nonce} label=section-title>>>\n{where[:400]}\n<<<END:{nonce}>>>",
-            f"<<<DATA:{nonce} label=section>>>\n{text}\n<<<END:{nonce}>>>",
+            prompts.fence(nonce, "document", filename[:200]),
+            prompts.fence(nonce, "section-title", where[:400]),
+            prompts.fence(nonce, "section", text),
         ]
     )
     return system, user, fixed
 
 
-def ask_model(settings: Any, filename: str, title: str, page: int, text: str) -> Outcome:
+def ask_model(
+    settings: Any,
+    filename: str,
+    title: str,
+    page: int,
+    text: str,
+    bound: Boundary = NO_PROJECT,
+) -> Outcome:
     """One section, read by the reading seat's model. ``text`` is the section
     as the model may see it (masked). Raises ProviderError."""
     system, user, fixed = prompt_for(filename, title, page, text)
@@ -223,6 +238,7 @@ def ask_model(settings: Any, filename: str, title: str, page: int, text: str) ->
         lambda at: model_provider(at),  # this module's, as a test may replace it
         system,
         user,
+        boundary=bound,
         max_tokens=MAX_OUTPUT_TOKENS,
         schema=design_items.ANSWER_SCHEMA,
         fixed=fixed,
@@ -378,7 +394,7 @@ def read_section(
     section to the built-in reader, and the outcome says why."""
     if who.by == MODEL:
         try:
-            return ask_model(settings, filename, title, page, text)
+            return ask_model(settings, filename, title, page, text, who.bound)
         except ProviderError as e:
             fell_back = f"the model did not answer ({type(e).__name__})"
         except Exception as e:  # a reader that breaks reads with the built-in one
@@ -446,10 +462,13 @@ def read_document(sm: SessionFactory, document_id: uuid.UUID) -> str:
             document = db.get(DesignDocument, document_id)
             if document is None:
                 return FAILED
-            who = who_reads(db, document.project_id)
+            of_project = document.project_id
+            who = who_reads(db, of_project)
             settings = service.settings_for(db)
             scrubber = credential_scrubber(db, document.project_id)
-            redact_pii = bool(getattr(settings, "ai_redact_pii", True))
+            # The rules the boundary applies on the way out, applied here
+            # too: what a model quotes is checked against what it was shown.
+            redact_pii = bool(getattr(settings, "ai_redact_pii", True)) or who.leaves
             filename = document.filename
             todo = [
                 s.id
@@ -482,7 +501,7 @@ def read_document(sm: SessionFactory, document_id: uuid.UUID) -> str:
                 if who.by == MODEL and start:
                     # The month's cap may have been reached by what was read
                     # so far: the rest is the built-in reader's.
-                    month = service.month_spend(db, settings)
+                    month = service.month_spend(db, settings, of_project)
                     if month["reached"]:
                         who = Who(BUILT_IN, service.cap_says(month), leaves=who.leaves)
                         document = db.get(DesignDocument, document_id)

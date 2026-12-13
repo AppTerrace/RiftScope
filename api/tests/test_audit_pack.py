@@ -36,11 +36,13 @@ def test_an_audit_pack_holds_who_decided_what_and_no_secret(
         target = _target(db, make_project, shop.port)
         project_id = target.project_id
         c = login(make_user(Role.ADMIN, email="admin@example.test"))
-        roe = c.put(
-            f"/api/projects/{project_id}/roe",
+        # The project is active: its signed document changes with an amendment.
+        roe = c.post(
+            f"/api/projects/{project_id}/authorization",
             files={"file": ("Rules of Engagement.pdf", _PDF, "application/pdf")},
+            data={"terms": json.dumps({"note": "the signed Rules of Engagement, as a PDF"})},
         )
-        assert roe.status_code == 200, roe.text
+        assert roe.status_code == 201, roe.text
         assert (
             c.put(f"/api/targets/{target.id}/auth", json=_login(shop, "admin")).status_code == 200
         )
@@ -93,6 +95,7 @@ def test_an_audit_pack_holds_who_decided_what_and_no_secret(
             "05-findings/tracker.csv",
             "05-findings/tracker.xlsx",
             "05-findings/findings.json",
+            "05-findings/standards.json",
             "06-reports/reports.json",
             "07-audit-log/audit-log.json",
             "07-audit-log/audit-log.csv",
@@ -144,6 +147,18 @@ def test_an_audit_pack_holds_who_decided_what_and_no_secret(
         assert "finding.update" in actions or any(a.startswith("finding.") for a in actions)
         assert kept["proof"] and kept["proof"][0]["role"] == "proof"
         assert kept["compliance"]  # the mapping a person approved
+        # Each mapping with the standard's version and where it came from,
+        # and the pack's own list of the standards and versions used.
+        issued = {(m["standard"], m["version"]): m for m in kept["mappings"]}
+        approved = [m for m in kept["mappings"] if m["origin"] == "ai_approved"]
+        assert approved and all(m["version"] and m["basis"] for m in approved)
+        used = json.loads(files["05-findings/standards.json"])
+        assert set(issued) <= {(e["standard"], e["version"]) for e in used}
+        # A stored report is listed with the standards it was issued under.
+        [newest] = json.loads(files["06-reports/reports.json"])["newest_of_each_kind"]
+        assert newest["standards"] and ("owasp_top10", "2025") in {
+            (e["standard"], e["version"]) for e in newest["standards"]
+        }
         proposals = json.loads(files["03-scans/ai-proposals.json"])
         assert proposals[0]["status"] == "applied" or proposals[0]["reviewed_by"]
         marks = json.dumps(json.loads(next(v for k, v in files.items() if k.startswith("04-"))))

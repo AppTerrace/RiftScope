@@ -23,5 +23,13 @@ coverage/
 # Deployment secrets & generated keys (dev vendor keys under deploy/dev-keys are tracked)
 deploy/offline.env
 deploy/keys/
+# Certificates and their keys for TLS inside the stack (deploy/make-certs.sh)
+deploy/tls/
 *.riftbundle
 *.riftlicense
+
+# The benchmark: what is read from an application's own image (tools/benchmark/targets.py)
+tools/benchmark/.cache/
+
+# Worktrees an assistant session makes for parallel work.
+.claude/worktrees/

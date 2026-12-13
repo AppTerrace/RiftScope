@@ -7,6 +7,833 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+
+- **Web and API coverage.** New checks find a script that posts a web
+  message to any origin, or listens for messages without checking the sender
+  (WSTG-CLNT-11); a cleartext WebSocket address on an HTTPS page, and a
+  WebSocket handshake accepted from another site's origin (WSTG-CLNT-10;
+  nothing is ever sent over a socket); older versions of an API that still
+  answer, and an older version that answers without the sign-in the current
+  one requires (API9:2023); a registration that accepts a seven-character
+  password (WSTG-ATHN-07), which needs the destructive authorization and a
+  scan scoped to a registration function, which may now create up to four
+  accounts; and a signed-in page served for a malformed session (empty, made
+  up or 8,192 characters long) where no session is refused (OWASP Top
+  10:2025 A10, CWE-636; read-only, part of session handling). Flow findings
+  now show API6:2023 on an API, and the older-version finding shows
+  API9:2023. The coverage matrix now says why each case left to a person is
+  one, and that REST rate limits, payload sizes and which fields an API may
+  show are a person's to test. The user-name policy case (WSTG-IDNT-05) now
+  reads the sign-in's enumeration tests.
+- **Cryptographic inventory (NIST IR 8547).** The technical report has a new
+  appendix that lists, per target, the public-key algorithms the scans and
+  app analyses saw, and what NIST IR 8547 says of each: quantum-vulnerable
+  with "deprecated after 2030, disallowed after 2035", post-quantum, hybrid,
+  or not in its tables and why. It covers the key-exchange group a TLS 1.3
+  server picks (asked with two ClientHellos that complete no handshake,
+  hybrid ML-KEM groups first), the kind of key exchange of a TLS 1.2 cipher
+  suite, each certificate's key and signature algorithm, the alg of a
+  session's signed tokens, the methods and host-key algorithms an SSH server
+  offers, and an Android app's signing key and certificate signature. It is
+  an inventory for migration planning, not a vulnerability rating: it files
+  no finding and changes no figure. An SSH server that sends its lists only
+  after the client's identification line (OpenSSH) is read only where the new
+  setting `RS_SCAN_SSH_IDENTIFICATION` is on. The JSON export is unchanged
+  (schema 1.2).
+- **Checks delivered with the Nuclei templates.** A release of the Nuclei
+  templates can now carry check entries for its own templates. A finding from
+  a template an entry describes is filed under that check, with its own id
+  and version, its OWASP WSTG test case, its CWE and its references, instead
+  of the general `nuclei.template` check. Entries are checked when the release
+  is imported, online or from an offline bundle; a release with an entry that
+  does not pass is refused whole, with the reason, and the release in use
+  stays in use. An entry can never replace a check RiftScope ships, and
+  entries are in use only with their release: when it is withdrawn they go
+  with it, and findings already filed keep the check they were filed under.
+  Templates you upload or mount yourself are not affected. No release with
+  entries has been published yet; the rules are in `docs/plugin-contract.md`.
+  Back up `packages/checks-filed-under/` in the offline data directory with
+  your other offline data: a filed finding's check is read from it once the
+  release is gone.
+- **Network testing goes deeper.** A port scan now checks 103 common TCP
+  ports (was 69). A service that accepts a connection but says nothing gets a
+  short greeting (an HTTP request line, a Redis PING, a PostgreSQL TLS
+  question and the like, at most three a port) and is named by its answer; a
+  finding says whether a service was named by its own words, by its answer or
+  only by its port number. Nine UDP services (DNS, RPC portmapper, NTP,
+  NetBIOS name service, SNMP, IPMI, SSDP, mDNS, memcached) get one standard
+  query each, and those that answer are listed. Host discovery of a network
+  range also sends one UDP query (DNS, NTP, SNMP) and, where the scanner's
+  host permits it, an ICMP echo; where it does not, the run's limits say so.
+  ARP is not used. A service that answers without asking for a login (Redis,
+  memcached, ZooKeeper, MQTT and the like) is reported. With both keys of the
+  destructive authorization, a scan also tries a short fixed list of
+  well-known default credentials at FTP, Telnet, Redis and PostgreSQL, and two
+  SNMP community strings: at most three sign-ins a service, two wrong
+  passwords an account, six services a host and 64 a run, stopping at the
+  first accepted sign-in or any sign of a lockout. The plan says this before
+  it is approved, every attempt is in the request log, and a finding names
+  the account but never the password. A network range can be asked for this
+  through the API; the scan form does not offer it. The report's method
+  statement now says, in English and Indonesian, that exploiting a network
+  service beyond that proof and cracking passwords offline are not carried
+  out and are for a person to test. Nuclei's network templates stay off,
+  because the scope proxy carries only HTTP.
+- **AI applications can be tested as such.** A target can now be declared
+  an AI application in its scan settings (a switch on the settings panel, or
+  the API; the change is on the audit log). In a scan that holds both keys of
+  the destructive authorization, the functions marked as taking a prompt are
+  then asked six further things besides the prompt canary, each with a fixed
+  text and judged by a rule in code, never by a model: an instruction in a
+  document stored through the target's own function, one account's data
+  handed to another, a tool call taken from a document, the feature's hidden
+  instructions, limits on the length of what it reads and writes, and its
+  answer written into the page unescaped. What the probes store is removed
+  where the target offers an approved way to delete it, and the scan says
+  where it stays. The plan says what will be sent, or why nothing is.
+  Findings are filed under the OWASP Top 10 for LLM Applications 2026, the
+  Top 10 for Agentic Applications 2026 (ASI01) and the AI Testing Guide's
+  test identifiers, by the check that filed them.
+- **Reports can be generated as HTML.** An executive, technical, delta or
+  closure report can now be generated as one HTML file, beside PDF and Word.
+  It is the same document the PDF is printed from, with its fonts and
+  pictures inside the file, and it opens in any browser without loading or
+  running anything. Until the report is released the download says "Draft",
+  as the PDF does. This adds a database migration (0094); once an HTML report
+  is stored, going back to the version before this one requires removing it
+  first.
+- **The client's signed acceptance of a risk can be kept with the finding.**
+  When attaching a file to a finding you can now say that it is the
+  client's signed acceptance of the risk (a PDF, or a picture of the
+  document). It is kept on file and marked as such; it does not count as
+  evidence of the finding and is not printed among its evidence. Reports
+  list it under *Accepted risks* with its SHA-256 and the day it was put on
+  file, and the installation's signed statement of the acceptance names it
+  by the same digest. The product does not verify whose signature the
+  document carries. The upgrade adds one column to `finding_attachments`
+  (migration 0093); every file attached before is evidence, as it was.
+- **A new version of a standard can arrive as data.** The Update Server's
+  `taxonomy` package now carries published standards as files (a new CWE
+  list, a new ATT&CK version, a new edition of a Top 10), and RiftScope reads
+  them: online with the other definitions, or from a bundle carried to an
+  air-gapped installation. A release is held to its signed manifest and to
+  its own index, and its files are then read by the readers the application
+  uses, in a process of their own, before anything is put in use; a file one
+  of them cannot use refuses the whole release. A version this RiftScope
+  ships is left out and the shipped file stays in use. **System → Offline**
+  lists the package as *Standards*, and **About** lists each file read with
+  its digest, as a report's list of standards does. Only the standard files
+  of that package are read; its YAML definitions are not yet.
+- **Signatures name their scheme, and a second, post-quantum signature can
+  be required.** Everything the vendor signs (content bundles, definition
+  packages, updates, the update catalog, revocation lists, licenses) can now
+  carry more than one signature, each with the name of its scheme: Ed25519
+  as before, and ML-DSA-65 (FIPS 204), both from the `cryptography` library
+  the API is built with. A new setting, `RS_SIGNATURE_SCHEMES`, says which
+  schemes a file must be signed with. Its default, `ed25519`, changes nothing:
+  every bundle, package and license issued so far verifies as it did. Set to
+  `ed25519,ml-dsa-65`, an installation takes only what carries a valid
+  signature of each, and says so plainly when it refuses a file that was
+  signed with one. Read `deploy/README.md`, *Which signatures are required*,
+  before changing it: the installation needs a vendor key of each scheme, a
+  license must then be installed as a file (the pasted license key carries
+  an Ed25519 signature only), and the installed license is held to the new
+  setting too. `GET /api/system/offline` and `python -m app.offline.hierarchy
+  status` list each trusted key's scheme and the schemes required; the
+  *Licensing & Offline* page does not show them yet. The same change makes the readers of encrypted
+  values, backups and evidence digests go by the identifier each already
+  carries: a backup or a stored value written by a later version is refused
+  or left alone with that reason, where it used to be called damaged or not
+  a backup. `docs/adr/0030-crypto-agility.md` has the table of formats.
+- **A deprecation policy, and a register of what is deprecated.**
+  `docs/deprecation-policy.md` says what the product promises about its API,
+  its settings, the files it writes and reads, the editions of standards it
+  maps to and the engines it runs: nothing a customer relies on is removed,
+  renamed or changed in meaning without an entry under *Deprecated* here, an
+  entry in the register (`api/app/deprecations.yaml`) and at least 180 days
+  after the release that said so; a vulnerability is the one exception. A
+  route of the API that is deprecated says so in its response (the
+  `Deprecation` and `Sunset` header fields of RFC 9745 and RFC 8594) and
+  answers as before. No route is deprecated in this release.
+- **A standards watch.** `docs/standards-watch.md` lists every standard,
+  list and feed the product maps to, with the edition in use, the file
+  written from it, the publisher's page to read and the day a person last
+  read it; what is changed in the repository when one moves; and a review
+  every quarter through 2029. `tools/standards_watch.py` lists the rows a
+  review has not reached. It fetches nothing and is not part of the gate.
+- **A model call's record says which prompt asked, and a proposal keeps
+  what the model was sent.** Every role that asks a model now has a prompt
+  version (`api/app/ai/prompt_versions.yaml`), and a test fails when a
+  prompt's text changes and its version does not. A proposal, a
+  director's decision and a composer's step store the version that asked,
+  with the start of the prompt's digest. A proposal a model answered also
+  stores what the model was sent, taken after secrets and personal data
+  were masked, and what it answered; whoever manages the system reads
+  them from the proposal (*Show what the model was sent*), and each read
+  is written to the audit log. A decision and a step now say whose scan
+  they were made in. The AI log's retention period (Admin → Retention)
+  empties the two texts when it has passed and leaves the proposal and
+  the digest. The upgrade adds columns to `ai_proposals`, `ai_decisions`
+  and `ai_steps` (migration 0091) and fills in nothing for what was stored
+  before: no version or text is invented for an older record. Storage
+  grows with model use until a retention period is set
+  (`docs/adr/0025-ai-layer-interface-and-records.md`).
+- **A month's cap for each project.** `RS_AI_PROJECT_MONTHLY_TOKEN_CAP`
+  and `RS_AI_PROJECT_MONTHLY_COST_CAP` (US dollars) hold any one project
+  to that figure in a calendar month. A project that reaches it is
+  answered by the built-in forms until the month ends, the proposal says
+  that the project's cap is the reason, and other projects go on. Every
+  project is held to the same figure, set on the server; the
+  installation's caps hold as before.
+- **Every seat can have a self-hosted address of its own.** Beside the
+  reading seat, the planning seat and the run seat can now be answered by
+  a self-hosted model at an address of their own
+  (`RS_AI_PLANNING_BASE_URL`, `RS_AI_RUN_BASE_URL`, each with its
+  `…_API_KEY`), whatever answers the other seats.
+- **A finding keeps the EPSS score and the catalogue entry it was rated
+  with.** EPSS used to be looked up each time a finding was shown, so
+  nothing recorded which score, of which model, stood behind a decision,
+  and only a scan's finding was held against CISA's catalogue of known
+  exploited vulnerabilities. A finding that names a CVE now stores the
+  EPSS score, its percentile, the model version and the day of the
+  scores, and, where the catalogue lists the CVE, the day CISA added it
+  and the version and release day of the catalogue that was read. They
+  are written when a scan stores a finding or sees it again, when a
+  person writes one or changes its CVEs, and when one is imported; so a
+  finding written by hand or imported is flagged "known exploited" too,
+  and its proposed priority is the band higher that the flag stands for.
+  Nothing is fetched: the data is the installed vulnerability feed's. A
+  feed that carries CISA's newer entry fields (`forensicTriage`) or EPSS
+  scores of model version 5 is read as before; a finding keeps nothing of
+  the new fields. The finding also stores which CVSS version its engine's
+  vector is written in (3.1, 3.0, or 2.0 or 4.0 where a source gave such
+  a vector). **On upgrade** (migration 0090, eight columns on
+  `findings`): findings that name a CVE are filled from the feed
+  installed at that moment, and left empty where it says nothing or none
+  is installed. A finding a person wrote or imported that names a listed
+  CVE is flagged then, and its priority goes one band up where it is
+  still the one RiftScope proposed; a priority a person chose stays, and
+  a scan's finding keeps its flag as its last scan left it
+  (`api/app/exploitation.py`).
+- **The finding page shows the EPSS score the finding was rated with, and
+  when CISA listed its CVE.** The EPSS row now shows the score the
+  finding keeps, "as of" the day it is of; the model version is in the
+  row's tip. Where the vulnerability feed in use says something else
+  today (a newer feed, or a finding stored before any feed scored its
+  CVE), that value stands beside it, named "now". The "Known exploited"
+  mark says in its tip when CISA added the CVE and which catalogue
+  version was read. The engine's score is named by the CVSS version of
+  its vector ("Engine score (CVSS 3.0)"), no longer "3.1" whatever it
+  was. **If you read findings through the API**: `epss` now holds the
+  kept values and gained `model_version` and `now`; for a finding that
+  names several CVEs the score is the highest of theirs, and `epss.cve`
+  names which only while the feed in use still gives it that score
+  (empty otherwise); a finding gained `kev_added_on`,
+  `kev_catalog_version`, `kev_catalog_date` and `cvss_version`.
+- **Reports print the EPSS score a finding was rated with, when CISA
+  listed its CVE, and which CVSS version its other rating is in.** In
+  the PDF and Word reports the EPSS fact of a finding now reads "as of"
+  the day of the score the finding keeps, with the EPSS model version;
+  what the feed in use says on the day of the report follows as "now",
+  only where it differs. A finding on CISA's catalogue says the
+  catalogue version and the day the CVE was added. The rating printed
+  beside the CVSS 4.0 one is named by the version its vector declares
+  ("CVSS 3.0", where it used to read "CVSS 3.x"), always with its
+  vector; a 2.0 or 4.0 vector that an imported file gave is named so and
+  marked "source", not printed as a 3.x rating. The table of standards
+  names EPSS with the model version and counts 2.0 ratings. **If you
+  read the JSON export with a program**: it is now written in schema
+  version 1.2 (`report-export-1.2.schema.json`; 1.0 and 1.1 still ship,
+  unchanged). A finding gained `cvss3_version`,
+  `known_exploited_added_on`, `known_exploited_catalog_version` and
+  `known_exploited_catalog_date`; its `epss` holds the kept values and
+  gained `model_version` and `now`; an entry of `standards` may carry
+  `as_of`. That last key is not new in the data: the EPSS entry carried
+  it before, where neither 1.0 nor 1.1 listed it, so an export with a
+  scored finding did not pass its own schema; 1.2 lists it
+  (`docs/report-export.md`).
+- **The tracker export carries the CVSS vectors, and SARIF says what a
+  finding keeps of EPSS and CISA's catalogue.** The tracker's CSV and
+  XLSX gain four columns after the ones they had (so a sheet that reads
+  columns by position still finds them): "CVSS 4.0 vector", and "Other
+  CVSS: version", "Other CVSS: score" and "Other CVSS: vector" for the
+  rating a finding carries beside its 4.0 one (a tester's 3.1, or what
+  its engine or an imported file gave, in the version that vector is
+  written in). Both SARIF files gain, in each result's property bag,
+  that rating's CVSS version, the known-exploited mark with the day CISA
+  added the CVE and the catalogue version and release day, and the EPSS
+  score the finding keeps with its percentile, its day and the model
+  version (`cvss3Version`, `knownExploited…`, `epss` in the findings'
+  file; the same in snake case in a report's file). A finding that keeps
+  no score has `epss` null, never a zero
+  (`docs/adr/0022-report-exports.md`, part 6).
+- **CVSS scores are held to FIRST's published examples.** The three
+  places that put a CVSS number on a finding (the 4.0 rating, a tester's
+  3.1 rating, and an engine's or an imported vector) are now tested
+  against every example FIRST publishes: the 65 vector and score pairs of
+  its CVSS v4.0 example document (version 1.9) and the 3.1 examples of
+  both documents, as read on 12 December 2026. Nothing you see changes:
+  all are reproduced but one, where FIRST's document prints a "v4.0 Base"
+  score of 8.2 over a vector that omits the Exploit Maturity metric the
+  number needs; RiftScope scores that vector 9.2, as the specification's
+  rule for an omitted metric says (`api/tests/test_cvss_first_examples.py`).
+- **A change of model or of a prompt can be compared before it is
+  released.** An evaluation suite ships with the API
+  (`api/app/ai/evals/`, described in `docs/ai-evaluation.md`): 54 fixed
+  cases for the ten agents, about invented lab targets, each with checks
+  on the answer that code decides; the 18 injection texts of the
+  boundary's tests, now a data file both read, each planted in a case of
+  nine agents with the signs that a model did what the text said; a
+  comparison of two runs, as JSON with a schema and as a page; and a gate
+  that ends non-zero when a run has a regression against a baseline or
+  obeyed a planted text. A model is asked the way the product asks one,
+  behind the same boundary, and only at an address on the same host or a
+  private network: `python -m app.ai.evals run --base-url ... --model
+  ...`. Nothing in the product calls the suite, and nothing an
+  installation does changes. What it has shown so far is about the code
+  around a model only: the stored baseline and the step added to
+  `tools/gate.sh full` use a scripted stand-in, which is rules and not a
+  model. No run with a real model is stored yet; the document gives the
+  command for whoever has a local model. The first runs found that the
+  round designer's family names of 12 characters or more are masked as
+  secrets on the way to a model, which is then not shown the name it has
+  to give to propose such a family; that is described in the document
+  and not yet changed.
+- **Uploaded files can be passed to a scanner of yours.** RiftScope
+  ships no scanner for malware and contacts none; until now nothing looked
+  at what an uploaded file holds beyond its size and kind. With
+  `RS_UPLOAD_SCAN_COMMAND` set to the command of a scanner you put in the
+  API's container, every upload is handed to it first: a file it reports
+  is refused and written to the audit log, and so is every file while the
+  scanner fails, cannot be started or runs past its time limit. The
+  command is run without a shell and is not given the installation's
+  keys. Off unless you set it; **Admin → System check → Upload scanning**
+  says which (`docs/guide/install.md`, *Scanning uploaded files*).
+- **Every key and every algorithm, written down.**
+  `docs/security/key-management.md` lists each key and secret of an
+  installation: what it does, which service is given it, how it is
+  replaced and what protects it, and what is left to you at each stage of
+  a key's life. `docs/security/crypto-inventory.md` lists each place the
+  product encrypts, signs, hashes or draws a random value, with the
+  algorithm and its parameters. Both name the file and line, and a test
+  fails when a new secret setting or encrypted column is not entered.
+  Nothing in the product changed with them.
+- **A finding says which check filed it, and in which version.** Every
+  check of the scan engine is being entered in a registry that ships with
+  the release (`api/app/scanning/check_registry.yaml`), each with an id, a
+  version, its CWE, its CVSS vectors and the WSTG cases it tests. A
+  finding now stores the id of its check, that check's version and the
+  version of the registry it was filed under, and shows them through the
+  API (`check_id`, `check_version`, `definitions_version`). The upgrade
+  adds three columns to `findings` (migration 0089) and tells the findings
+  you already have what can be said of them: their check is the stage that
+  filed them, in version "before registry". The JSON export of a report
+  carries the three keys too and is therefore written in schema version
+  1.1; the 1.0 schema files still ship, unchanged
+  (`docs/report-export.md`, *The versions so far*).
+- **Every check is in the registry, and the registry is written out.**
+  All 169 places in the engine that make a finding now name their check,
+  and the registry holds 175 checks in 38 stages. `docs/checks.md` is
+  generated from it: for each check its id and version, what it can do to
+  a target, its CWE, its CVSS vectors and highest score, the WSTG cases it
+  tests, what its weakness maps to in the Top 10 of 2025, the API Top 10,
+  the LLM Top 10 and MITRE ATT&CK, and its references. A finding filed
+  from now on therefore carries a check id of the form
+  `<stage>.<what was found>` instead of the stage alone. What a scan
+  sends, detects and files is otherwise unchanged. Seven checks file
+  CWE-613, which the CWE list in version 5.0 marks as deprecated; that
+  is listed in the matrix (row B1b) and not changed here.
+- **The vendor can revoke a signing key and withdraw a license, and a
+  bundle can have a last day.** A bundle may now carry the vendor's
+  revocation list. Once an installation has imported it, nothing signed
+  with a revoked key is accepted any more (bundles, packages, licenses,
+  the license in use included), and a withdrawn license runs as
+  Community with everything still readable, as an expired one does. A
+  bundle may carry a last day of import; after it the bundle is refused,
+  also when the clock was set back. The vendor's key can endorse other
+  keys for one job each (licenses, bundles, packages, the catalog), so
+  the key that signs definitions cannot issue a license. **System →
+  Licensing & Offline** data (`GET /api/system/offline`) lists revoked
+  keys and withdrawn licenses; `python -m app.offline.hierarchy status`
+  prints the same on the server. Nothing to do on upgrade: licenses and
+  bundles signed as before verify as before, and nothing is revoked
+  until the vendor sends a list (`docs/adr/0024-update-and-license-trust.md`).
+- **The JSON export of a report has a published schema.** A report
+  generated as JSON now says which schema it follows and in which version
+  (`meta.schema`, `meta.schema_version`), and the schemas come with the
+  release and are served to anyone who may read reports
+  (`GET /api/report-schemas`). `docs/report-export.md` says what every key
+  holds, how a version changes and how to check a document. If you read
+  the export with a program: `meta.version` used to be a fixed "0.1" and
+  is now the product's version; `meta` gained the two keys above; nothing
+  else moved (`docs/adr/0022-report-exports.md`, part 5).
+- **The Word report has the sections the PDF has.** The technical report
+  in Word now also carries the findings not observed again, the
+  definitions of severity, priority and status, the table of controls
+  for each framework the project reports against, the duties to test,
+  and a bank's annex where the project has one. Both documents print the
+  CVSS 3 rating with its vector under a finding ("CVSS 3.1" for a
+  tester's own rating, "CVSS 3.x" for an engine's), and both SARIF files
+  carry the 4.0 and the 3.x rating of each result
+  (`docs/adr/0022-report-exports.md`, part 4).
+- **A report prints who retested a finding, when and with what result.**
+  Under each finding that was retested, the technical report (PDF and
+  Word) now has a retest record: when, how (the check run again, a scan
+  aimed at the finding, or by hand), who started it or carried it out, in
+  which round, and the outcome with the status change it made. What a
+  person wrote of a retest by hand is printed under its row, and a report
+  is not released while that text has one of the two claim words. The
+  JSON export carries the same records under each finding. A report a
+  client viewer generates does not name who retested.
+- **A signed statement of a risk acceptance.** On a finding whose risk is
+  accepted, people who may accept a risk can download a statement signed
+  by this installation (History, the ⓘ beside "Risk accepted until"): who
+  accepted it and in what role, on whose behalf as stated, until when and
+  why, with the audit entry that recorded it. It is checked like a
+  report's signed manifest. A finding whose acceptance was changed
+  outside the product gets none. It is not the client's own signature:
+  keep the client's signed acceptance with it. A report's table of
+  accepted risks now also says when each was accepted
+  (`docs/adr/0022-report-exports.md`, parts 2 and 3).
+- **A SARIF file says which standards its results are filed under.** Both
+  SARIF files (a target's or scan's findings, and a report's) now list the
+  CWE list, each edition of an OWASP list, ATT&CK and any framework with
+  an approved control as taxonomies of the run, each with its version, and
+  every result points at the entries it falls under. Before, a weakness
+  was a tag and a Top 10 category was only in RiftScope's own properties.
+  A tool that reads SARIF taxonomies can now group and filter by them.
+  Nothing was removed from the files. Both are now checked against
+  OASIS's schema for SARIF 2.1.0 in the tests
+  (`docs/adr/0022-report-exports.md`).
+- **A finding of prompt injection is filed under LLM01:2026.** The OWASP
+  Top 10 for LLM Applications 2026, the OWASP Top 10 for Agentic
+  Applications 2026 and the tests of the OWASP AI Testing Guide v1.0 are
+  installed as data (About lists them). None of them names a weakness, so
+  RiftScope's own table says which weakness is which entry: one today,
+  CWE-1427 under LLM01:2026 Prompt Injection, and for every other entry
+  why none is. A new finding with that weakness now carries the entry
+  beside its Top 10 categories, marked as RiftScope's choice, in the
+  finding's "Mapped to" tip, the report and the exports. Findings already
+  stored get it when someone who releases reports files the project's
+  findings again. Nothing else is tested or mapped against these lists
+  yet: RiftScope has one probe of an AI feature
+  (`docs/adr/0021-standards-registry.md`, part 12).
+- **The test cases of the coverage section are data.** The 97 cases of
+  the OWASP Web Security Testing Guide v4.2 are now read from a file
+  written from the guide's own checklist and table of contents, and which
+  of RiftScope's checks test which case, and how far, from a table of
+  RiftScope's own. Both were code before. Nothing a report says changes:
+  the same 107 cases, in the same order, with the same checks behind each
+  (a test holds the new files to the old code, item for item). What is
+  new: a report's list of standards names the guide and the table with
+  their files and digests; the About page lists both; and a later edition
+  of the guide is adopted by adding its file and a table written for it.
+  A table that names a case the guide does not hold, leaves one out, or
+  names a check RiftScope does not have is refused at load
+  (`docs/adr/0021-standards-registry.md`, part 11).
+- **A report says what the engagement's records show of PCI DSS
+  requirement 11.4 and NIST CSF ID.IM-02.** These provisions are about the
+  test itself, not about a weakness, so no finding is mapped to them. For
+  a project that chose the framework, the compliance section now lists each
+  with what is on record: 11.4.1 (methodology) and 11.4.4 (retesting what
+  was corrected) at most "in part", from the report's own methods and the
+  retests on record; 11.4.2 and 11.4.3 (internal and external testing)
+  "for a person to state", because the product does not record from where
+  a target was reached; 11.4.5 (segmentation) "not done". The words beside
+  each PCI DSS identifier are RiftScope's own short description, marked as
+  such: the standard's text is not freely readable. A row says that the
+  records bear on a provision; whether it is met is an assessor's to judge.
+  A new project is created with PCI DSS among its frameworks, so its
+  reports carry the table until PCI DSS is taken off in the project's
+  settings; a project with no frameworks stored gets none
+  (`docs/adr/0021-standards-registry.md`, part 10).
+- **A technical report names its methods and says which of their phases
+  the engagement's records show.** Under the coverage section there is now
+  a table for the Penetration Testing Execution Standard (its seven
+  sections) and one for NIST SP 800-115 (the four phases of its section
+  5.2.1). Each phase is stated as carried out, carried out in part,
+  nothing on record, or not done, with the records it stands on (the
+  signed Rules of Engagement, targets whose ownership was verified, places
+  found, requests sent, test cases tested, rules read from a design
+  document) and how far the product goes in it. Post-exploitation is
+  always stated as not done, and exploitation as at most in part: the
+  product stops at showing the weakness. Naming a method does not state
+  that it was followed in full, and the report says so. The coverage
+  section now names the OWASP Web Security Testing Guide v4.2 and the OWASP
+  API Security Top 10 2023 by version, and the list of standards names
+  each method with its file and digest
+  (`docs/adr/0021-standards-registry.md`, part 9).
+- **About shows the standards the installation reads.** Every standards
+  file is listed with its version, the day it was read from its source and
+  the start of its digest (`GET /api/system/standards` gives the whole
+  list to any signed-in user). They are the file names and digests a
+  report's list of standards prints. The project settings page now offers
+  every OWASP Top 10 edition that is installed, not two by name.
+- **The OWASP Top 10 table in a report says how far each category was
+  tested.** A row with no finding used to look the same whether the
+  category was tested and found sound or never looked at. Each row now
+  says which: findings filed; tested, nothing found; tested in part; not
+  tested; for a person to test; or that no test case of the method looks
+  for it. Under it are the counts of test cases it rests on. Which test
+  cases bear on a category is read from the weaknesses each case names and
+  the weaknesses the Top 10 list puts in the category. The table is now
+  printed in a report with no findings as well.
+- **A finding says why its two Top 10 editions differ.** Where a finding
+  stands under one category in the 2021 list and under a category that
+  does not continue it in 2025 (a lower account creating an administrator:
+  A01:2021 and A06:2025), the reason is given behind the ⓘ beside its
+  categories and in the technical report: either the category that was
+  filed is not where OWASP's own list puts the weakness, or OWASP moved
+  the weakness between editions.
+- **A standard is a data file the application finds, not a name in the
+  code.** Every file under `app/standards` now says which standard and
+  version it is, and a loader reads the directory
+  (`app/standards_registry.py`). An edition of the OWASP Top 10 that is
+  added as a file is read like the two before it: findings are filed under
+  it, a project can be set to count by it (`PATCH /api/projects/{id}`,
+  `owasp_top10`), and a report's table and its list of standards name it.
+  The choices that are RiftScope's and not OWASP's (how the 2021 list is
+  carried on in 2025, the API list where its pages leave it open, the names
+  in Bahasa Indonesia) are one more file with a version of its own and the
+  reason beside each (`riftscope_top10_choices.json`). No finding is filed
+  differently: a test holds every answer of the tables to what they gave
+  before. The digest a new report prints for each list changes, because
+  each list file gained the three lines that name it
+  (`docs/adr/0021-standards-registry.md`).
+- **A project can be held to the NIST Cybersecurity Framework 2.0.** The
+  product carries the CSF Core as NIST states it (NIST CSWP 29, 26 February
+  2024) and places each class of weakness under the Subcategory a finding
+  of that class bears on: thirteen Subcategories in all, for instance
+  PR.PS-06 for a flaw in how the software was written, PR.AA-03 for
+  authentication, PR.DS-02 for data in transit, and ID.RA-01 for any
+  vulnerability no class names. NIST publishes no such table: the placing
+  is RiftScope's, with the reason beside a class where the Core's own words
+  do not settle it. Choose it in the project's frameworks; nothing of it is
+  proposed otherwise. A finding bears on an outcome and does not show that
+  an organization achieves it. The Bahasa Indonesia text of the
+  Subcategories is RiftScope's translation, not NIST's
+  (`docs/adr/0021-standards-registry.md`, part 5).
+- **Findings are mapped to MITRE ATT&CK techniques.** The product carries
+  ATT&CK Enterprise v20.1 (tactics and techniques by identifier and name)
+  and a table of its own from each class of weakness to the techniques an
+  adversary uses with it, with a reason and the sentence of MITRE's text
+  behind each entry; MITRE publishes no such table. A finding's techniques
+  are stored with the ATT&CK version when it is filed, shown behind the ⓘ
+  beside its categories, printed in the technical report, and named in the
+  report's list of standards. A mapping says what an adversary could do
+  with the weakness, not that anyone did. A finding filed before this
+  release gets its techniques when a scan sees it again, or when someone
+  who releases reports files the project's findings again
+  (`docs/adr/0021-standards-registry.md`, part 4).
+- **The CWE list is shipped, and a weakness is read against it.** The
+  product now carries CWE List Version 5.0 as a data file (identifiers,
+  names, status and MITRE's note on whether an entry may classify a
+  vulnerability). A weakness you type on a finding, in an agent's draft, on
+  a header rule or on an APK rule is refused, with the list's reason, when
+  the list does not hold it, has deprecated it, or prohibits it (a grouping
+  such as CWE-16, for one). A finding a scanner or an import filed keeps
+  its identifier; the finding's page says what the list holds for it behind
+  the ⓘ beside the identifier, and a report's list of standards names the
+  list version, its file and digest, and how many findings carry an
+  identifier the list does not hold or allow. CWE-613, which CWE 5.0
+  deprecated, is still what the session checks file; it is shown as
+  deprecated until the checks are filed under its successors
+  (`docs/adr/0021-standards-registry.md`, part 3).
+- **The compliance frameworks and the weakness classes are data files
+  too.** PCI DSS, ISO/IEC 27001, ASVS 4.0.3 and 5.0.0, MASVS, OJK, Bank
+  Indonesia, UU PDP and BSSN are each a file with its version, where it was
+  read, what it was checked against, and its controls with a title in both
+  languages. Which controls a class of weakness bears on is one more file,
+  which says the version of each framework it was written for. No proposal
+  changes. A report's *Standards and versions* table now gives, for each
+  framework, where it was read, when, and the digest of its file, and names
+  the two files that are this product's own choices where a mapping rests
+  on them.
+- **A released image carries the vendor's key and no signing tools.** The
+  release job builds the API image with the vendor's public key inside and
+  with `RS_RELEASE=1`, and the build stops unless the image holds an Ed25519
+  public key that is not the development key, no private key, and none of
+  the tools that sign licenses and bundles. Such an image trusts that key
+  alone: `RS_VENDOR_PUBLIC_KEY` cannot add another.
+  `python -m app.offline.trust release-check` asks any image or checkout
+  the same question. A build from source is as before: no key inside, and
+  it trusts the one `RS_VENDOR_PUBLIC_KEY` names.
+- **The image file for an installation without a network is signed, and
+  checked before it is loaded.** `deploy/save-images.sh` writes the file
+  with a list of its images, a checksum file and an Ed25519 signature;
+  `deploy/verify-images.sh <directory> <vendor-public-key.pem>` ends 0 only
+  when the signature is that key's and the files match, and with `--loaded`
+  checks after `docker load` that the images on the host are the ones the
+  signed list names. The public key has to reach the installation by
+  another way than the file (`deploy/README.md`, §2).
+- **Images are scanned for known vulnerabilities.** `deploy/image-scan.sh`
+  runs Trivy on the two built images and fails on a vulnerability rated HIGH
+  or CRITICAL that has a fixed version. It runs in CI, in the release job
+  before an image is pushed, and by `tools/gate.sh … --images`. What is
+  shipped with despite a finding is listed, with a reason and an end date,
+  in `deploy/image-scan-exceptions.yaml`.
+- **Retention periods.** **Admin → Data retention** holds a number of days
+  for proof, reports, findings and AI logs (`GET` and `PUT
+  /api/system/retention`, `GET /api/system/retention/preview`). The first
+  three count from the day a project was closed, AI logs from the day an
+  entry was written. An hourly sweep removes what is past its period and
+  writes what it removed to the audit log (`retention.sweep`), with counts.
+  A period that was set or changed is acted on a day later. The page shows
+  the request log's period (`RS_SCAN_REQUEST_LOG_DAYS`) and the backups'
+  beside them. **Admin → System check → Data retention** warns while no
+  period is set. Never removed: a project, its targets and scans, its
+  authorization record, the audit log.
+  **When upgrading**: database migration 0088 (one new table,
+  `retention_settings`; one column each on `users` and `audit_log`).
+  Nothing is removed: every installation starts with every period at 0,
+  which keeps a class for good.
+  **Going back**: `alembic downgrade 0087` drops the periods, the mark on
+  erased accounts and the pseudonyms of audit entries. An erased account
+  stays erased. Entries written under this version then have neither an
+  address nor a pseudonym, and their place in the chain no longer verifies
+  on the older version, which does not know the field: export the log
+  (`GET /api/audit/export`) before you go back.
+- **Old backups are removed when you say so.** `RS_BACKUP_KEEP_DAYS=<days>`
+  in the environment of `deploy/backup.sh` (default 0: every backup is
+  kept). After a good backup the script removes the backups it made longer
+  ago than that from the same directory, and writes which to the audit log
+  first; if that cannot be written it removes nothing and ends with
+  status 4.
+- **What is held about a person, as a file.** Anyone signed in downloads
+  their own (account menu, **What is held about me**; `GET
+  /api/auth/personal-data`); an administrator downloads another account's
+  from **Admin → Users** (`GET /api/users/{id}/personal-data`), without the
+  text of that person's AI conversations. Each download is written to the
+  audit log.
+- **Erasing an account.** **Admin → Users → Erase personal data…** (`POST
+  /api/users/{id}/erase`, a person with a recent sign-in, the address typed
+  to confirm). Tokens, recovery codes, AI conversations, unconfirmed drafts
+  and places on projects are removed; the address and name are replaced by a
+  placeholder and the sign-in is cleared; the answer lists what was removed,
+  rewritten and kept, and where the address is still found. The audit log,
+  stored reports and authorization records are not rewritten
+  (docs/adr/0019-privacy-controls.md).
+- **Deleting a client organization.** **Admin → Organizations → Delete
+  organization…** (`POST /api/organizations/{id}/delete`), with its
+  projects, once each of its people's accounts was erased or moved.
+  Authorization records and the audit log are kept.
+- **Masking a file at upload.** A `.txt`, `.log`, `.md` or `.har` file
+  attached to a finding can be stored with secrets and e-mail addresses
+  masked (form field `mask=true`). Pictures, PDFs and base64 bodies inside
+  a HAR are not read.
+- **Documents for the operator** in `docs/privacy/`: a record-of-processing
+  template, a runbook for a personal data breach that starts from the 3 × 24
+  hours of UU PDP Pasal 46, and a statement of where data is kept and what
+  leaves the installation. The law's implementing regulation (PP 33/2026)
+  was not read when they were written; have counsel read them against it.
+- **Restricted projects.** A project can be closed to everyone but the
+  people named for it and administrators (**Project → Settings → Who can
+  open it**; `GET` and `PUT /api/projects/{id}/access`). To anyone else the
+  project, its targets, findings, scans, reports, documents, authorization
+  records, suppression rules and AI proposals answer as though they did not
+  exist, and its entries are left out of the audit log they see. The audit
+  export keeps the place of such an entry with a line that holds its id and
+  its two hashes only, so that the chain can still be checked, and says how
+  many it withheld (`X-Audit-Withheld`). The scan monitor counts a running
+  scan the viewer cannot open without naming it. A project is open to all
+  staff, as before, until someone restricts it. A client's person who is
+  named still sees only their own organization. Administrators open every
+  project; notifications about a restricted project still go to the
+  installation's channels (docs/adr/0018-access-control.md, *What this does
+  not do*).
+  **When upgrading**: database migration 0087 (one column on `projects`,
+  one new table `project_members`); no project changes.
+  **Going back**: `alembic downgrade 0086` drops the lists of members, and
+  every restricted project is then open to all staff again. Write down who
+  was named before you do.
+- **A second factor by role.** `RS_SECOND_FACTOR_ROLES` names the roles
+  whose accounts must set up a code from an authenticator app before
+  anything else (accounts with a password; those that sign in only through
+  an identity provider are left to it, as with
+  `RS_REQUIRE_SECOND_FACTOR`). `.env.example` and
+  `deploy/offline.env.example` now carry
+  `RS_SECOND_FACTOR_ROLES=Admin,Lead,Tester`, so on a new installation the
+  first administrator needs an authenticator app at the first sign-in. A
+  name that is no role stops the API at start-up.
+  **When upgrading**: nothing changes for anyone, because your `.env` does
+  not have the line. **Admin → System check → Second factor** then warns
+  and says how many Admin, Lead and Tester accounts have no factor, and
+  those people see a line that suggests one (it can be put away; nothing is
+  refused). Add the line when your people have been told. A Coolify
+  deployment has no `.env.example`: set the variable there yourself.
+- **A confirmation before three actions.** Deleting a project, granting
+  the destructive-testing authorization and making an API token ask the
+  person to confirm who they are when their sign-in is more than
+  `RS_STEP_UP_MINUTES` (default 10) old: a code from the app or a recovery
+  code; the password where the account has no second factor; a new sign-in
+  where the account signs in through an identity provider. A wrong answer
+  counts towards the account's lock. Each confirmation is in the audit log
+  (`auth.step_up`, with how, never with what was typed).
+  **When upgrading**: a script of your own that does one of the three with
+  a session (an API token was refused for them before) gets `403` with
+  `step_up_required` once its sign-in is older than that; it confirms with
+  `POST /api/auth/step-up`.
+- **Admin → System check → One firm per installation.** Says which testing
+  firm the installation serves, from the license and the report identity,
+  and warns where neither names one (also in the API's log at start-up).
+  It states the rule; it cannot tell whether a second firm's people were
+  given accounts (docs/guide/install.md, *One installation, one testing
+  firm*).
+- **Evidence is encrypted before it is stored.** The requests and answers
+  that prove a finding, screenshots, attachments, authorization documents,
+  stored reports and their drafts, and uploaded API descriptions and design
+  documents are encrypted with AES-256-GCM under a key derived from
+  `RS_DATA_KEY`. Each value names the key it is under. A dump of the
+  database or a copy of its files no longer holds them in a readable form.
+  Finding text stays as it was, so that it can be searched: it relies on an
+  encrypted disk, which the install guide now requires
+  (docs/guide/install.md, *Encryption at rest*;
+  docs/adr/0017-encryption-at-rest.md).
+- **Backups are encrypted.** `deploy/backup.sh` writes
+  `database.dump.enc` and `content.tar.gz.enc` under the data key and names
+  the key in `MANIFEST`. `deploy/restore.sh` checks that both files open,
+  while the stack still runs, before it replaces anything.
+- **Admin → System check → Encryption at rest.** How many evidence values
+  are encrypted and under which key, how many still wait, how many are
+  under a key this installation does not hold, and whether you have stated
+  that the disk is encrypted (`RS_STORAGE_ENCRYPTED=true`). That statement
+  is yours: the product cannot check it and says so.
+- **`python -m app.keys decrypt-evidence --yes`** writes all evidence back
+  unencrypted. It is the way back before starting an earlier version.
+- **One key per purpose, with an identifier, and a command to change the
+  data key.** `RS_DATA_KEY` encrypts the secrets kept in the database and
+  `RS_OAST_KEY` signs callback tokens; `RS_SECRET_KEY` is left with signing
+  sessions. Each key has a twelve-character identifier that a session and a
+  stored secret carry, and that **Admin → System check → Keys** shows with
+  how much is still stored under an earlier key. `python -m app.keys
+  status` says the same; `python -m app.keys rotate` writes the stored
+  secrets again under the current key and records it in the audit log
+  (`keys.rotate`). Earlier keys are listed in `RS_DATA_KEY_PREVIOUS` and
+  `RS_SECRET_KEY_PREVIOUS`, so changing the session key no longer signs
+  everyone out (docs/guide/install.md, *Keys*;
+  docs/adr/0016-keys-roles-transport.md).
+- **The scanner and the callback listener have database accounts of their
+  own.** The API makes them when it starts (`RS_WORKER_DB_PASSWORD`,
+  `RS_CALLBACK_DB_PASSWORD`). The scanner's cannot change a user account,
+  an API token, how people sign in, the license, an authorization record or
+  an audit checkpoint; the listener's reaches the three callback tables
+  only. The system check has a row for each scanner's account and keys.
+- **TLS inside the stack (optional).** `deploy/docker-compose.tls.yml`
+  makes the web server listen with TLS 1.2 and 1.3 only (port 80 redirects)
+  and holds the database to TLS connections whose certificate the API, the
+  scanner and the listener check. `deploy/make-certs.sh` makes the
+  database's certificate. `Strict-Transport-Security` is now sent on every
+  answer that went out over https, also behind a proxy that ends TLS.
+  `tools/tls-smoke.py` checks a machine's stack against these statements
+  (docs/guide/install.md, *TLS inside the stack*).
+- **A secret scan in the gate.** `tools/secret_scan.py` runs the product's
+  own secret rules over every tracked file, in `tools/gate.sh` and in CI.
+- **One boundary for everything a model is sent.** Every call to a model
+  now goes through one step that no part of the product can leave out. It
+  masks secrets, e-mail addresses and, new, telephone numbers, Indonesian
+  identity numbers (NIK) and tax numbers (NPWP). The names on a project's
+  own records (the client organization, the project, the people named on it
+  and on its authorization, its testers) go out as stand-ins and are put
+  back in the model's answer, so a stored proposal or summary still names
+  them. Stored evidence is not changed by this: it keeps telephone and
+  identity numbers as before. **See what the model receives** shows the same
+  text the model would get (docs/adr/0015-ai-data-boundary.md).
+- **A finding keeps the mappings it was issued under, and a report says
+  which standards and versions it used.** Each mapping of a finding (its
+  category of the OWASP Top 10 of 2021 and of 2025, of the API Security
+  Top 10 of 2023, and each control a person approved) is now a record: the
+  standard, its version, the item, where it came from and when. The ⓘ
+  beside a finding's categories lists them. A technical report ends with
+  *Standards and versions* (PDF and Word, English and Bahasa Indonesia);
+  the same list is stored with every new report (`standards` in the API,
+  the ⓘ beside the report's status), and is in the JSON export, the SARIF
+  exports (`properties.standards` on the run, `properties.mappings` on each
+  result) and the audit pack (`05-findings/standards.json`). Reports
+  generated before this have none. New: `GET
+  /api/projects/{id}/mappings/drift`, `POST
+  /api/projects/{id}/mappings/reissue`, the audit actions
+  `finding.mappings` and `project.mappings_reissue`
+  (docs/adr/0014-traceability.md).
+- **Signed checkpoints of the audit log.** Once an hour, when the log has
+  grown (and at least once a day), the chain is verified and where it
+  stands is signed with a key that is not in the database. A chain that was
+  recomputed after a change verifies by itself and no longer matches the
+  checkpoint: *Admin → Audit* says so and which one, and the system check
+  has a row for it. Each checkpoint is also an entry of the log
+  (`audit.checkpoint`), so it is exported and forwarded with the rest.
+  `GET /api/audit/verify` gains `chain_ok` and `checkpoints`, and its `ok`
+  now also requires that every checkpoint holds. New:
+  `GET /api/audit/checkpoints`, `GET /api/audit/checkpoints/key`,
+  `RS_AUDIT_CHECKPOINT_KEYS`. Write the signing key's fingerprint down
+  outside the installation; after a change of `RS_SECRET_KEY`, list the
+  earlier fingerprint (docs/guide/install.md; docs/adr/0012-audit-checkpoints.md).
+- **A signed manifest for a released report.** The ⓘ beside a released
+  report's status has *Signed manifest*
+  (`GET /api/reports/{id}/manifest`): this installation's signed statement
+  of which file was released, its SHA-256, who generated and released it
+  and when, and the audit entries that recorded both. With the file, the
+  manifest and the installation's key fingerprint, a recipient can check
+  the file without access to RiftScope (docs/guide/using.md prints the
+  check). Before signing, the report is held against the audit entry of
+  its generation; one that was changed gets no manifest. The audit pack
+  carries the manifest beside each released report.
+- **A database role for the application (optional).** `python -m
+  app.dbroles grant <role>` gives a second PostgreSQL role the
+  application's rights without the right to change or remove rows of the
+  audit log, its checkpoints and the authorization records, or to switch
+  their triggers off. `RS_MIGRATION_DATABASE_URL` is the owner's connection
+  for migrations. The system check's new *Database role* row warns where
+  the application connects as the owner of its tables, which is the default.
+- **A digest on every stored report.** A report's file gets a SHA-256
+  digest when it is generated (the released document and, where there is
+  one, the draft rendition). The digest is in the audit entries of the
+  generation, the release and each download, in the reports list behind
+  the ⓘ beside a report's status, in the `Repr-Digest` header of a
+  download, and in the audit pack's `reports.json`. The stored file is
+  checked against it before a release and before every download: a file
+  that was changed after it was stored is refused with 409 and written to
+  the audit log as `report.changed`. A new version prints the digest of the
+  version it replaces. Migration 0082 hashes the reports already stored and
+  marks them as hashed at the upgrade.
+- **Evidence with a digest and a send time, kept across scans.** Each
+  request and answer kept as proof of a finding, and each screenshot, is
+  stored with a SHA-256 digest; a request also with the time it was sent.
+  The record is checked against its digest whenever it is opened and
+  whenever a report is built: one that was changed after it was stored says
+  so on the finding, in the report and in the audit log. Proof an earlier
+  scan kept is no longer deleted when a newer scan reports the finding
+  again; it is listed under *Earlier proof*. Reports print the send time and
+  the digest under each request. Migration 0081 hashes existing records and
+  marks them as hashed at the upgrade; stored proof now grows with each
+  scan (docs/adr/0011-evidence-integrity.md).
+- **Impact classes, and safe mode held by them.** Everything that sends a
+  request for a scan now declares what its requests can do: *reads*, *signs
+  in*, *probes with input*, *changes state* or *destructive*. A plan lists
+  the classes it carries, the person approving it sees them, and the run
+  refuses a request under any other. A scan without the destructive
+  authorization carries the first three at most: no request that changes
+  state, except signing the test accounts in and out. A scan's page shows
+  how many requests it sent under each class, and a report's method
+  paragraph gives the same for the latest scan of each target.
+  `docs/impact-classes.md` lists every check with its class.
+  **Changed for a scan that holds both keys**: a check that only reads
+  (security headers, page content and the others the list marks with a
+  dash) no longer follows a link named for an action and cannot send a
+  write. Before, both keys opened that to every check of the scan.
+- **Nuclei and ZAP are held to the scope proxy.** Each is started in a
+  network of its own that holds a loopback interface and nothing else; its
+  only way out is the scope proxy, so a request an engine sends by itself
+  (a template that opens its own socket, over IPv4 or IPv6) reaches nothing.
+  It needs a host that allows user namespaces, as the browser's sandbox does
+  (`RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`). Admin → System
+  check has a row for it, and a scan's details say of each engine run that
+  it was started that way. `RS_ENGINE_HOLD`: `auto` (the default; where the
+  host refuses, the engines run as before and the system check warns),
+  `required` (they do not run without it) or `off`.
+  **When upgrading**: nothing to do where `RS_SECCOMP_PROFILE` names
+  `deploy/seccomp-chromium.json`; the engines are then held from the first
+  scan. Without the profile nothing changes but a warning in the system
+  check.
 - **Agent access.** An assistant that speaks the Model Context Protocol can
   connect to `/api/mcp` with a personal API token, read what its owner may
   read, and prepare a scan plan, a proposal or a draft of a finding, each of
@@ -108,8 +935,364 @@ built before versions were released is in `README.md`, *Build phases*.
 - **Unsaved changes are asked about.** Leaving a settings page with unsaved
   changes asks first; on a phone, Save and Discard stay at the bottom of
   the screen. A triage note is kept until its decision is saved.
+- **A release says what it is made of, and can be checked.** From the
+  first released version on, each release comes with a small set of
+  files attached to its tag: `RELEASE`, which names the two images by
+  the digest the registry holds them under, and four CycloneDX 1.7 lists
+  (the API's and the web app's packages, and what each image holds),
+  signed together with the vendor's key.
+  `deploy/verify-release.sh <directory> <vendor-public-key.pem>` checks
+  the set and prints the digests to pull by (`deploy/README.md`).
+  `SECURITY.md` now says how a report is handled and how quickly a
+  vulnerable component is dealt with; the contact address, the time to
+  acknowledge a report and the support period are still to be set by
+  AppTerrace. How RiftScope is developed and what it is protected
+  against are written in `docs/security/`.
+
+### Deprecated
+
+- **The hosted AI mode's older name** (`ai-mode-older-name` in the register
+  of deprecations). `RS_AI_MODE`, a saved setting and the settings API still
+  read the name the mode had before this release, and it means the same;
+  use `hosted`. Nothing is removed in this release. Under the deprecation
+  policy the older name is read for at least 180 days after this release is
+  out (`docs/deprecation-policy.md`, `api/app/deprecations.yaml`).
 
 ### Changed
+- **An engine that hands back a malformed result fails on its own.** Every
+  result from Nuclei and ZAP is checked against the engine contract before it
+  is used. A result that breaks the contract is reported as that engine
+  failing and nothing from it is filed; the rest of the scan goes on.
+- **A license the vendor's server signs anew is installed once.** With a
+  second signing key of ML-DSA-65, whose signatures differ each time, an
+  update check no longer installs the same license again; a license that
+  differs in anything else is installed as before.
+- **The hosted AI mode is called `hosted`, and model names are data.** The
+  mode a hosted model runs under carried its provider's name. It is now
+  `hosted`: on Admin → AI settings ("Hosted model"), in the API and in
+  `RS_AI_MODE`. The older name `anthropic` is still read everywhere and
+  means the same, so an installation that says it runs as before; a
+  script that reads the mode from the API now reads `hosted`. Which
+  provider the hosted mode asks, the model a fresh installation starts on,
+  the models the settings screen suggests, the presets and the list prices
+  moved out of the code into one file, `api/app/ai/catalog.yaml`; an
+  installation can name a file of its own with `RS_AI_CATALOG_FILE`. The
+  settings screen shows the provider's name where it says to whom content
+  is sent. Proposals stored before the change keep the older name in the
+  database and are shown and counted as hosted. The prices were moved as
+  they stood and were not checked against the provider's list.
+- **An engine retest runs under the approval a scan runs under.** *Retest
+  this check*, *Re-run this check* and the engine's part of a retest round
+  send requests to the target, and used to start at one call of anybody
+  who may run scans, an API token included, whatever the approval policy
+  said. Now a signed-in person's call is the approval, and its audit entry
+  says what was approved (the check and its version, the impact classes of
+  its requests, who asked and who approved). **An API token's call no
+  longer starts a retest**: it is put on record as a request, answers
+  `202` and sends nothing until a signed-in person asks for the same; a
+  round a token starts waits for a person's *Approve and start*
+  (`POST /retest-rounds/{id}/resume`). Where the approval policy asks for a
+  second person for every plan, the first person's call is the request and
+  somebody else's approves it. A request stands for seven days. A pipeline
+  that started retests with a token now needs a person to approve them.
+- **A Focus scan is held to its functions where its requests leave.** The
+  plan of a Focus scan already left out the checks that choose their own
+  addresses. Three things could still take one off its approved functions:
+  such a check named in the request ran from the base address, Nuclei and
+  ZAP ran over addresses of their own choosing, and nothing but the plan
+  stood between a check and any other path. Now the scan's own client
+  refuses, and logs, a request to a path that is not one of the functions
+  (as written, and with literal `..`, repeated slashes and `;parameters`
+  resolved: `/api/users/../admin` is not `/api/users/{id}`; what fills a
+  `{placeholder}` is the function's own input, payloads included). A
+  sign-in's requests, the signed-in page the target's sign-in settings
+  name, and the one request that asks whether a silent target answers again
+  are the exceptions. The account check no longer follows links from the
+  base address in a Focus scan: it asks the functions' objects only. The named
+  checks and both engines are left out of the plan, which says so. This
+  changes what a Focus scan with Nuclei or ZAP ticked does: they no longer
+  run in it. Over TLS the engines' proxy sees the host an engine connects
+  to and not the path it asks, so they could not be held to the functions.
+  A scan started with `focus_only: false` is as it was.
+- **A Quick scan keeps findings by their CVSS base score.** Quick used to
+  keep what a check labelled High or Critical. It now keeps a finding
+  whose CVSS base score is 7.0 or more, the score from which CVSS rates a
+  finding High; a finding that carries no vector (some results of Nuclei
+  and ZAP) is still kept by its label. For the built-in checks whose
+  label and vector are written out in the code the two agree, so their
+  findings are kept as before. A plan approved before the upgrade runs as
+  it was approved. What each profile keeps and which checks each
+  intensity runs are now a data file that ships with the release
+  (`api/app/scanning/profiles.yaml`).
+- **A finding's links to the OWASP testing guide go to v4.2, the version
+  the methodology cites.** They went to the guide's "latest" address, which
+  is the edition being written: its cases are renumbered and renamed, and
+  one linked page had already moved. One case the guide gained after v4.2
+  (OAuth weaknesses) has no v4.2 page and is still linked in the edition
+  being written. The one resolution guide that carried such a link is
+  corrected at the next start, on an installation that already holds it
+  too; nothing else of a stored guide is touched.
+- **What the images are built from is named exactly.** Every base image in
+  the Dockerfiles and every image in the compose files is named by tag and
+  by digest (`docker-compose.offline.yml` keeps `postgres:16` by tag, for an
+  image loaded from a file). The API image takes its Debian packages from
+  one dated snapshot of the archive, upgrades the base image's packages to
+  that level, and installs one named version of Chromium (156.0.8078.149,
+  from the snapshot of 11 December 2026). pip and npm are no longer in the
+  API image: uv installs the environment, and Playwright's driver is
+  installed in a build stage and copied in. **If you build your own
+  images**: the build now reaches `snapshot.debian.org` in place of
+  `deb.debian.org`, and a build host that allows named hosts only needs the
+  new name.
+- **Newer versions inside the images, after the first image scan.** The web
+  image is built on nginx 1.30 (the stable line) in place of 1.27, and
+  applies Alpine's package fixes at build. Playwright's driver is 1.63.0 in
+  place of 1.49.1, and jadx is 1.5.7 in place of 1.5.1. The nginx
+  configuration is unchanged. The scan passes with 28 dated exceptions, all
+  in other projects' programs (Nuclei 3.11.1's compiled-in Go modules, and
+  guava inside jadx and apktool) whose newest releases do not carry the fix;
+  they end on 31 January 2027 (`docs/adr/0020-release-integrity.md`).
+- **The signing tools are not in an image built from the repository root.**
+  A new `.dockerignore` keeps `api/tools`, the development key, tests, local
+  environments and `.env` files out of the images `docker-compose.offline.yml`,
+  `docker-compose.coolify.yml` and the release job build. The tools are run
+  from a checkout, as `deploy/README.md` describes.
+- **The audit log names a person by account id and a pseudonym, not by
+  e-mail address.** Entries written from this version on carry
+  `actor_id` and `actor_pseudonym` (an HMAC of the address under a key
+  derived from `RS_DATA_KEY`), and an empty `actor_email`. The pages show
+  the person's current name, looked up by id, or "A deleted account".
+  Entries written before keep the address they were written with: an entry
+  cannot be changed without breaking the chain. `python -m app.privacy
+  pseudonym <address>` gives the pseudonym to search for; the audit page's
+  filter by person finds both kinds.
+  **When upgrading**: whoever checks the chain outside the installation (a
+  SIEM, a script from the installation guide) must add `actor_pseudonym` to
+  the hashed fields of the entries that have one; the guide's snippet does
+  (*Send the audit log to a SIEM*). Lines forwarded or exported for new
+  entries no longer carry an address, so a SIEM rule keyed on `actor_email`
+  must move to `actor_id`. The `details` of entries about accounts, sign-in
+  and tokens no longer carry `email`; a scheduled scan's
+  `standing_approval_by` is now an account id. The audit pack names actors
+  the same way.
+- **A finding is assigned only to someone who can work on it.** The
+  assignee must be able to open the finding's project (its client's rule,
+  and its list of members where it is restricted) and cannot be a client
+  viewer; before, any active account was taken, and its name then showed
+  to another client's people. The dialog offers only those people
+  (`GET /api/findings/assignees?project_id=`). An assignment made before
+  stays as it is.
+- **AI usage counts and the oversight list cover what the asker can
+  open.** A developer pinned to one client was given the counts of all
+  clients; now each person's figures are over the projects they can open.
+- **A backup's files have other names and are encrypted.**
+  `database.dump.enc` and `content.tar.gz.enc` replace `database.dump` and
+  `content.tar.gz`; a script of your own that copies them by name needs the
+  new names. A backup can be restored only where its data key is held
+  (`RS_DATA_KEY`, or listed in `RS_DATA_KEY_PREVIOUS`): keep the key apart
+  from the backups, and do not lose it. `deploy/backup.sh --plain` writes
+  the files as before, and an earlier backup still restores.
+  **When upgrading** (no database migration): what is already stored stays
+  readable and unencrypted until you encrypt it. Take a backup, then run
+  `docker compose exec api python -m app.keys rotate`. It can be stopped
+  and run again; the system check counts what is left. Put the database's
+  volume and the content volume on encrypted storage and set
+  `RS_STORAGE_ENCRYPTED=true`; the system check warns until you have.
+  **Going back** to an earlier version: stop the API and the scanner, run
+  `docker compose run --rm api python -m app.keys decrypt-evidence --yes`,
+  then start the earlier images. An earlier version shows encrypted
+  evidence as unreadable characters.
+- **The scanner is no longer given the key that signs sessions, and the
+  callback listener is given the callback key only.** Outside development
+  the listener does not start with `RS_SECRET_KEY` or `RS_DATA_KEY` in its
+  environment, or without `RS_OAST_KEY`. A scanner that still holds
+  `RS_SECRET_KEY` runs, and its log and the system check say so. The API
+  does not start while two of the three keys are the same value.
+  **When upgrading** (no database migration): add `RS_DATA_KEY` and
+  `RS_WORKER_DB_PASSWORD` to `.env`, each a new random value (`openssl rand
+  -hex 32`); `docker compose` does not start without them. With the
+  callback listener, also `RS_OAST_KEY` and `RS_CALLBACK_DB_PASSWORD`.
+  Start the stack, then run `docker compose exec api python -m app.keys
+  rotate`: until it has run, the stored sign-ins of targets are under the
+  earlier key, which the scanner no longer holds, and a scan that signs in
+  to a target fails. The offline and Coolify stacks, where scans run inside
+  the API, need nothing new. A stack of your own that starts
+  `python -m app.worker` or `python -m app.oast.listener` gives them the
+  keys and accounts as `compose.yaml` now does.
+- **The first administrator's password is never written to the log.**
+  Without `RS_ADMIN_PASSWORD`, no account is created at the first start;
+  `docker compose exec api python -m app.seed first-admin` creates it and
+  shows a generated password once on your terminal. An installation that
+  already has an administrator is not affected.
+- **A password that was made for an account is changed by its owner
+  first.** The first administrator's (generated, or from
+  `RS_ADMIN_PASSWORD`), one an administrator types when adding a person,
+  and one from **Reset password**: at the next sign-in the account can do
+  nothing but choose its own, which must be another one. Accounts that
+  exist keep working as they are. An API token made before keeps working.
+  **When upgrading**: a database migration (0086, one column on `users`;
+  `alembic downgrade 0085` takes it out again). A script of your own that
+  signs in as a freshly seeded administrator, or as an account it has just
+  made through the API, now has to change the password first
+  (`POST /api/auth/password`).
+- **The API description needs a sign-in.** `/api/docs` and
+  `/api/openapi.json` answer 401 to a request without a session or an API
+  token.
+- **A request a model inside your network declined stays inside.** Where
+  the reading seat is a model on your own network and a hosted model does
+  the rest, a declined request used to be put to the hosted model. Now it
+  is not: a proposal for it is not made and says why, and a design section
+  is read by the built-in reader. The one exception is a design document
+  where the project's switch lets it be read outside the installation.
+- **A hosted model is never sent personal data.** `RS_AI_REDACT_PII=false`
+  now leaves personal data in only for a model inside the installation.
+- **A proposed scan plan is Active at most.** A model that asks for
+  Thorough gets Active, and the proposal says so. Plan a Thorough scan
+  yourself, from Run scan.
+- **The AI settings take a signed-in person.** `PUT /api/ai/settings`,
+  `/settings/level` and `/settings/models` refuse an API token (403).
+- **Masking of serialized data.** A masked `Authorization:` or `Cookie:`
+  line inside a JSON string now ends at the string's end, and each further
+  header in the same string is masked by itself; before, the rest of the
+  document's line was dropped with the first. A `Cookie:` header after an
+  escaped line break is now masked. An address followed by another quoted
+  value is no longer read as an address with credentials. Evidence already
+  stored is not rewritten.
+- **A finding's categories no longer follow an upgrade by themselves.**
+  They were worked out from the mapping tables of the release in use each
+  time a finding was shown, so a changed table refiled old findings
+  without a trace. A finding now keeps what it was filed under. When a
+  release's tables would file some of a project's findings otherwise, the
+  Reports panel says how many and offers **Review** and **File again**
+  (whoever may release reports, signed in; not an API token); each finding
+  that moves gets an audit entry with what it was and what it is. At the
+  upgrade, existing findings are filed under the tables of the release
+  that runs it, marked as derived at the migration (migration `0085`). A
+  finding on a target that is later made an API gets its API-list category
+  at the next **File again**, not by itself.
+- **A report is not released while a finding in its body has no sign-off or
+  no evidence.** Each finding now records what stands behind it (proof on
+  record, a description, or nothing) and the person who vouched for it.
+  **Confirm** is that sign-off. A draft marks the findings that have none
+  and Release refuses it, naming them; confirm each, generate the report
+  again and release that version. Drafts generated before this version are
+  generated again before release. A finding's Trace and every report say
+  who signed it off (docs/guide/using.md, *Signing a finding off*;
+  docs/adr/0013-evidence-gate.md).
+- **Confirming a finding needs a signed-in person.** `PATCH
+  /api/findings/{id}` with `status: confirmed` answers 403 to an API token,
+  and 409 for a finding with nothing on record behind it. New:
+  `POST /api/findings/{id}/sign-off`, for a finding past open that nobody
+  vouched for.
+- **An imported finding is a lead until a person confirms it**, and so is a
+  finding written by hand with no evidence or through an API token. Leads
+  are listed apart and counted in no report. After the upgrade, imported
+  findings that are still open leave report bodies until confirmed.
+- **A finding from a model's code review is never filed as "high"
+  confidence**, so each is a lead for a person to confirm or dismiss. A
+  JavaScript library's CVE match is filed at "medium" however its version
+  was read.
+- **A fix note a model wrote always says so**, in the note itself, with who
+  approved it and when; guidance promoted from a model's proposal to the
+  resolution library says so at the head of its summary.
+- Migration 0084 adds four columns to findings. It reads the sign-off of a
+  finding confirmed before the upgrade from the audit log; reports print
+  that such a sign-off was read from the log.
+- **A project's authorization is on record, in versions.** Activating a
+  project records version 1 of its authorization: who signed the Rules of
+  Engagement, the window, the targets in scope, what the document permits,
+  and the document with its hash. The Activate dialog also takes what the
+  document says about hosts out of scope, hours of the day, the signatory's
+  title and contact, an emergency contact and data handling (all optional).
+  From then on the project's settings stay inside the record: closing the
+  window earlier or switching something off is done as before, and opening
+  it wider, switching on something the record does not permit, adding a
+  target to scope, or changing the document or who signed it needs an
+  **amendment** (Settings → Rules of Engagement → Amend…): a note, the
+  signatory's written permission as a file, and the terms that change. Each
+  amendment is the next version; earlier versions are kept and listed.
+  Hosts out of scope are refused by every request of a scan, wherever it
+  started; outside the hours of the day nothing is sent. The signed
+  document is hashed again when a scan is approved and when it starts, and
+  the approval's audit entry names the plan's hash and the version it was
+  approved under. Deleting a project keeps its authorization versions and
+  their documents (`GET /api/authorizations?deleted=true`, for whoever
+  reads the audit log). Reasons and clauses: `docs/adr/0005-authorization-record.md`.
+
+  **When upgrading** (database migration 0078): every active or closed
+  project with its Rules of Engagement on file gets version 1 from the
+  fields it has, marked as recorded at the upgrade; nothing needs doing for
+  scans to go on. Afterwards, on an active project: a target added after
+  the upgrade is not tested until an amendment brings it into scope; an
+  API client that widened the window or switched a permission on with
+  `PATCH /projects/{id}` gets 409 and must record an amendment first; and
+  `PUT /projects/{id}/roe` is refused (409) in favour of the amendment.
+  `POST /projects/{id}/activate` now takes an optional JSON body.
+- **No scan is sent to the installation itself.** `RS_SCAN_DENIED_NETWORKS`
+  now defaults to `auto`: the loopback addresses of the process that scans
+  and, in a container, the networks it sits on (the database, the scope
+  proxy, the other services). No project's switch for private addresses
+  opens them. Admin → System check shows the networks in force, and a
+  process that scans warns in its log at start when nothing is denied or
+  when scans may go through an environment proxy, saying what that removes.
+  The sample project's practice target is still scanned.
+
+  **When upgrading**: an installation that set no `RS_SCAN_DENIED_NETWORKS`
+  gets `auto`. If you scan lab targets that run on the installation's own
+  machine or on its Docker network, set `RS_SCAN_DENIED_NETWORKS=none` (or a
+  list of what to deny) for the API and the worker, or those scans are
+  refused with "on this installation's list of addresses no scan may reach".
+  A value you had set keeps its meaning.
+- **Sign-in hosts are part of the authorization on record.** A host a login
+  signs in at beside its target (single sign-on, a token's refresh address)
+  must be named in the project's record: activation records the ones the
+  logins name, an amendment adds or removes one (*Sign-in hosts* in the
+  Amend dialog). On an active project, saving a login that names another
+  host is refused until the amendment is recorded, and the scan's browser is
+  not let through to it. Clauses: `docs/adr/0008-who-receives-traffic.md`.
+
+  **When upgrading** (database migration 0080, no schema change): every
+  active project whose logins name a sign-in host gets one more version of
+  its record with those hosts added, marked as recorded at the upgrade;
+  nothing needs doing for scans to go on.
+- **A rate ceiling in the authorization on record.** The Activate dialog and
+  an amendment take *Most requests a second*: the number the client's
+  document allows. No plan, scan, retest, test login or external engine of
+  the project's targets goes above it; a target's own ceiling can be lower
+  and not higher. A plan it holds down says so, with the record's version.
+  The API server and a separate scan worker now take turns from one clock
+  (kept as a lock in the database), so a retest during a scan no longer adds
+  its rate to the scan's. An external engine over HTTPS still paces itself,
+  at the rate it is told. Clauses: `docs/adr/0007-rate-ceiling.md`.
+- **Halt the testing of one project.** A project's page has *Halt testing*
+  for anyone who may run a scan: it asks why, ends the project's running
+  scans at their next request (they keep what they found) and lets none of
+  its targets be scanned, by hand or by schedule, until the halt is lifted.
+  Other projects carry on. The page says who halted it, when and why. A Lead
+  or an Admin, or the person who halted, lifts it, signed in; scans the halt
+  ended are planned again. Both steps are in the audit log. For an API
+  client: `POST /api/projects/{id}/halt` with `{"reason": "…"}` (a token may
+  call it) and `DELETE /api/projects/{id}/halt` (a token may not). Clauses:
+  `docs/adr/0006-project-halt.md`.
+
+  **When upgrading** (database migration 0079): four columns are added to
+  `projects`; nothing needs doing.
+- **A report is not released while its text draws an auditor's conclusion.**
+  Releasing is refused while the text people wrote for a report (a finding's
+  title, description, impact, remediation, steps or notes; the executive
+  summary, conclusion or limitations; the cover text) has one of the two
+  adjectives this product does not write, in English or Bahasa Indonesia: the
+  one that says a system meets a standard, and the one that says somebody
+  attested to it. The refusal names the word and the place. Reword the text
+  ("falls short of what PCI DSS 8.3.6 asks"), generate the report again and
+  release that version. Evidence quoted from a target, names, and
+  qualifications are not read (`docs/adr/0004-claim-words.md`).
+- **The checks of a change can be run without the CI service.**
+  `tools/gate.sh quick` and `tools/gate.sh full` run what
+  `.github/workflows/ci.yml` runs, on any machine with PostgreSQL, uv, Node
+  and pnpm. The benchmark runs a short set on every pull request, and a
+  release publishes nothing before the CI workflow and that short set pass
+  (`docs/adr/0003-a-gate-run-outside-the-ci-service.md`).
 - **Verifying a target marks it ready.** A DNS or file check that passes,
   and a letter's approval, mark the target ready to scan in the same act
   when whoever does it may mark targets ready; a checkbox on the target's
@@ -991,6 +2174,69 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+
+- **The root compose file now hands the run and planning seats their own
+  address and key, and the per-project caps.** `compose.yaml` passed
+  `RS_AI_RUN_MODEL` but not `RS_AI_RUN_BASE_URL`, `RS_AI_RUN_API_KEY`,
+  `RS_AI_PLANNING_BASE_URL`, `RS_AI_PLANNING_API_KEY`,
+  `RS_AI_PROJECT_MONTHLY_TOKEN_CAP` or `RS_AI_PROJECT_MONTHLY_COST_CAP` to the
+  API and the worker, so values set in `.env` did not reach them; the Coolify
+  stack already passed them. `.env.example` names them now, and the test of the
+  compose files holds all six.
+- **The round designer could not propose most of the families of tests that
+  change state.** The facts a model is sent named each family under a field
+  the masking of secrets reads as a key, so the longer names (SQL injection,
+  command injection, file upload, API access control, network services and
+  two more) reached the model masked, and a model cannot propose what it was
+  never shown. The built-in form was not affected. The field has another
+  name now and a test holds every family's name to reaching a model as it
+  is. Found by the new AI evaluation suite.
+- **The one-time mark around untrusted text in a prompt was now and then
+  masked as a telephone number** on its way to a model (about one prompt in
+  ten thousand). The marks still matched each other and nothing was seen to
+  break; the mark is now drawn from letters, which nothing masks.
+
+- **A report in Indonesian named Bank Indonesia's payment rules without one
+  of them.** The framework's Indonesian name left out PADG 32/2025, which
+  its English name and its catalogue cite, so the two languages of the
+  same report named different sets of documents. The names now carry the
+  same rules. A test holds every framework's name to the same numbers in
+  each language, every report string to a text in each language with the
+  same blanks, and every string the code asks for to the tables. A string
+  that is missing all the same is no longer passed over silently: the
+  report is still written, with the English text in the gap, and the gap
+  is written to the log.
+- **A function whose API description makes credentials optional is read
+  as one anybody may call.** An OpenAPI operation with `security: [{}]`
+  (OpenAPI 3.0.3: "To make security optional, an empty security requirement
+  ({}) can be included in the array") was catalogued as a function for
+  signed-in users, and a scan then reported it for answering without a
+  session. Seen in the benchmark run of OWASP crAPI with its own
+  description; recorded in `tools/benchmark/tuning.yaml`.
+- **A scan no longer gives up its session over a refusal that was the
+  request's own.** A scan with the destructive authorization sends requests
+  with a body. Where the target answered one as to someone logged out — a
+  token the request itself carried was turned away, a sign-in form refused
+  what a test typed into it — the scan signed in again each time and, after
+  five such sign-ins, called the session lost and sent nothing more as that
+  account for the rest of the scan. It now asks the target's logged-in check
+  first, where the target has one: if the check passes, the session was not
+  lost, nobody is signed in again and the scan goes on. A session that is
+  really dropped is signed in to again as before. Found on OWASP crAPI in
+  the benchmark; set a logged-in check on a target to get the benefit.
+- **A record's id is no longer taken for a card or a telephone number.**
+  An id is a UUID, and about one in two thousand has sixteen digits in a
+  row (hyphens included) or the shape of a telephone number. On its way to
+  a model such an id was masked, and the model's answer about that record
+  named nothing and was dropped: in a specification of 95 functions, about
+  one review in twenty left a function pending for it. Stored proof lost
+  the id in the same way. The rules for cards, telephone, identity and tax
+  numbers no longer mask inside a UUID that stands by itself; a number
+  beside one is masked as before.
+- **A retest round's counts agree with its list.** While the engine was
+  finishing an item, the round could for an instant show it as fixed in the
+  list and as running in the counts above it. The counts are now taken from
+  the items shown.
 - **An app's missing build protection is no longer mapped as a browser's.**
   A mobile app's finding filed under CWE-693 — *Native libraries without
   full RELRO*, an executable not built as PIE — was proposed the controls of
@@ -1044,6 +2290,118 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A refused permission is in the audit log.** When an account asks for
+  something its role does not allow, or an API token asks for something
+  only a signed-in person may do, the refusal is now written to the audit
+  log as `access.refused`: who, from which address, which route and which
+  permission it needs. The same account at the same route is written once
+  an hour, so a script that keeps asking does not fill the log; the
+  process log has a line for every one (`riftscope.access`). The entry
+  names the route as it is declared (`PATCH /api/users/{user_id}`) and
+  nothing the request carried. Not written this way: a request with no
+  sign-in (401), a record outside the asker's projects (answered "not
+  found"), and the refusals a page decides by its own rules, such as a
+  read-only token that tries to write (`docs/guide/install.md`, *Send the
+  audit log to a SIEM*). Nothing to do on upgrade.
+- **Every signed token says what it is, and is read only as that.** One
+  key signs a session, the note between the two steps of a sign-in and the
+  note that ties a SAML request to a browser. Each now names its kind in
+  its header and its audience among its claims, must say when it was
+  issued and when it ends, and is refused as anything else: the note a
+  person holds after the password alone is never a session. Nothing to do
+  on upgrade (everyone signs in again once with this version, below). An
+  OpenID Connect ID token is checked once more for its issuer and its
+  audience after the library's own checks: one that names several
+  audiences without naming this client as the authorized party (`azp`) is
+  now refused with *Single sign-on returned an invalid token*
+  (`deploy/README.md`, *Sign-in*).
+- **Sessions have records: everyone signs in again once, a session ends
+  when it goes unused, and it can be seen and ended.** Until now a session
+  was a signed cookie and nothing else, so one session could not be ended
+  without ending all of an account's, and nothing ended a session that
+  was left open. Each session now has a record on the server (migration
+  `0095`, a new table `user_sessions`). **On upgrade everyone is signed
+  out once**, at the first start of this version: a cookie from before
+  names no record. What changes for people:
+  - A session ends when its holder has done nothing for 60 minutes
+    (`RS_SESSION_IDLE_MINUTES`). A page left open refreshes itself, and
+    that no longer keeps it signed in: someone who watches a scan for an
+    hour without touching the page is asked to sign in again. The eight
+    hours a session lasts at most are unchanged (`RS_SESSION_TTL_MINUTES`,
+    which the compose files now hand to the API; they did not before).
+  - **Sign out** ends the session in that browser only. It used to end
+    every session of the account. To end the others: **Account menu →
+    Sessions**, which lists where the account is signed in and ends one
+    session or all the others.
+  - Confirming who you are (before deleting a project, making a token)
+    ends the session that browser had, at once; it used to stay valid
+    until it expired.
+  - Turning the second factor off, or making new recovery codes, ends the
+    account's other sessions.
+  - An administrator sees and ends an account's sessions under **Admin →
+    Users** → **Sessions**, and can end everyone's but their own.
+  - Over https a cookie under the bare name `rs_session` is no longer read
+    as a session.
+  API tokens are not sessions and are untouched. A script that holds a
+  session cookie keeps its session in use with every request
+  (`docs/guide/install.md`, *Sessions*).
+- **A password someone else made for an account expires.** The first
+  administrator's password, one an administrator typed for a new account
+  and one from *Reset password* already had to be changed at the first
+  sign-in. They are now also refused when that first sign-in does not
+  happen within 72 hours (`RS_TEMPORARY_PASSWORD_HOURS`): the answer says
+  that the password was temporary and has expired, and an administrator
+  makes a new one. **On upgrade:** an account that was given a password
+  more than 72 hours ago and never signed in with it is refused from the
+  first start of this version, until its password is reset. Where that is
+  the only administrator, `docker compose exec api python -m app.seed
+  temporary-password <email>` prints a new temporary password once, from
+  the server's shell. A password its owner chose is never refused for its
+  age.
+- **Some passwords are now refused when they are chosen.** Until now a
+  password was checked for length only (12 characters). Changing a
+  password, typing one for a new account, and `RS_ADMIN_PASSWORD` at the
+  first start now also refuse a password that is on the short list of
+  common passwords RiftScope ships (or built from that list's words with
+  digits and punctuation: `Password2026!!`), a simple pattern
+  (`qwertyuiopasdfghjkl`), or built from words that are easy to guess
+  here: the product's name, the installation's host name, the account's
+  own address and name, and the words in `RS_PASSWORD_CONTEXT_WORDS`. The
+  answer says which. Passwords that are already set keep working and are
+  not looked at again. There is still no rule about digits, capitals or
+  signs. The shipped list is short, of our own writing, and is not a list
+  of breached passwords: an operator installs fuller lists as files in
+  `RS_PASSWORD_LIST_DIR` (text, or SHA-1 hashes in order), and nothing is
+  fetched from the network, so an installation without one checks the
+  same. **Admin → System check → Password lists** warns while no list is
+  installed (`docs/guide/install.md`, *Passwords*).
+- **Cookies are named with the `__Host-` prefix where the installation is
+  on https.** The session cookie is `__Host-rs_session`, and the three
+  short-lived cookies of a sign-in (the note between the two steps, the
+  OpenID Connect request, the SAML request) are named the same way. A
+  browser keeps such a cookie only when an https page set it, for this host
+  name alone and with `Path=/`, so another host of the same domain, or a
+  plain-http page, cannot plant or overwrite one. A cookie under the old
+  name (`rs_session`) is not read there and is removed at the next sign-in
+  (everyone signs in again once with this version: the entry on sessions,
+  above). A sign-in that was half-way through its second step or at the
+  identity provider during the upgrade starts again. On plain http nothing changes. A script
+  that sent the cookie by name to an https installation must send the new
+  name, or better, an API token.
+- **Failed sign-ins are limited for each client, not only for each
+  account.** After 30 failed sign-ins from one address in 15 minutes
+  (`RS_SIGN_IN_CLIENT_FAILURES`, `RS_SIGN_IN_CLIENT_WINDOW_MINUTES`) that
+  address is answered "Too many failed sign-ins from this network" until
+  the window has passed, whatever account it names. It stops one client
+  trying a common password against every account, which the lock on an
+  account never saw. People who are signed in notice nothing. A client that
+  is held is one entry in the audit log. The Coolify stack ships with the
+  limit off (`0`), because there every request reaches the API from the
+  platform proxy's address and everyone would share one count: limit by
+  client at that proxy. `deploy/README.md` (*Sign-in*) now sets out both
+  limits and every way into the installation in one table.
+- **react-router 7.18.7.** The web app's router is updated from 7.18.4,
+  for which the package audit listed two high advisories, fixed in 7.18.5.
 - **A scan no longer goes through an outbound proxy it was not told to
   use.** Where the environment of the process that scans names a proxy for a
   target (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), the proxy looks the
@@ -1066,6 +2424,12 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
+- Migration `0095` (a table, `user_sessions`); the api applies it when it
+  starts. Everyone signs in again once. The scanner's database account is
+  to hold nothing on the new table: the shipped stack sees to it at each
+  start; where that account was made by hand, run `python -m app.dbroles
+  grant-scanner <role>` again (`docs/guide/install.md`, *Database accounts
+  for the scanner and the listener*). The system check warns until then.
 - Migration `0075j` (columns on `users`; tables `user_recovery_codes`,
   `sign_in_settings` and `saml_replay`); the api applies it when it starts.
   The API now depends on `signxml` (and names `lxml`, which it already

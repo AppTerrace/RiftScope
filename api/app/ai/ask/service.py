@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit
-from app.ai import levels
+from app.ai import levels, prompt_versions, routing
 from app.ai.ask import citations, loop, prompt, rules
 from app.ai.ask.citations import Record
 from app.ai.ask.front import Front
@@ -357,6 +358,8 @@ def ask(
             "mode": standing.mode,
             "model": outcome.model[:120],
             "seat": standing.seat,
+            # Which version of Ask's prompt asked (app/ai/prompt_versions.py).
+            "prompt_version": prompt_versions.stamp(routing.ASK),
             "level": standing.level,
             "left_installation": standing.leaves_installation,
             "turns": outcome.rounds,
@@ -382,20 +385,26 @@ def ask(
 # ── the record ───────────────────────────────────────────────────────────────
 
 
-def _lines(db: Session, since: datetime, limit: int | None = None) -> list[AuditLog]:
+def _lines(
+    db: Session, since: datetime, limit: int | None = None, only: Sequence[Any] = ()
+) -> list[AuditLog]:
     query = (
         select(AuditLog)
-        .where(AuditLog.action == ACTION, AuditLog.created_at >= since)
+        .where(AuditLog.action == ACTION, AuditLog.created_at >= since, *only)
         .order_by(AuditLog.id.desc())
     )
     return list(db.scalars(query.limit(limit) if limit else query))
 
 
-def month_usage(db: Session, since: datetime) -> list[tuple[str, str, str, Any]]:
+def month_usage(
+    db: Session, since: datetime, project_id: Any = None
+) -> list[tuple[str, str, str, Any]]:
     """(role, seat, model, usage) of each question asked since ``since``,
-    for the month's spend (app/ai/service.py ``month_spend``)."""
+    for the month's spend (app/ai/service.py ``month_spend``). With
+    ``project_id``, one project's."""
     out = []
-    for line in _lines(db, since):
+    only = (AuditLog.project_id == project_id,) if project_id is not None else ()
+    for line in _lines(db, since, only=only):
         details = line.details if isinstance(line.details, dict) else {}
         out.append(
             (
@@ -408,12 +417,14 @@ def month_usage(db: Session, since: datetime) -> list[tuple[str, str, str, Any]]
     return out
 
 
-def oversight_rows(db: Session, *, since: datetime, limit: int) -> list[dict[str, Any]]:
+def oversight_rows(
+    db: Session, *, since: datetime, limit: int, only: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
     """One row per question a model was asked since ``since``, newest first,
     in the shape of the oversight record's rows: who asked, about which
     project, which model, whether what it read left the installation, how
     much was masked. No word of the question or the answer."""
-    lines = _lines(db, since, limit)
+    lines = _lines(db, since, limit, only)
     people = {
         u.id: u.name or u.email
         for u in db.scalars(

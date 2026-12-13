@@ -26,6 +26,23 @@ export interface ApiTokenCreated extends ApiToken {
   token: string;
 }
 
+// ── Sessions ─────────────────────────────────────────────────────────────
+
+/** Where an account is signed in: one open session. */
+export interface SessionRow {
+  id: string;
+  /** How it began: "password", "sso", "saml", or "confirmed" (a new session
+   *  after confirming who is signed in, or changing a password or factor). */
+  method: string;
+  ip: string;
+  user_agent: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  /** The session this page is in. */
+  current: boolean;
+}
+
 // ── Scan configuration history ───────────────────────────────────────────
 
 export interface ScanConfigVersion {

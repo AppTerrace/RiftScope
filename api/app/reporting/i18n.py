@@ -5,7 +5,12 @@ Renderers call t(lang, key, **fmt); the same template drives both languages.
 
 from __future__ import annotations
 
+import logging
 import math
+
+from app import cvss_version
+
+log = logging.getLogger(__name__)
 
 _STRINGS: dict[str, dict[str, str]] = {
     # Report titles
@@ -116,20 +121,42 @@ _STRINGS: dict[str, dict[str, str]] = {
     # EPSS beside the CVE: the chance it is exploited in the next 30 days, as
     # the CVE feed in use carries it. It changes neither severity nor priority.
     "fld.epss": {"en": "EPSS", "id": "EPSS"},
+    # The score a finding keeps, "as of" the day of the scores it came from.
     "epss.value": {
-        "en": "{score} chance of exploitation in 30 days · percentile {percentile} · scored {date}",
-        "id": "peluang dieksploitasi {score} dalam 30 hari · persentil {percentile} · "
-        "dinilai {date}",
+        "en": "{score} chance of exploitation in 30 days · percentile {percentile} · as of {date}",
+        "id": "peluang dieksploitasi {score} dalam 30 hari · persentil {percentile} · per {date}",
     },
     "epss.of": {"en": "{cve}: ", "id": "{cve}: "},
+    # Several CVEs, and the feed has moved on: which one scored it is not kept.
+    "epss.highest": {"en": "highest of its CVEs: ", "id": "tertinggi di antara CVE-nya: "},
+    "epss.model": {"en": " · EPSS model {version}", "id": " · model EPSS {version}"},
     "epss.age": {"en": " ({n} days old)", "id": " ({n} hari yang lalu)"},
     "epss.unknown": {"en": "Not known", "id": "Tidak diketahui"},
-    "epss.exploited": {
-        "en": "Known exploited (CISA catalogue) · ",
-        "id": "Diketahui dieksploitasi (katalog CISA) · ",
+    # What the feed in use says when the report is made, where that is not
+    # what the finding keeps.
+    "epss.now": {
+        "en": " · now {score}, percentile {percentile}",
+        "id": " · kini {score}, persentil {percentile}",
     },
+    "epss.now_on": {"en": " (scores of {date})", "id": " (skor per {date})"},
+    "epss.exploited": {
+        "en": "Known exploited (CISA catalogue{version}{added}) · ",
+        "id": "Diketahui dieksploitasi (katalog CISA{version}{added}) · ",
+    },
+    "epss.exploited_added": {"en": ", added {date}", "id": ", ditambahkan {date}"},
+    # A rating the finding's source gave in a version other than 3.x, beside
+    # the product's own 4.0 rating.
+    "fld.cvss_as_given": {"en": "{label} · source", "id": "{label} · sumber"},
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
+    "fld.owasp_note": {
+        "en": "Why the editions differ",
+        "id": "Mengapa kedua edisi berbeda",
+    },
+    "fld.attack": {
+        "en": "ATT&CK technique an adversary could use",
+        "id": "Teknik ATT&CK yang dapat dipakai penyerang",
+    },
     "fld.evidence": {"en": "Evidence (redacted)", "id": "Bukti (disunting)"},
     "fld.proof_request": {"en": "Request sent", "id": "Permintaan yang dikirim"},
     "fld.proof_answer": {"en": "Answer received", "id": "Jawaban yang diterima"},
@@ -148,6 +175,21 @@ _STRINGS: dict[str, dict[str, str]] = {
     "proof.masked": {
         "en": "Sessions and secrets are masked; long answers are cut.",
         "id": "Sesi dan rahasia disamarkan; jawaban panjang dipotong.",
+    },
+    # Under a kept request: the record itself (app/evidence_integrity.py).
+    "proof.sent": {"en": "sent {when}", "id": "dikirim {when}"},
+    "proof.digest": {
+        "en": "SHA-256 of the stored record, taken when it was stored: {digest}",
+        "id": "SHA-256 catatan tersimpan, diambil saat disimpan: {digest}",
+    },
+    "proof.digest_migrated": {
+        "en": "SHA-256 of the stored record, taken at an upgrade after it was stored: {digest}",
+        "id": "SHA-256 catatan tersimpan, diambil saat pemutakhiran setelah disimpan: {digest}",
+    },
+    "proof.changed": {
+        "en": "THE STORED RECORD NO LONGER MATCHES THIS DIGEST: it was changed after it was stored",
+        "id": "CATATAN TERSIMPAN TIDAK LAGI COCOK DENGAN DIGEST INI: catatan diubah setelah "
+        "disimpan",
     },
     "fld.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
     "fld.compliance": {"en": "Compliance", "id": "Kepatuhan"},
@@ -270,6 +312,13 @@ _STRINGS: dict[str, dict[str, str]] = {
     "col.priority": {"en": "Priority", "id": "Prioritas"},
     "col.status": {"en": "Status", "id": "Status"},
     "col.cvss": {"en": "CVSS 4.0", "id": "CVSS 4.0"},
+    # The tracker's last columns: the 4.0 vector, and the rating a finding
+    # carries beside it (a tester's 3.1, or what its source gave) with the
+    # CVSS version that rating is in.
+    "col.cvss4_vector": {"en": "CVSS 4.0 vector", "id": "Vektor CVSS 4.0"},
+    "col.cvss3_version": {"en": "Other CVSS: version", "id": "CVSS lain: versi"},
+    "col.cvss3_score": {"en": "Other CVSS: score", "id": "CVSS lain: skor"},
+    "col.cvss3_vector": {"en": "Other CVSS: vector", "id": "CVSS lain: vektor"},
     "col.cwe": {"en": "CWE", "id": "CWE"},
     "col.cve": {"en": "CVE", "id": "CVE"},
     "col.owasp": {"en": "OWASP", "id": "OWASP"},
@@ -372,6 +421,26 @@ _STRINGS: dict[str, dict[str, str]] = {
         "temuan laporan ini.",
     },
     "tag.unconfirmed": {"en": "Unconfirmed", "id": "Belum dikonfirmasi"},
+    # Evidence and sign-off of a finding (app/signoff.py).
+    "tag.awaiting.sign_off": {"en": "Not signed off", "id": "Belum disahkan"},
+    "tag.awaiting.evidence": {"en": "No evidence on record", "id": "Tanpa bukti tercatat"},
+    "fld.signed_off": {"en": "Signed off", "id": "Disahkan"},
+    "fld.evidence_state": {"en": "Evidence", "id": "Bukti"},
+    "evidence.recorded": {"en": "Proof on record", "id": "Bukti tersimpan"},
+    "evidence.described": {"en": "Described in text", "id": "Diuraikan dalam teks"},
+    "evidence.none": {"en": "None on record", "id": "Tidak ada yang tercatat"},
+    "signed.none": {"en": "Not signed off", "id": "Belum disahkan"},
+    "signed.migration": {
+        "en": " (confirmed before sign-offs were recorded; read from the audit log)",
+        "id": " (dikonfirmasi sebelum pengesahan dicatat; dibaca dari log audit)",
+    },
+    "exec.held": {
+        "en": "{n} finding(s) in this draft were not signed off by a person, or have no "
+        "evidence on record. Each is marked. The report is not released while one remains.",
+        "id": "{n} temuan dalam draf ini belum disahkan oleh seseorang, atau tidak memiliki "
+        "bukti tercatat. Masing-masing diberi tanda. Laporan tidak dirilis selama masih ada "
+        "yang demikian.",
+    },
     "sec.attack_paths": {"en": "Attack paths", "id": "Jalur serangan"},
     "paths.text": {
         "en": "Each of these findings was reached from what an earlier test of the same scan had "
@@ -459,15 +528,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "n.case.many": {"en": "{n} test cases", "id": "{n} kasus uji"},
     "mth.text": {
         "en": (
-            "The test cases of the OWASP Web Security Testing Guide (and, for an API, the OWASP "
-            "API Security Top 10) and where each target stands on them. A case is tested when "
+            "The test cases of the {wstg} (and, for an API, the {api}) and where each target "
+            "stands on them. A case is tested when "
             "a check that covers it ran to the end and found nothing, partly tested when the "
             "checks that ran cover only part of it, and a person's where no scan tests it. "
             "A case that is not listed as tested was not tested: silence here is not a pass."
         ),
         "id": (
-            "Kasus uji dari OWASP Web Security Testing Guide (dan, untuk API, OWASP API Security "
-            "Top 10) beserta posisi setiap target terhadapnya. Suatu kasus dinyatakan diuji bila "
+            "Kasus uji dari {wstg} (dan, untuk API, {api}) beserta posisi setiap target "
+            "terhadapnya. Suatu kasus dinyatakan diuji bila "
             "pemeriksaan yang mencakupnya berjalan sampai selesai dan tidak menemukan apa pun, "
             "diuji sebagian bila pemeriksaan yang berjalan hanya mencakup sebagian, dan menjadi "
             "tugas orang bila tidak ada pemindaian yang mengujinya. Kasus yang tidak tercantum "
@@ -505,6 +574,34 @@ _STRINGS: dict[str, dict[str, str]] = {
         "same scope.",
         "id": " Mesin eksternal ({engines}) mengirim permintaannya melalui proksi yang "
         "menerapkan ruang lingkup yang sama.",
+    },
+    # What the latest run of each target sent, by impact class
+    # (app/scanning/impact.py): {parts} is "reads 212, signing in 4, …".
+    "method.impact": {
+        "en": " By what a request can do to a target, the latest scan of each target sent: "
+        "{parts}.",
+        "id": " Menurut apa yang dapat dilakukan suatu permintaan terhadap target, pemindaian "
+        "terakhir tiap target mengirim: {parts}.",
+    },
+    "impact.reads": {
+        "en": "{n} that read as a visitor's browser does",
+        "id": "{n} yang membaca seperti peramban pengunjung",
+    },
+    "impact.signs_in": {
+        "en": "{n} that signed the test accounts in or out",
+        "id": "{n} untuk masuk atau keluar sebagai akun uji",
+    },
+    "impact.probes": {
+        "en": "{n} that read with input made to provoke",
+        "id": "{n} yang membaca dengan masukan yang dibuat untuk memancing reaksi",
+    },
+    "impact.changes_state": {
+        "en": "{n} that used the target's own functions that write",
+        "id": "{n} yang memakai fungsi tulis milik target",
+    },
+    "impact.destructive": {
+        "en": "{n} made to break in or break",
+        "id": "{n} yang dibuat untuk menerobos atau merusak",
     },
     "method.scheduled": {
         "en": " {n} of the scans ran on a schedule a person approved once.",
@@ -759,10 +856,12 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "Matriks cakupan per target, dengan setiap tanda yang dibuat orang",
     },
     "pack.part.findings": {
-        "en": "The tracker; each finding with its history from the audit log and the "
-        "request and answer kept as its proof",
-        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit serta permintaan dan "
-        "jawaban yang disimpan sebagai buktinya",
+        "en": "The tracker; each finding with its history from the audit log, the "
+        "request and answer kept as its proof, and the mappings it was issued under; the "
+        "standards and versions used",
+        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit, permintaan dan "
+        "jawaban yang disimpan sebagai buktinya, serta pemetaan saat temuan dicatat; standar "
+        "dan versi yang digunakan",
     },
     "pack.part.reports": {
         "en": "The newest report of each kind, as it was generated",
@@ -999,6 +1098,38 @@ _STRINGS: dict[str, dict[str, str]] = {
             "kategorinya pada kedua edisi daftar."
         ),
     },
+    "top10.tested_text": {
+        "en": (
+            "A category with no finding is not thereby sound. The last column says how far "
+            "it was tested: by the test cases of the method that look for a weakness the "
+            "list puts in the category, counted once per target, and where each stands. "
+            "A category no test case looks for says so."
+        ),
+        "id": (
+            "Kategori tanpa temuan belum tentu aman. Kolom terakhir menyatakan sejauh mana "
+            "kategori itu diuji: menurut kasus uji metode yang mencari kelemahan yang "
+            "ditempatkan daftar pada kategori tersebut, dihitung sekali per target, beserta "
+            "status masing-masing. Kategori yang tidak dicari oleh kasus uji mana pun "
+            "dinyatakan demikian."
+        ),
+    },
+    "top10.tested": {"en": "Tested", "id": "Diuji"},
+    "top10.testing.findings": {"en": "Findings filed", "id": "Ada temuan"},
+    "top10.testing.tested": {"en": "Tested, nothing found", "id": "Diuji, tanpa temuan"},
+    "top10.testing.partly": {
+        "en": "Tested in part, nothing found",
+        "id": "Diuji sebagian, tanpa temuan",
+    },
+    "top10.testing.not_tested": {"en": "Not tested", "id": "Belum diuji"},
+    "top10.testing.person": {"en": "For a person to test", "id": "Untuk diuji oleh orang"},
+    "top10.testing.no_case": {
+        "en": "No test case: for a person to assess",
+        "id": "Tidak ada kasus uji: untuk dinilai oleh orang",
+    },
+    "top10.cases": {
+        "en": "Test cases: {tested} tested, {partly} in part, {untested} not tested",
+        "id": "Kasus uji: {tested} diuji, {partly} sebagian, {untested} belum diuji",
+    },
     "top10.category": {"en": "Category", "id": "Kategori"},
     "top10.findings": {"en": "Findings", "id": "Temuan"},
     "top10.open": {"en": "Open", "id": "Terbuka"},
@@ -1038,6 +1169,30 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.affected_more": {"en": "and {n} more", "id": "dan {n} lagi"},
     "fld.manual": {"en": "manual entry", "id": "entri manual"},
     "fld.fix_note": {"en": "Remediation notes", "id": "Catatan perbaikan"},
+    # A finding's retests on record (app/retests.py), one row each.
+    "fld.retests": {"en": "Retest record", "id": "Catatan uji ulang"},
+    "retest.col.when": {"en": "When", "id": "Kapan"},
+    "retest.col.how": {"en": "How", "id": "Cara"},
+    "retest.col.by": {"en": "By", "id": "Oleh"},
+    "retest.col.round": {"en": "Round", "id": "Putaran"},
+    "retest.col.outcome": {"en": "Outcome", "id": "Hasil"},
+    "retest.kind.engine": {"en": "The check, run again", "id": "Pemeriksaan dijalankan lagi"},
+    "retest.kind.plan": {
+        "en": "A scan aimed at the finding",
+        "id": "Pemindaian yang diarahkan ke temuan",
+    },
+    "retest.kind.person": {"en": "By hand", "id": "Secara manual"},
+    "retest.outcome.fixed": {"en": "Not seen again", "id": "Tidak terlihat lagi"},
+    "retest.outcome.still_there": {"en": "Seen again", "id": "Terlihat lagi"},
+    "retest.outcome.inconclusive": {"en": "No verdict", "id": "Tanpa putusan"},
+    "retest.outcome.pending": {"en": "Not finished", "id": "Belum selesai"},
+    "retest.status": {"en": "Status {before} → {after}", "id": "Status {before} → {after}"},
+    "retest.note": {
+        "en": "A retest by hand is the retester's own account. Whoever is named started the retest "
+        "or carried it out.",
+        "id": "Uji ulang secara manual adalah keterangan penguji ulang sendiri. Orang yang disebut "
+        "memulai uji ulang atau melakukannya.",
+    },
     "engine.baseline": {"en": "RiftScope checks", "id": "Pemeriksaan RiftScope"},
     "engine.nuclei": {"en": "Nuclei", "id": "Nuclei"},
     "engine.zap": {"en": "OWASP ZAP", "id": "OWASP ZAP"},
@@ -1225,12 +1380,46 @@ from app.reporting.firm_text import STRINGS as _FIRM_STRINGS  # noqa: E402
 
 _STRINGS.update(_FIRM_STRINGS)
 
+# And the cryptographic inventory's section (app/crypto_inventory.py).
+from app.reporting.crypto_text import STRINGS as _CRYPTO_STRINGS  # noqa: E402
+
+_STRINGS.update(_CRYPTO_STRINGS)
+
+
+# What a report asked for and the tables did not hold: (key, lang). A report
+# is still written, with the English text or the key in the gap, because a
+# report that fails over one string helps nobody on the day it is due. But
+# the gap is not silent: it is logged once, and tests/test_report_languages.py
+# renders every kind of report in every language and expects this to stay
+# empty.
+_MISSED: set[tuple[str, str]] = set()
+
+
+def missed() -> frozenset[tuple[str, str]]:
+    """The strings asked for since start (or ``forget_missed``) that had no
+    text in the language asked for."""
+    return frozenset(_MISSED)
+
+
+def forget_missed() -> None:
+    _MISSED.clear()
+
+
+def _miss(key: str, lang: str) -> None:
+    if (key, lang) not in _MISSED:
+        _MISSED.add((key, lang))
+        log.warning("report text: no %r string for %r", lang, key)
+
 
 def t(lang: str, key: str, **fmt) -> str:
     entry = _STRINGS.get(key)
     if entry is None:
+        _miss(key, lang)
         return key
-    s = entry.get(lang) or entry.get("en") or key
+    s = entry.get(lang)
+    if not s:
+        _miss(key, lang)
+        s = entry.get("en") or key
     return s.format(**fmt) if fmt else s
 
 
@@ -1243,26 +1432,121 @@ def epss_percent(value: float) -> str:
     return f"{math.floor(pct * factor + 1e-9) / factor:.{digits}f}%"
 
 
+def attack_text(techniques: list[dict]) -> str:
+    """A finding's ATT&CK techniques as one line: "T1190 Exploit
+    Public-Facing Application; T1059 Command and Scripting Interpreter"."""
+    return "; ".join(
+        " ".join(x for x in (tq["id"], tq.get("name") or "") if x) for tq in techniques
+    )
+
+
+def _percentile(value: float | None) -> str:
+    """A share of 0 to 1 as a percentile with one decimal, never rounded up."""
+    return f"{math.floor(float(value or 0.0) * 1000 + 1e-9) / 10:.1f}"
+
+
+def exploited_text(f: dict, lang: str, fmt_date) -> str:
+    """How a report leads a finding on CISA's catalogue: with the catalogue's
+    version and the day its CVE was added, where the finding keeps them."""
+    if not f.get("known_exploited"):
+        return ""
+    version = str(f.get("known_exploited_catalog_version") or "")
+    added = f.get("known_exploited_added_on")
+    return t(
+        lang,
+        "epss.exploited",
+        version=f" {version}" if version else "",
+        added=t(lang, "epss.exploited_added", date=fmt_date(added)) if added else "",
+    )
+
+
 def epss_text(f: dict, lang: str, fmt_date) -> str:
-    """What a report says of EPSS for a finding that names a CVE: the score,
-    its percentile and the day it was made (with its age when the feed in use
-    is old), or "not known" where the feed scores none of its CVEs. A finding
-    on CISA's catalogue says so first. ``fmt_date`` formats an ISO date."""
+    """What a report says of EPSS for a finding that names a CVE: the score
+    the finding keeps, its percentile, the day it is "as of" (with its age
+    when that is long ago) and the model that made it; or "not known" where it
+    keeps none. Then, named as today's, what the feed in use says now, where
+    that is something else. A finding on CISA's catalogue says so first.
+    ``fmt_date`` formats an ISO date."""
     epss = f.get("epss") or {}
-    lead = t(lang, "epss.exploited") if f.get("known_exploited") else ""
-    if not epss.get("known"):
-        return lead + t(lang, "epss.unknown")
+    lead = exploited_text(f, lang, fmt_date)
     several = len([c for c in str(f.get("cve") or "").split(",") if c.strip()]) > 1
+    now = epss.get("now") if isinstance(epss.get("now"), dict) else None
+    said = ""
+    if now and now.get("score") is not None:
+        said = t(
+            lang,
+            "epss.now",
+            score=epss_percent(float(now["score"])),
+            percentile=_percentile(now.get("percentile")),
+        )
+        if now.get("scored_on"):
+            said += t(lang, "epss.now_on", date=fmt_date(now["scored_on"]))
+    if not epss.get("known"):
+        return lead + t(lang, "epss.unknown") + said
     text = t(
         lang,
         "epss.value",
         score=epss_percent(float(epss["score"])),
-        percentile=f"{math.floor(float(epss['percentile']) * 1000 + 1e-9) / 10:.1f}",
+        percentile=_percentile(epss["percentile"]),
         date=fmt_date(epss.get("scored_on")),
     )
     if epss.get("stale") and epss.get("age_days") is not None:
         text += t(lang, "epss.age", n=epss["age_days"])
-    return lead + (t(lang, "epss.of", cve=epss.get("cve", "")) if several else "") + text
+    if epss.get("model_version"):
+        text += t(lang, "epss.model", version=epss["model_version"])
+    of = ""
+    if several:
+        of = t(lang, "epss.of", cve=epss["cve"]) if epss.get("cve") else t(lang, "epss.highest")
+    return lead + of + text + said
+
+
+def cvss3_version(f: dict) -> str:
+    """The CVSS version of the rating a finding carries beside its 4.0 one,
+    as the dataset says it; read from the vector for a dataset from before
+    the version was carried."""
+    version = f.get("cvss3_version")
+    if version is None:
+        by_person = f.get("cvss3_by_person")
+        version = "3.1" if by_person else cvss_version.declared(f.get("cvss3_vector"))
+    return str(version)
+
+
+def cvss3_label(f: dict, lang: str) -> str:
+    """How a report names the rating a finding carries beside its 4.0 one: by
+    the CVSS version the rating is in ("CVSS 3.1", "CVSS 3.0"), never "3.x"
+    for a vector of another version. One a source gave in 2.0 or 4.0 is said
+    to be the source's, so it is not read as the product's own 4.0 rating."""
+    version = cvss3_version(f)
+    name = cvss_version.label(version)
+    if version and not version.startswith("3."):
+        return t(lang, "fld.cvss_as_given", label=name)
+    return name
+
+
+def signed_off_text(f: dict, lang: str, fmt_date) -> str:
+    """Who vouched for a finding and when, as a report says it."""
+    if not f.get("signed_off_at"):
+        return t(lang, "signed.none")
+    when = fmt_date(f["signed_off_at"])
+    said = f"{f['signed_off_by']}, {when}" if f.get("signed_off_by") else when
+    return said + (t(lang, "signed.migration") if f.get("signed_off_origin") == "migration" else "")
+
+
+def evidence_state_text(f: dict, lang: str) -> str:
+    """What stands behind a finding, as a report says it."""
+    state = f.get("evidence_state") or "none"
+    return t(lang, f"evidence.{state if state in ('recorded', 'described') else 'none'}")
+
+
+def held_tag(f: dict, lang: str) -> str:
+    """The mark of a finding that holds its report back from release, or
+    ``""``."""
+    why = f.get("awaiting") or ""
+    return t(lang, f"tag.awaiting.{why}") if why in ("sign_off", "evidence") else ""
+
+
+def held_count(stats: dict) -> int:
+    return int(stats.get("awaiting_sign_off") or 0) + int(stats.get("no_evidence") or 0)
 
 
 def method_text(dataset: dict, lang: str) -> str:
@@ -1277,6 +1561,13 @@ def method_text(dataset: dict, lang: str) -> str:
         text += t(lang, "method.scope_engines", engines=", ".join(coverage["engines_used"]))
     if coverage.get("scheduled_scans"):
         text += t(lang, "method.scheduled", n=coverage["scheduled_scans"])
+    sent_as = coverage.get("impact_sent") or {}
+    if sent_as:
+        text += t(
+            lang,
+            "method.impact",
+            parts=", ".join(t(lang, f"impact.{name}", n=f"{n:,}") for name, n in sent_as.items()),
+        )
     reported, person = coverage.get("findings_reported"), coverage.get("findings_person", 0)
     if reported:
         key = (
@@ -1338,6 +1629,20 @@ def method_text(dataset: dict, lang: str) -> str:
     return text
 
 
+def coverage_text(lang: str) -> str:
+    """What the coverage section says of itself, naming the guide and the
+    list by the versions the catalogue was written from
+    (app/methodology.py)."""
+    from app import methodology
+
+    return t(
+        lang,
+        "mth.text",
+        wstg=methodology.frameworks()[methodology.WSTG],
+        api=methodology.frameworks()[methodology.API_TOP10],
+    )
+
+
 def round_line(lang: str, entry: dict, when: str) -> str:
     """One round of a pentest, as the coverage appendix says it. ``when`` is
     its date as the document writes dates."""
@@ -1362,6 +1667,34 @@ def sev_label(lang: str, severity: str) -> str:
 
 def status_label(lang: str, status: str) -> str:
     return t(lang, f"st.{status}")
+
+
+def retest_rows(lang: str, retests: list[dict], when) -> list[dict]:
+    """A finding's retests on record, as a report's table says them: one
+    entry a retest with ``when``, ``how``, ``by``, ``round``, ``outcome`` and
+    ``note``. ``when`` writes a moment as the document writes dates."""
+    rows = []
+    for r in retests or []:
+        outcome = t(lang, f"retest.outcome.{r.get('outcome') or 'pending'}")
+        before, after = r.get("status_before") or "", r.get("status_after") or ""
+        if before and after and before != after:
+            outcome += ". " + t(
+                lang,
+                "retest.status",
+                before=status_label(lang, before),
+                after=status_label(lang, after),
+            )
+        rows.append(
+            {
+                "when": when(r.get("finished_at") or r.get("started_at")),
+                "how": t(lang, f"retest.kind.{r.get('kind')}"),
+                "by": r.get("by") or "—",
+                "round": r.get("round") or "—",
+                "outcome": outcome,
+                "note": str(r.get("note") or ""),
+            }
+        )
+    return rows
 
 
 def confirmed_count(stats: dict) -> int:
@@ -1406,3 +1739,23 @@ def closure_summary(
         parts.append(t(lang, "closure.leads", n=stats["leads"]))
     parts.append(t(lang, "closure.no_more"))
     return " ".join(parts)
+
+
+def top10_tested(row: dict, lang: str) -> tuple[str, str]:
+    """How far a category of the Top 10 was tested, as a row of the report's
+    table says it: the state in words, and where the cases that bear on it
+    stand ("" where no case does). A case left for a person counts as not
+    tested until a person records testing it."""
+    cases = row.get("cases") or {}
+    state = t(lang, f"top10.testing.{row.get('testing') or 'no_case'}")
+    if not cases.get("total"):
+        return state, ""
+    untested = cases["total"] - cases["tested"] - cases["partly"]
+    counted = t(
+        lang,
+        "top10.cases",
+        tested=cases["tested"],
+        partly=cases["partly"],
+        untested=untested,
+    )
+    return state, counted

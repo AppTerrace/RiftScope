@@ -34,8 +34,6 @@ was automatic — never targets, hosts, scans, findings or users.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import json
 import logging
@@ -55,7 +53,8 @@ from app import APP_VERSION, entitlements
 from app.models import User
 from app.offline import bundle as bundle_mod
 from app.offline import delta as delta_mod
-from app.offline import online, packages, service, signing, trust
+from app.offline import hierarchy, online, packages, service, signing, trust
+from app.offline import license as lic_mod
 from app.offline import package as package_mod
 
 log = logging.getLogger("riftscope.definitions")
@@ -92,11 +91,33 @@ class Checked:
     errors: list[dict] = field(default_factory=list)
 
 
-def _trusted_signature(payload: bytes, signature: bytes, hint: str | None) -> bool:
-    keys = trust.ordered(trust.trusted(), hint)
-    if not keys:
+NOT_SIGNED = (
+    "The catalog's signature does not verify against a trusted vendor key; nothing was installed"
+)
+
+
+def _refusal(
+    payload: bytes, signature: bytes, hint: str | None, certificate: object = None
+) -> hierarchy.SignatureRefused | None:
+    """Why the catalog's signature is not accepted here; None when it is. It
+    is accepted when a key this installation trusts for the catalog signed
+    it: a vendor key, or a key one endorsed for that role, neither revoked,
+    with a signature of every scheme the installation requires
+    (app/offline/hierarchy.py)."""
+    if not trust.trusted():
         raise UpdateError(service.NO_TRUSTED_KEY)
-    return any(signing.verify(k.pem, payload, signature) for k in keys)
+    try:
+        hierarchy.verify(hierarchy.CATALOG, payload, signature, certificate=certificate, hint=hint)
+    except hierarchy.SignatureRefused as e:
+        return e
+    return None
+
+
+def _trusted_signature(
+    payload: bytes, signature: bytes, hint: str | None, certificate: object = None
+) -> bool:
+    """Whether a key this installation trusts for the catalog signed it."""
+    return _refusal(payload, signature, hint, certificate) is None
 
 
 def _is_int(value: object, minimum: int) -> bool:
@@ -109,19 +130,26 @@ def read_catalog(document: object, license_id: str, installation: str) -> dict:
     wrong = UpdateError("The vendor's server answered with something that is not a catalog")
     if not isinstance(document, dict):
         raise wrong
-    payload, signature, key_id = (document.get(k) for k in ("payload", "signature", "key_id"))
-    if not isinstance(payload, str) or not isinstance(signature, str):
+    payload, key_id = document.get("payload"), document.get("key_id")
+    if not isinstance(payload, str):
         raise wrong
     try:
-        sig = base64.b64decode(signature, validate=True)
-    except (binascii.Error, ValueError) as e:
+        # ``riftsig`` where the answer has one (each signature with its
+        # scheme), otherwise ``signature``: Ed25519 (app/offline/signing.py).
+        sig = signing.sealed_in(document)
+    except ValueError as e:
         raise wrong from e
     body = payload.encode("utf-8")
-    if not _trusted_signature(body, sig, key_id if isinstance(key_id, str) else None):
-        raise UpdateError(
-            "The catalog's signature does not verify against a trusted vendor key; nothing "
-            "was installed"
-        )
+    refused = _refusal(
+        body, sig, key_id if isinstance(key_id, str) else None, document.get("certificate")
+    )
+    if refused is not None:
+        if refused.code == "scheme":
+            # Not a forgery: a scheme this build does not know, or a setting
+            # here that asks for more than the server signs with. Said, so
+            # that whoever reads it knows which side to change.
+            raise UpdateError(f"The catalog {refused.reason}; nothing was installed")
+        raise UpdateError(NOT_SIGNED)
     try:
         catalog = json.loads(body)
     except (ValueError, RecursionError) as e:
@@ -330,6 +358,13 @@ def _refresh_license(db: Session, actor: User | None, document: bytes) -> tuple[
         return False, "The vendor's server answered with something that is not a license"
     if document.strip() == raw.strip():
         return False, ""
+    if lic_mod.same_license(document, raw):
+        # The same license signed anew (an ML-DSA-65 signature differs at
+        # every signing): nothing to install while the one installed is
+        # accepted. Where it is not, the new file is tried.
+        status = service.license_status(db)
+        if status is not None and status.state != lic_mod.LicenseState.INVALID:
+            return False, ""
     try:
         with db.begin_nested():
             service.install_license(db, document, actor)

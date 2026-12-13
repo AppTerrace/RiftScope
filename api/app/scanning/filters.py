@@ -148,9 +148,13 @@ def passing(
     return None, True
 
 
-def can_be_passed(where: str, name: str, refused_status: int, spelling: str) -> RawFinding:
+def can_be_passed(
+    where: str, name: str, refused_status: int, spelling: str, stage: str
+) -> RawFinding:
     """That a filter in front of the application lets a refused value
-    through in another spelling: a finding of its own."""
+    through in another spelling: a finding of its own. ``stage``: the attack
+    class whose value was refused; the finding is filed under it and names
+    its check (app/scanning/check_registry.yaml)."""
     return RawFinding(
         title="A filter in front of the application can be passed",
         description=(
@@ -172,4 +176,5 @@ def can_be_passed(where: str, name: str, refused_status: int, spelling: str) -> 
             f"{where}: the value as written -> HTTP {refused_status} (refused); the same "
             f"value {spelling} -> served. The scan's User-Agent and rate were unchanged."
         ),
+        check=f"{stage}.filter_passed",
     )

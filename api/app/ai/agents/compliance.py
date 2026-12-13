@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import audit, compliance
+from app import audit, compliance, mappings
 from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.agents.triage import severity_rank
 from app.ai.redaction import redact
@@ -229,6 +229,9 @@ class ComplianceAgent(Agent):
             raise AgentError("this proposal names no control to map the finding to; reject it")
         before = _refs(finding.compliance)
         finding.compliance = refs
+        # Stored with the version of each framework today, and as what it is:
+        # a proposal a person approved (app/mappings.py).
+        mappings.set_controls(db, finding, mappings.PROPOSED, f"ai_proposal:{proposal.id}")
         audit.record(
             db,
             actor=actor,

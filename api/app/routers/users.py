@@ -8,11 +8,26 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, second_factor
-from app.deps import DbSession, HumanOnly, client_ip, require
-from app.models import Organization, User
+from app import (
+    audit,
+    entitlements,
+    password_policy,
+    second_factor,
+    sessions,
+    temporary_passwords,
+)
+from app.deps import DbSession, HumanOnly, StepUp, client_ip, require
+from app.models import Organization, User, UserSession
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
-from app.schemas import PasswordResetOut, RoleOut, UserCreateIn, UserRowOut, UserUpdateIn
+from app.schemas import (
+    PasswordResetOut,
+    RoleOut,
+    SessionOut,
+    SessionsEndedOut,
+    UserCreateIn,
+    UserRowOut,
+    UserUpdateIn,
+)
 from app.security import hash_password
 from app.serializers import user_row_out
 
@@ -72,12 +87,19 @@ def create_user(
     body: UserCreateIn, actor: UserManager, db: DbSession, request: Request
 ) -> UserRowOut:
     entitlements.assert_user_change(db, role=body.role, active=True)
+    if body.password and (
+        weak := password_policy.problem(body.password, email=body.email, name=body.name)
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, weak)
     user = User(
         email=body.email,
         name=body.name,
         role=body.role,
         organization_id=_organization_for(db, body.role, body.organization_id),
         password_hash=hash_password(body.password) if body.password else None,
+        # A password an administrator typed for someone else is known to two
+        # people until its owner changes it.
+        must_change_password=bool(body.password),
     )
     db.add(user)
     try:
@@ -92,8 +114,8 @@ def create_user(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
+        # The account is named by its id (entity_id), never by its address.
         details={
-            "email": user.email,
             "role": user.role.value,
             "organization_id": str(user.organization_id) if user.organization_id else None,
             # Whether a password was set, never the password itself.
@@ -102,6 +124,16 @@ def create_user(
     )
     db.commit()
     return user_row_out(user)
+
+
+def _not_erased(user: User) -> None:
+    """An account whose personal data was erased is a placeholder for the
+    records that refer to it (app/privacy.py): it is not changed, given a
+    password or enabled again."""
+    if user.erased_at is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This account was erased and cannot be changed"
+        )
 
 
 def active_admin_count(db: Session) -> int:
@@ -123,6 +155,7 @@ def update_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
 
     loses_admin = (
         user.role == Role.ADMIN
@@ -166,7 +199,7 @@ def update_user(
             entity_type="user",
             entity_id=user.id,
             ip=ip,
-            details={"email": user.email, **details},
+            details=details,
         )
 
     revoke = False
@@ -226,6 +259,7 @@ def reset_password(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
     if user.id == actor.id:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Change your own password from your account menu"
@@ -233,6 +267,7 @@ def reset_password(
     password = _new_password()
     was_locked = user.locked_until is not None and user.locked_until > datetime.now(UTC)
     user.password_hash = hash_password(password)
+    user.must_change_password = True
     user.failed_logins = 0
     user.locked_until = None
     user.session_version += 1
@@ -244,10 +279,88 @@ def reset_password(
         entity_id=user.id,
         ip=client_ip(request),
         # That it happened, never the password.
-        details={"email": user.email, "unlocked": was_locked},
+        details={"unlocked": was_locked},
     )
     db.commit()
-    return PasswordResetOut(password=password)
+    return PasswordResetOut(password=password, valid_hours=temporary_passwords.valid_hours())
+
+
+def _session_out(record: UserSession) -> SessionOut:
+    return SessionOut(
+        id=record.id,
+        method=record.method,
+        ip=record.ip,
+        user_agent=record.user_agent,
+        created_at=record.created_at,
+        last_seen_at=record.last_seen_at,
+        expires_at=record.expires_at,
+    )
+
+
+@router.post(
+    "/users/sessions/end-all",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly, StepUp],
+)
+def end_everyones_sessions(actor: UserManager, db: DbSession, request: Request) -> SessionsEndedOut:
+    """End every open session of every account but the one asking: for when
+    a session, a browser or the network may be in the wrong hands and there
+    is no time to find out whose. Everyone signs in again."""
+    current = getattr(request.state, "session_id", None)
+    ended = sessions.end_all(db, sessions.ENDED_BY_ADMIN, keep=current)
+    audit.record(
+        db,
+        actor=actor,
+        action="user.sessions_end_all",
+        entity_type="user",
+        ip=client_ip(request),
+        details={"ended": ended},
+    )
+    db.commit()
+    return SessionsEndedOut(ended=ended)
+
+
+@router.get("/users/{user_id}/sessions", response_model=list[SessionOut], dependencies=[HumanOnly])
+def user_sessions(user_id: uuid.UUID, _: UserManager, db: DbSession) -> list[SessionOut]:
+    """The open sessions of an account, for an administrator."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return [_session_out(record) for record in sessions.active(db, user)]
+
+
+@router.post(
+    "/users/{user_id}/sessions/end",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly],
+)
+def end_user_sessions(
+    user_id: uuid.UUID, actor: UserManager, db: DbSession, request: Request
+) -> SessionsEndedOut:
+    """End every open session of an account: the person signs in again. An
+    administrator's own are ended from their own list of sessions, which
+    keeps the one they are in."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == actor.id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "End your own sessions from your account menu"
+        )
+    ended = sessions.end_all(db, sessions.ENDED_BY_ADMIN, user=user)
+    # A sign-in that is between its two steps ends with them.
+    user.session_version += 1
+    audit.record(
+        db,
+        actor=actor,
+        action="user.sessions_end",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        details={"ended": ended},
+    )
+    db.commit()
+    return SessionsEndedOut(ended=ended)
 
 
 @router.post(
@@ -271,6 +384,7 @@ def reset_second_factor(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
     if user.id == actor.id:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Turn your own second factor off from your account"
@@ -291,7 +405,7 @@ def reset_second_factor(
         entity_id=user.id,
         ip=client_ip(request),
         # That it happened, never the secret or a code.
-        details={"email": user.email, "had_factor": had_factor, "unlocked": was_locked},
+        details={"had_factor": had_factor, "unlocked": was_locked},
     )
     db.commit()
 
@@ -309,9 +423,9 @@ def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: 
 
     Projects, targets, scans, findings, reports and settings name who created
     or approved them, and that must stay true, so an account that appears on
-    any of them is disabled instead. The database decides: its foreign keys
-    refuse the delete while such a row exists. The audit log names actors by
-    email and keeps no key to users, so it reads the same afterwards. Personal
+    any of them is disabled instead (or erased: app/privacy.py). The database
+    decides: its foreign keys refuse the delete while such a row exists. The
+    audit log keeps no key to users, so its entries stay as they are. Personal
     API tokens go with the account; a finding assigned to it becomes unassigned.
     """
     user = db.get(User, user_id)
@@ -337,6 +451,8 @@ def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: 
         entity_type="user",
         entity_id=user_id,
         ip=client_ip(request),
-        details={"email": email, "role": role.value},
+        # The row is gone, and with it what the id stood for: the entry keeps
+        # a pseudonym of the address, not the address (app/audit.py).
+        details={"account": audit.pseudonym(email), "role": role.value},
     )
     db.commit()

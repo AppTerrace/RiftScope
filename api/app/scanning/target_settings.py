@@ -44,6 +44,20 @@ an internal CA.
                                   it has done everything else — if that many
                                   minutes have passed by then. A run never
                                   waits for it.
+  ``ai_application``              a person's word that this target is an
+                                  application built on a language model (a
+                                  chat, an assistant, an agent). Unset, a
+                                  function marked as taking a prompt is asked
+                                  the prompt canary and no more. Set, a scan
+                                  that holds both keys also asks such a
+                                  function the probes for an AI application
+                                  (scanning/ai_probes.py): two of them store a
+                                  text through an approved function of the
+                                  target, and each request is a call of the
+                                  feature. A plan says what it will send, or
+                                  why it sends none. Nothing is guessed from
+                                  the target: an application is an AI
+                                  application because a person said so.
 
 Stored on ``Target.scan_settings`` as JSON holding only the values that differ
 from the defaults. The rate cap is applied when a scan is planned (and shown to
@@ -110,6 +124,10 @@ class TargetScanSettings(BaseModel):
     # The idle-session test: minutes after which a session nobody uses should
     # have ended (0 = the test is off).
     idle_session_minutes: int = Field(default=0, ge=0, le=MAX_IDLE_MINUTES)
+    # A person's word that the target is an AI application: what turns on the
+    # probes for one (scanning/ai_probes.py) at its functions marked as taking
+    # a prompt, in a scan that holds both keys.
+    ai_application: bool = False
 
     @field_validator("reset_url", "reset_field", "reset_account", mode="before")
     @classmethod
@@ -285,5 +303,43 @@ def parse(stored: dict | None) -> TargetScanSettings:
         return TargetScanSettings(**{k: v for k, v in stored.items() if k not in bad})
 
 
-def load(target: Target) -> TargetScanSettings:
+def own(target: Target) -> TargetScanSettings:
+    """The settings stored on the target itself: what its settings page
+    shows and saves."""
     return parse(getattr(target, "scan_settings", None))
+
+
+def record_rate_ceiling(target: Target) -> int | None:
+    """The most requests a second the project's authorization on record
+    allows, where the version in force names one."""
+    project = getattr(target, "project", None)
+    record = getattr(project, "authorization", None) if project is not None else None
+    ceiling = getattr(record, "rate_ceiling", None)
+    return int(ceiling) if ceiling else None
+
+
+def load(target: Target) -> TargetScanSettings:
+    """The settings everything that sends to the target goes by: its own,
+    with the rate ceiling lowered to the one the project's authorization on
+    record names. A target's own ceiling can be lower than the record's and
+    never higher: the record is what the client agreed to."""
+    settings = own(target)
+    ceiling = record_rate_ceiling(target)
+    if ceiling is None:
+        return settings
+    held = settings.max_rate_per_second
+    if held is not None and held <= ceiling:
+        return settings
+    return settings.model_copy(update={"max_rate_per_second": float(min(ceiling, MAX_RATE))})
+
+
+def rate_cap_source(target: Target) -> str:
+    """What holds the target's rate down, in the words a plan uses."""
+    ceiling = record_rate_ceiling(target)
+    held = own(target).max_rate_per_second
+    if ceiling is not None and (held is None or held > ceiling):
+        version = getattr(target.project.authorization, "version", None)
+        return "the project's authorization on record" + (
+            f" (version {version})" if version else ""
+        )
+    return "this target's scan settings"

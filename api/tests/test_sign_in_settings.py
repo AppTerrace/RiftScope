@@ -225,8 +225,12 @@ def test_a_signing_rule_is_stored_as_the_menu_reads_it_and_its_secret_kept(
     assert "signing_secret" not in _stored(db, target)
 
 
-def test_a_refresh_token_is_a_secret_like_the_others(client, db, admin, make_target) -> None:
+def test_a_refresh_token_is_a_secret_like_the_others(
+    client, db, admin, make_target, name_sign_in_hosts
+) -> None:
     target = make_target(ready=True)
+    # The record names the host first (tests/test_sign_in_hosts.py).
+    name_sign_in_hosts(target.project, "login.example.test")
     address = f"/api/targets/{target.id}/auth"
     body = {
         "kind": "header",

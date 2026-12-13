@@ -1288,6 +1288,7 @@ def _left_out(
         ),
         test_class=_CLASS.value,
         proof=exchanges.proof(page, f"the flow's end, without {place(link)}"),
+        check="business_flow.step_left_out",
     )
 
 
@@ -1325,6 +1326,7 @@ def _twice(
         test_class=_CLASS.value,
         proof=exchanges.proof(again, "sent a second time")
         + exchanges.compared(looked or first, "what it then showed"),
+        check="business_flow.step_taken_twice",
     )
 
 
@@ -1370,6 +1372,7 @@ def _value(
         test_class=_CLASS.value,
         proof=exchanges.proof(this.responses.get(index), f"'{name}' sent {took[0][0]}")
         + exchanges.compared(page, "the flow's end with it"),
+        check="business_flow.settled_value_changed",
     )
 
 
@@ -1409,4 +1412,5 @@ def _both(
         test_class=_CLASS.value,
         proof=exchanges.proof(one, "one of the two")
         + exchanges.compared(looked or two, "what it then showed"),
+        check="business_flow.step_raced",
     )

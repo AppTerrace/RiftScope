@@ -170,7 +170,7 @@ def test_a_run_reads_only_so_many_facts() -> None:
 
 
 def test_a_person_switches_proof_on_for_a_project_and_the_plan_says_what_it_reads(
-    client, make_user, login, make_project, make_target, db
+    client, make_user, login, make_project, make_target, db, permit
 ) -> None:
     lead = login(make_user(Role.LEAD))
     target = make_target(ready=True)
@@ -178,6 +178,7 @@ def test_a_person_switches_proof_on_for_a_project_and_the_plan_says_what_it_read
     assert project.allow_proof is False and project.filters_in_scope is False
     project.allow_destructive = True
     db.commit()
+    permit(project, "proof")  # the record allows it; the switch is still off
 
     before = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, target, destructive=True)
     assert not any("Proof of impact" in n for n in before.notes)

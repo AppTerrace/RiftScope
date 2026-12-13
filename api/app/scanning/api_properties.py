@@ -514,4 +514,5 @@ def _finding(
         test_class=_ACCESS.value,
         proof=exchanges.proof(sent, f"sent as '{owner.label}', one property changed")
         + exchanges.compared(after, "the object as its owner read it afterwards"),
+        check="api_access_control.unoffered_property_set",
     )

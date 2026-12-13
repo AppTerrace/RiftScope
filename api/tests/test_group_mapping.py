@@ -138,8 +138,8 @@ def test_the_role_follows_the_groups_at_each_sign_in(db, make_user, admin) -> No
     assert got.session_version == version + 1  # what they may do changed
     (raised,) = _entries(db, "user.role_change")
     assert raised.actor_id is None and raised.ip == "203.0.113.7"
+    assert raised.entity_id == str(user.id)  # by id: the address is not written
     assert raised.details == {
-        "email": "ana@example.test",
         "via": "group_mapping",
         "provider": "oidc",
         "from": "Tester",
@@ -177,7 +177,7 @@ def test_no_mapped_group_means_no_access(db, make_user, admin) -> None:
     assert _error_of(response) == "sso_no_group"
     assert "rs_session" not in response.headers.get("set-cookie", "")
     (refused,) = _entries(db, "auth.login_refused")
-    assert refused.details == {"email": user.email, "method": "sso", "reason": "sso_no_group"}
+    assert refused.details == {"method": "sso", "reason": "sso_no_group"}
     db.expire_all()
     assert db.get(User, user.id).role == Role.LEAD  # no default role either
 
@@ -232,7 +232,6 @@ def test_new_people_get_the_mapped_role_and_organization(db, admin, org, monkeyp
     assert viewer.role == Role.CLIENT_VIEWER and viewer.organization_id == org.id
     created = [e for e in _entries(db, "user.create") if e.entity_id == str(viewer.id)]
     assert created[0].details == {
-        "email": "v@client.test",
         "role": "ClientViewer",
         "via": "sso_auto_provision",
         "group": "acme",

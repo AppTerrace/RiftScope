@@ -1,0 +1,62 @@
+{
+  "id": "owasp_agentic_top10",
+  "version": "2026",
+  "kind": "weakness_list",
+  "standard": "OWASP Top 10 for Agentic Applications 2026",
+  "source": "https://genai.owasp.org/top-10-for-agentic-applications-2026/",
+  "retrieved": "2026-12-12",
+  "license": "CC BY-SA 4.0 (OWASP Gen AI Security Project)",
+  "note": "Per entry: its identifier and name as its own page is headed, and that page's address. The identifiers carry no year (ASI01 to ASI10); the edition is this file's version. No entry's page cites a CWE (each was read for one on the day above), so 'cwes' is empty throughout. No description or other text of the list is carried.",
+  "categories": {
+    "ASI01": {
+      "name": "Agent Goal Hijack",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi01-agent-goal-hijack/",
+      "cwes": []
+    },
+    "ASI02": {
+      "name": "Tool Misuse and Exploitation",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi02-tool-misuse-and-exploitation/",
+      "cwes": []
+    },
+    "ASI03": {
+      "name": "Identity and Privilege Abuse",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi03-identity-and-privilege-abuse/",
+      "cwes": []
+    },
+    "ASI04": {
+      "name": "Agentic Supply Chain Vulnerabilities",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi04-agentic-supply-chain-vulnerabilities/",
+      "cwes": []
+    },
+    "ASI05": {
+      "name": "Unexpected Code Execution (RCE)",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi05-unexpected-code-execution-rce/",
+      "cwes": []
+    },
+    "ASI06": {
+      "name": "Memory & Context Poisoning",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi06-memory-context-poisoning/",
+      "cwes": []
+    },
+    "ASI07": {
+      "name": "Insecure Inter-Agent Communication",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi07-insecure-inter-agent-communication/",
+      "cwes": []
+    },
+    "ASI08": {
+      "name": "Cascading Failures",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi08-cascading-failures/",
+      "cwes": []
+    },
+    "ASI09": {
+      "name": "Human-Agent Trust Exploitation",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi09-human-agent-trust-exploitation/",
+      "cwes": []
+    },
+    "ASI10": {
+      "name": "Rogue Agents",
+      "page": "https://genai.owasp.org/agentic-applications-2026/asi10-rogue-agents/",
+      "cwes": []
+    }
+  }
+}

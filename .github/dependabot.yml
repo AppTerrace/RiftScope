@@ -16,6 +16,10 @@ updates:
   - package-ecosystem: docker
     directories: [/api, /web, /deploy]
     schedule: {interval: weekly}
+  # The images the compose files name by tag and digest.
+  - package-ecosystem: docker-compose
+    directories: [/, /deploy]
+    schedule: {interval: weekly}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}

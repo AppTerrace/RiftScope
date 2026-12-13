@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import retests
 from app.models import (
+    AuditLog,
     Finding,
     FindingAttachment,
     FindingRetest,
@@ -31,6 +32,7 @@ from app.models import (
     Target,
     User,
 )
+from app.scanning import retest_approval
 from app.schemas import (
     FindingAttachmentOut,
     RetestOut,
@@ -119,8 +121,12 @@ def round_rows(
     ).all()
     states: dict[uuid.UUID, list[str]] = {}
     last: dict[uuid.UUID, Any] = {}
+    # Rounds with a finding the engine has still to retest.
+    engine_waits: set[uuid.UUID] = set()
     for item, scan in items:
         states.setdefault(item.round_id, []).append(retests.shown_state(item, scan))
+        if item.kind == retests.ENGINE and item.state == retests.WAITING:
+            engine_waits.add(item.round_id)
         if item.round_id not in last or item.updated_at > last[item.round_id]:
             last[item.round_id] = item.updated_at
     who = names(db, viewer, [r.started_by for r in rounds])
@@ -130,6 +136,16 @@ def round_rows(
         for rid, title, created in db.execute(
             select(Report.id, Report.title, Report.created_at).where(
                 Report.id.in_([r.report_id for r in rounds if r.report_id])
+            )
+        )
+    }
+    approved = {
+        entity
+        for (entity,) in db.execute(
+            select(AuditLog.entity_id).where(
+                AuditLog.entity_type == "retest_round",
+                AuditLog.entity_id.in_([str(r.id) for r in rounds if r.id in engine_waits]),
+                AuditLog.action == retest_approval.ROUND_APPROVE_ACTION,
             )
         )
     }
@@ -156,6 +172,9 @@ def round_rows(
                 total=len(mine),
                 over=over,
                 ended_at=last.get(r.id) if over else None,
+                # Its engine part sends nothing before a person approves it
+                # (app/scanning/retest_approval.py).
+                awaiting_approval=r.id in engine_waits and str(r.id) not in approved,
             )
         )
     return out
@@ -178,31 +197,44 @@ def round_out(db: Session, viewer: User | None, round_: RetestRound) -> RetestRo
     shown = {r.id: r for r in retests_out(db, viewer, records)}
     labels = target_labels(db, [finding.target_id for _i, finding, _s in rows])
     project = db.get(Project, round_.project_id)
+    items = [
+        RetestRoundItemOut(
+            finding_id=finding.id,
+            target_id=finding.target_id,
+            target_label=labels.get(finding.target_id, ""),
+            title=finding.shown_title,
+            severity=finding.severity,
+            cwe=finding.cwe,
+            endpoint=finding.endpoint,
+            param=finding.param,
+            kind=item.kind,
+            state=retests.shown_state(item, scan),
+            reason=item.reason,
+            status_before=item.status_before,
+            status_now=finding.status.value,
+            scan_id=item.scan_id,
+            scan_status=scan.status.value if scan is not None else "",
+            retest=shown.get(item.retest_id) if item.retest_id else None,
+            updated_at=item.updated_at,
+        )
+        for item, finding, scan in rows
+    ]
+    # The counts are taken from the items shown, not from the row read a
+    # moment earlier: an item the engine finished between the two reads would
+    # otherwise be "fixed" in the list and "running" in the counts.
+    states = [i.state for i in items]
+    over = retests.is_over(states)
+    summary = row.model_dump()
+    summary.update(
+        counts={s: states.count(s) for s in retests.STATES if s in states},
+        total=len(states),
+        over=over,
+        ended_at=max((i.updated_at for i in items if i.updated_at), default=None) if over else None,
+    )
     return RetestRoundOut(
-        **row.model_dump(),
+        **summary,
         project_name=project.name if project is not None else "",
-        items=[
-            RetestRoundItemOut(
-                finding_id=finding.id,
-                target_id=finding.target_id,
-                target_label=labels.get(finding.target_id, ""),
-                title=finding.shown_title,
-                severity=finding.severity,
-                cwe=finding.cwe,
-                endpoint=finding.endpoint,
-                param=finding.param,
-                kind=item.kind,
-                state=retests.shown_state(item, scan),
-                reason=item.reason,
-                status_before=item.status_before,
-                status_now=finding.status.value,
-                scan_id=item.scan_id,
-                scan_status=scan.status.value if scan is not None else "",
-                retest=shown.get(item.retest_id) if item.retest_id else None,
-                updated_at=item.updated_at,
-            )
-            for item, finding, scan in rows
-        ],
+        items=items,
     )
 
 

@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, UploadFile, status
 
+from app import upload_scan
 from app.enums import DocumentKind
 from app.models import Document, User
 
@@ -45,6 +46,7 @@ async def store_upload(upload: UploadFile, kind: DocumentKind, actor: User) -> D
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
     if len(data) > MAX_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "File exceeds 15 MB")
+    await upload_scan.check_bytes(data, what="document", actor=actor)
     return Document(
         kind=kind,
         filename=(upload.filename or "document")[:255],

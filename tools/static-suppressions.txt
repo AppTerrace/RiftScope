@@ -1,0 +1,15 @@
+# Where the application tells the linter that a line its injection rules flag
+# is safe, and why (tools/static_checks.py reads this; docs/adr/0023).
+#
+#   path  rule  how-often  the reason, which someone else can check
+#
+# A new suppression of one of these rules fails the gate until it has a line
+# here. The line is part of the change, so whoever reviews the change reads
+# the reason beside the code. Rules held: S102 S202 S301 S302 S307 S506 S602
+# S604 S605 S608 S701 (tools/static_checks.py, REGISTERED_RULES).
+
+api/app/evidence_rotation.py S608 3 Table and column names come from the models listed in EVIDENCE (the code's own constants) and are double-quoted; every value is a bound parameter.
+api/app/signoff.py S608 2 STATE_SQL is a constant of the module, written above the statements; the project and the ids are bound parameters.
+api/app/scanning/nuclei.py S202 1 ZipFile.extractall drops leading slashes and ".." parts of a member's name, names with control characters are refused first, and the destination is an empty directory.
+api/app/scanning/nuclei_screen.py S506 1 The loader is a subclass of yaml.SafeLoader (_Loader): it builds no Python objects.
+api/app/specs/parsers.py S506 1 The loader is a subclass of yaml.SafeLoader (_BoundedLoader): it builds no Python objects.

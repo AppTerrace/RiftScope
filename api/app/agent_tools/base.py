@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import contextvars
 import json
-import re
 import secrets
 import uuid
 from collections import Counter
@@ -41,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from app.ai import prompts
 from app.ai.redaction import credential_scrubber, redact, scrub_text
 from app.config import get_settings
 from app.entitlements import Feature
@@ -200,10 +200,6 @@ def request() -> Request:
 
 # ── Text from a target ──────────────────────────────────────────────────────
 
-# A fence a text carries of its own is broken up, whatever delimiter it names:
-# this call's cannot be guessed, but a reader should not have to tell them apart.
-_FENCE_LIKE = re.compile(r"<<<\s*(DATA|END)\b", re.IGNORECASE)
-
 
 def _clean(db: Session, text: str, project_id: uuid.UUID | None) -> str:
     run = current()
@@ -214,7 +210,7 @@ def _clean(db: Session, text: str, project_id: uuid.UUID | None) -> str:
     out, hits = scrub_text(result.text, run.scrubbers[project_id])
     if hits:
         run.masked["credential"] += hits
-    return _FENCE_LIKE.sub(lambda m: f"<<_{m.group(1)}", out)
+    return prompts.defuse(out)
 
 
 def _fence(label: str, body: str) -> str:

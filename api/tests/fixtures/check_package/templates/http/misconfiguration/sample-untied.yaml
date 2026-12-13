@@ -1,0 +1,13 @@
+id: sample-untied
+info:
+  name: Sample template no check describes
+  author: riftscope-tests
+  severity: info
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/status"
+    matchers:
+      - type: status
+        status:
+          - 200

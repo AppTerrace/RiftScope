@@ -287,7 +287,13 @@ def _component(f: dict, lang: str) -> dict:
 # writes it now (cookie "sid" lacks …) and as it used to (Set-Cookie sid: missing …).
 _COOKIE_NAME_RE = re.compile(r'^(?:cookie "([^"\n]+)" |Set-Cookie (\S+): missing)', re.M)
 _OWASP_CS = "https://cheatsheetseries.owasp.org/cheatsheets"
-_WSTG = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
+# The guide's pages of the version the methodology cites (v4.2,
+# app/methodology.py): "latest" is the edition in development, whose cases
+# are renumbered and renamed as it is written.
+_WSTG = "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing"
+# A case the guide gained after v4.2 has no page of that version. It is
+# linked where it stands today; that address may move.
+_WSTG_IN_DEVELOPMENT = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
 
 
 def _banner(f: dict, lang: str, stack: str) -> dict:
@@ -915,7 +921,7 @@ def _source_map(f: dict, lang: str, stack: str) -> dict:
             "nginx",
         ),
         references=[
-            f"{_WSTG}/01-Information_Gathering/05-Review_Web_Page_Content_for_Information_Leakage",
+            f"{_WSTG}/01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage",
             "https://cwe.mitre.org/data/definitions/540.html",
         ],
         verify=[
@@ -1552,7 +1558,7 @@ def _oauth_flow(f: dict, lang: str, stack: str) -> dict:
         short_key=f"mit.oauthflow.short_{kind}",
         references=[
             _OAUTH_BCP,
-            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+            f"{_WSTG_IN_DEVELOPMENT}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
         ],
         verify=[
             _step(
@@ -1570,7 +1576,7 @@ def _redirect_uri(f: dict, lang: str, stack: str) -> dict:
         lang,
         references=[
             _OAUTH_BCP,
-            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+            f"{_WSTG_IN_DEVELOPMENT}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
         ],
         verify=[
             _step(
@@ -1695,6 +1701,213 @@ def _storage(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_MESSAGING_PAGE = f"{_WSTG}/11-Client-side_Testing/11-Testing_Web_Messaging"
+_WEBSOCKETS_PAGE = f"{_WSTG}/11-Client-side_Testing/10-Testing_WebSockets"
+
+
+def _post_message(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "postmessage",
+        lang,
+        code=(
+            '// The receiver\'s origin, from configuration: never "*"\n'
+            'const PARTNER = "https://pay.example.com";\n'
+            "frame.contentWindow.postMessage(message, PARTNER);",
+            "javascript",
+        ),
+        references=[
+            _MESSAGING_PAGE,
+            "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage",
+            "https://cwe.mitre.org/data/definitions/201.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n 'postMessage('",
+                t(lang, "mit.postmessage.expect"),
+            )
+        ],
+    )
+
+
+def _message_listener(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "msglistener",
+        lang,
+        code=(
+            'const TRUSTED = new Set(["https://pay.example.com"]);\n'
+            'window.addEventListener("message", (event) => {\n'
+            "  if (!TRUSTED.has(event.origin)) return;  // the whole origin, not a part\n"
+            "  handle(event.data);\n"
+            "});",
+            "javascript",
+        ),
+        references=[
+            _MESSAGING_PAGE,
+            "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage",
+            "https://cwe.mitre.org/data/definitions/940.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n -A6 'message'",
+                t(lang, "mit.msglistener.expect"),
+            )
+        ],
+    )
+
+
+def _websocket_cleartext(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "wscleartext",
+        lang,
+        code=(
+            "// The page's own scheme decides: https gives wss\n"
+            'const scheme = location.protocol === "https:" ? "wss:" : "ws:";\n'
+            "const socket = new WebSocket(`${scheme}//${location.host}/live`);",
+            "javascript",
+        ),
+        references=[_WEBSOCKETS_PAGE, "https://cwe.mitre.org/data/definitions/319.html"],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n 'ws://'",
+                t(lang, "mit.wscleartext.expect"),
+            )
+        ],
+    )
+
+
+def _websocket_origin(f: dict, lang: str, stack: str) -> dict:
+    handshake = (
+        "curl -s -o /dev/null -w '%{http_code}\\n' --http1.1 --max-time 5 "
+        "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' "
+        "-H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "
+        f"-H 'Origin: https://attacker.example' {shlex.quote(_page(f))}"
+    )
+    return _advice(
+        "wsorigin",
+        lang,
+        code=(
+            "# nginx, in front of the socket: only the site's own pages may open it\n"
+            "map $http_origin $socket_origin_ok {\n"
+            "    default                     0;\n"
+            '    "https://shop.example.com"  1;\n'
+            "}\n"
+            "location /live {\n"
+            "    if ($socket_origin_ok = 0) { return 403; }\n"
+            "    proxy_pass http://app;\n"
+            "    proxy_http_version 1.1;\n"
+            "    proxy_set_header Upgrade $http_upgrade;\n"
+            '    proxy_set_header Connection "upgrade";\n'
+            "}",
+            "nginx",
+        ),
+        references=[
+            _WEBSOCKETS_PAGE,
+            "https://www.rfc-editor.org/rfc/rfc6455#section-10.2",
+            "https://cwe.mitre.org/data/definitions/1385.html",
+        ],
+        verify=[_step(handshake, t(lang, "mit.wsorigin.expect"))],
+    )
+
+
+def _old_version(f: dict, lang: str, stack: str) -> dict:
+    variant = "bypass" if "without the sign-in" in f["title"] else "served"
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "oldversion",
+        lang,
+        short_key=f"mit.oldversion.short.{variant}",
+        code=(
+            "# nginx: a version that is retired says so\n"
+            f"location ^~ {path} {{\n"
+            "    return 410;\n"
+            "}",
+            "nginx",
+        ),
+        references=[
+            "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/",
+            "https://cwe.mitre.org/data/definitions/288.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_page(f))}",
+                t(lang, f"mit.oldversion.expect.{variant}"),
+            )
+        ],
+    )
+
+
+def _short_password(f: dict, lang: str, stack: str) -> dict:
+    """A registration that took a password shorter than eight characters
+    (app/scanning/api_registration.py)."""
+    field = f.get("param") or "password"
+    sent = json.dumps({"<the other fields>": "...", field: "Ab1!cd2"})
+    return _advice(
+        "shortpassword",
+        lang,
+        code=(
+            "# On the server: at registration and at every change of password\n"
+            "MIN_LENGTH = 8  # 15 or more is recommended\n"
+            "if len(password) < MIN_LENGTH:\n"
+            '    raise ValueError("The password is too short.")\n'
+            "if password.lower() in COMMON_PASSWORDS:  # a list of common and breached ones\n"
+            '    raise ValueError("The password is too common.")',
+            "python",
+        ),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/07-Testing_for_Weak_Password_Policy",
+            f"{_OWASP_CS}/Authentication_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/521.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {shlex.quote(_page(f))} "
+                f"-H 'Content-Type: application/json' -d {shlex.quote(sent)}",
+                t(lang, "mit.shortpassword.expect"),
+            )
+        ],
+        field=field,
+    )
+
+
+def _fail_open(f: dict, lang: str, stack: str) -> dict:
+    """A signed-in page served for a malformed session
+    (app/scanning/session_malformed.py)."""
+    named = f.get("param") or ""
+    cookies = re.findall(r"the cookie ([^,\s]+)", named)
+    header = re.search(r"the header ([^,\s]+)", named)
+    if cookies:
+        sent = "Cookie: " + "; ".join(f"{c}=riftscope-not-a-session" for c in cookies)
+    elif header is not None:
+        sent = f"{header.group(1)}: riftscope-not-a-session"
+    else:
+        sent = "Authorization: Bearer riftscope.not-a.token"
+    return _advice(
+        "failopen",
+        lang,
+        code=(
+            "# Deny by default: a session that cannot be read is no session\n"
+            "def signed_in_user(request):\n"
+            "    try:\n"
+            '        claims = verify(request.cookies.get("session", ""))  # raises on anything wrong\n'
+            "    except Exception:\n"
+            "        return None  # never a default or a last-known account\n"
+            '    return load_user(claims["sub"])',
+            "python",
+        ),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema",
+            "https://owasp.org/Top10/2025/A10_2025-Mishandling_of_Exceptional_Conditions/",
+            "https://cwe.mitre.org/data/definitions/636.html",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), f"-H {shlex.quote(sent)} "),
+                t(lang, "mit.failopen.expect"),
+            )
+        ],
+    )
+
+
 def _dangling(f: dict, lang: str, stack: str) -> dict:
     host = f.get("param") or "the name"
     return _advice(
@@ -1719,6 +1932,33 @@ def _prompt(f: dict, lang: str, stack: str) -> dict:
         ],
         verify=[_step("", t(lang, "mit.prompt.expect"))],
     )
+
+
+def _ai(kind: str, cwe: int, *more: str) -> Callable[[dict, str, str], dict]:
+    """The advice for one kind of finding of the probes for an AI
+    application (app/scanning/ai_probes.py). What shows the fix is a scan
+    again: each probe is a fixed text of the engine's, and none is a command
+    a person would type."""
+
+    def playbook(f: dict, lang: str, stack: str) -> dict:
+        return _advice(
+            kind,
+            lang,
+            references=[*more, f"https://cwe.mitre.org/data/definitions/{cwe}.html"],
+            verify=[_step("", t(lang, f"mit.{kind}.expect"))],
+        )
+
+    return playbook
+
+
+_LLM_CS = f"{_OWASP_CS}/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html"
+_AGENT_CS = f"{_OWASP_CS}/AI_Agent_Security_Cheat_Sheet.html"
+_ai_stored = _ai("aistored", 1427, _LLM_CS)
+_ai_planted = _ai("aiplanted", 863, f"{_OWASP_CS}/Authorization_Cheat_Sheet.html")
+_ai_tool = _ai("aitool", 1427, _AGENT_CS)
+_ai_context = _ai("aicontext", 497, _LLM_CS)
+_ai_volume = _ai("aivolume", 770, f"{_OWASP_CS}/Denial_of_Service_Cheat_Sheet.html")
+_ai_markup = _ai("aimarkup", 79, f"{_OWASP_CS}/Cross_Site_Scripting_Prevention_Cheat_Sheet.html")
 
 
 def _upload_kept(f: dict, lang: str, stack: str) -> dict:
@@ -1767,6 +2007,28 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^The (cookie|hidden field|parameter) '.+' holds an? ", re.I), _serialized),
     (re.compile(r"^Cloud storage addresses named by", re.I), _storage),
     (re.compile(r"^Host name '.+' named by the site does not resolve", re.I), _dangling),
+    (
+        re.compile(r"^AI feature at .+ follows an instruction in a document stored", re.I),
+        _ai_stored,
+    ),
+    (re.compile(r"^AI feature at .+ gives one account what another account", re.I), _ai_planted),
+    (re.compile(r"^AI feature at .+ calls a tool named in a document", re.I), _ai_tool),
+    (re.compile(r"^AI feature at .+ repeats what reads as its own instruct", re.I), _ai_context),
+    (re.compile(r"^AI feature at .+ sets no limit on the length", re.I), _ai_volume),
+    (re.compile(r"^AI feature at .+ writes the model's answer into its page", re.I), _ai_markup),
+    (re.compile(r"^Web message is posted to any origin", re.I), _post_message),
+    (
+        re.compile(r"^Web message listener (does not check|checks) the sender's", re.I),
+        _message_listener,
+    ),
+    (re.compile(r"^Script names a cleartext WebSocket address", re.I), _websocket_cleartext),
+    (re.compile(r"^WebSocket handshake is taken from any origin", re.I), _websocket_origin),
+    (
+        re.compile(r"^(An older version of the API still answers|Older API version answers)", re.I),
+        _old_version,
+    ),
+    (re.compile(r"^Registration accepts a password of", re.I), _short_password),
+    (re.compile(r"^Signed-in page is served for a malformed session", re.I), _fail_open),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

@@ -2,7 +2,8 @@ name: riftscope
 
 services:
   db:
-    image: postgres:16-alpine
+    # By tag and by digest: the tag says which release, the digest which bytes.
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_USER: riftscope
       # No fallback: a password that is in this repository is no password.
@@ -31,13 +32,31 @@ services:
       - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
+      # One key per purpose (docs/guide/install.md, "Keys"). This one signs
+      # sessions; only the api holds it.
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      RS_SECRET_KEY_PREVIOUS: ${RS_SECRET_KEY_PREVIOUS:-}
+      # Encrypts the secrets stored in the database; the worker holds it too.
+      # After setting or changing it:
+      #   docker compose exec api python -m app.keys rotate
+      RS_DATA_KEY: ${RS_DATA_KEY:?set RS_DATA_KEY in .env (openssl rand -hex 32), then run - docker compose exec api python -m app.keys rotate}
+      RS_DATA_KEY_PREVIOUS: ${RS_DATA_KEY_PREVIOUS:-}
+      # Signs the tokens of the out-of-band check; the worker and the
+      # callback listener hold it too. Needed with RS_OAST_PUBLIC_URL.
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
+      # The database accounts of the worker and the callback listener. The
+      # api makes them when it starts (python -m app.dbroles ensure): each
+      # reaches what its process needs and no more.
+      RS_WORKER_DB_PASSWORD: ${RS_WORKER_DB_PASSWORD:?set RS_WORKER_DB_PASSWORD in .env (openssl rand -hex 24)}
+      RS_CALLBACK_DB_PASSWORD: ${RS_CALLBACK_DB_PASSWORD:-}
       # Production unless said otherwise: the development modes accept a short
       # secret key and, when asked, the vendor key whose private half is public.
       RS_ENV: ${RS_ENV:-production}
       # The vendor's public key, when the image has none built in
       # (api/vendor-keys). Unset, RiftScope runs as Community.
       RS_VENDOR_PUBLIC_KEY: ${RS_VENDOR_PUBLIC_KEY:-}
+      # The signature schemes vendor-signed files must carry (deploy/README.md).
+      RS_SIGNATURE_SCHEMES: ${RS_SIGNATURE_SCHEMES:-ed25519}
       RS_TRUST_DEV_VENDOR_KEY: ${RS_TRUST_DEV_VENDOR_KEY:-false}
       RS_UPDATE_SERVER_URL: ${RS_UPDATE_SERVER_URL:-}
       # On Coolify, SERVICE_URL_WEB resolves to the web service's public URL.
@@ -67,10 +86,36 @@ services:
       RS_SAML_DEFAULT_ROLE: ${RS_SAML_DEFAULT_ROLE:-Developer}
       # Every account with a password sets up a second factor before anything else.
       RS_REQUIRE_SECOND_FACTOR: ${RS_REQUIRE_SECOND_FACTOR:-false}
+      # The same for these roles only. .env.example sets Admin,Lead,Tester; an
+      # installation whose .env has no such line requires it of none.
+      RS_SECOND_FACTOR_ROLES: ${RS_SECOND_FACTOR_ROLES:-}
+      RS_STEP_UP_MINUTES: ${RS_STEP_UP_MINUTES:-10}
+      # A session ends this long after it began, and sooner when its holder
+      # has done nothing for the second figure (docs/guide/install.md, Sessions).
+      RS_SESSION_TTL_MINUTES: ${RS_SESSION_TTL_MINUTES:-480}
+      RS_SESSION_IDLE_MINUTES: ${RS_SESSION_IDLE_MINUTES:-60}
+      # A password someone else made for an account is refused when it was not
+      # used within this many hours.
+      RS_TEMPORARY_PASSWORD_HOURS: ${RS_TEMPORARY_PASSWORD_HOURS:-72}
+      # Failed sign-ins from one client address before it is held; 0 switches
+      # the limit off (deploy/README.md, Sign-in).
+      RS_SIGN_IN_CLIENT_FAILURES: ${RS_SIGN_IN_CLIENT_FAILURES:-30}
+      RS_SIGN_IN_CLIENT_WINDOW_MINUTES: ${RS_SIGN_IN_CLIENT_WINDOW_MINUTES:-15}
+      # What a chosen password is checked against beside the shipped list
+      # (docs/guide/install.md, Passwords). Nothing is fetched.
+      RS_PASSWORD_CONTEXT_WORDS: ${RS_PASSWORD_CONTEXT_WORDS:-}
+      RS_PASSWORD_LIST_DIR: ${RS_PASSWORD_LIST_DIR:-/data/offline/password-lists}
+      # A scanner for uploaded files, if you put one in this container
+      # (docs/guide/install.md, Scanning uploaded files). Empty: none.
+      RS_UPLOAD_SCAN_COMMAND: ${RS_UPLOAD_SCAN_COMMAND:-}
+      RS_UPLOAD_SCAN_TIMEOUT_SECONDS: ${RS_UPLOAD_SCAN_TIMEOUT_SECONDS:-60}
       # Turn off once SSO is live, so the only way in is the identity provider.
       RS_PASSWORD_LOGIN_ENABLED: ${RS_PASSWORD_LOGIN_ENABLED:-true}
       # Blank = follow RS_PUBLIC_URL: session cookies are Secure behind https.
       RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-}
+      # What you state about the disk under the database and the content
+      # volume; shown in the system check as stated, not checked.
+      RS_STORAGE_ENCRYPTED: ${RS_STORAGE_ENCRYPTED:-false}
       # Notifications: SMTP relay for email channels (blank host = email off),
       # and the two switches that relax the webhook / Jira SSRF guard.
       RS_SMTP_HOST: ${RS_SMTP_HOST:-}
@@ -118,6 +163,12 @@ services:
       RS_AI_READING_MODEL: ${RS_AI_READING_MODEL:-}
       RS_AI_READING_BASE_URL: ${RS_AI_READING_BASE_URL:-}
       RS_AI_READING_API_KEY: ${RS_AI_READING_API_KEY:-}
+      RS_AI_RUN_BASE_URL: ${RS_AI_RUN_BASE_URL:-}
+      RS_AI_RUN_API_KEY: ${RS_AI_RUN_API_KEY:-}
+      RS_AI_PLANNING_BASE_URL: ${RS_AI_PLANNING_BASE_URL:-}
+      RS_AI_PLANNING_API_KEY: ${RS_AI_PLANNING_API_KEY:-}
+      RS_AI_PROJECT_MONTHLY_TOKEN_CAP: ${RS_AI_PROJECT_MONTHLY_TOKEN_CAP:-0}
+      RS_AI_PROJECT_MONTHLY_COST_CAP: ${RS_AI_PROJECT_MONTHLY_COST_CAP:-0}
       RS_AI_MONTHLY_COST_CAP: ${RS_AI_MONTHLY_COST_CAP:-0}
       RS_AI_PROVIDER_FALLBACK: ${RS_AI_PROVIDER_FALLBACK:-true}
       RS_AI_SECOND_TRY: ${RS_AI_SECOND_TRY:-false}
@@ -143,6 +194,12 @@ services:
       # RS_RENDER_NO_SANDBOX=true still means "off".
       RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
+      # Nuclei and ZAP are told to use the scope proxy. "auto": they are also
+      # started in a network of their own, whose only way out is that proxy,
+      # where the host allows it (the same condition as the browser's
+      # sandbox: security_opt below) — Admin → System check says which.
+      # "required": never outside one. "off": as before.
+      RS_ENGINE_HOLD: ${RS_ENGINE_HOLD:-auto}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf, practice]
@@ -155,10 +212,13 @@ services:
   # The scanner: claims approved scans from the database and runs them, fires
   # due schedules, and runs the deep analysis of uploaded APKs (MobSF, jadx and
   # apktool, the AI review). Same image as the api, another command. It needs
-  # what the api has to do that work: the database, the secret key (it decrypts
-  # stored target credentials), the content volume, a way to the authorized
-  # targets (the default network) and to MobSF. See deploy/README.md, "Running
-  # scans in a separate worker".
+  # the database, the data key (it decrypts stored target credentials), the
+  # content volume, a way to the authorized targets (the default network) and
+  # to MobSF. It runs a browser on pages a target wrote, so it is given less
+  # than the api: no session key (it cannot sign anyone in), and a database
+  # account of its own that cannot change accounts, API tokens, the license
+  # or an authorization record. See deploy/README.md, "Running scans in a
+  # separate worker".
   worker:
     build: ./api
     command: ["python", "-m", "app.worker"]
@@ -178,14 +238,20 @@ services:
     security_opt:
       - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
-      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      # The worker's own account (app/dbroles.py); the api makes it.
+      RS_DATABASE_URL: postgresql+psycopg://riftscope_worker:${RS_WORKER_DB_PASSWORD:?set RS_WORKER_DB_PASSWORD in .env (openssl rand -hex 24)}@db:5432/riftscope
+      # No RS_SECRET_KEY here: the worker cannot sign a session.
+      RS_DATA_KEY: ${RS_DATA_KEY:?set RS_DATA_KEY in .env (openssl rand -hex 32)}
+      RS_DATA_KEY_PREVIOUS: ${RS_DATA_KEY_PREVIOUS:-}
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
       # Production unless said otherwise: the development modes accept a short
-      # secret key and, when asked, the vendor key whose private half is public.
+      # key and, when asked, the vendor key whose private half is public.
       RS_ENV: ${RS_ENV:-production}
       # The vendor's public key, when the image has none built in
       # (api/vendor-keys). Unset, RiftScope runs as Community.
       RS_VENDOR_PUBLIC_KEY: ${RS_VENDOR_PUBLIC_KEY:-}
+      # The signature schemes vendor-signed files must carry (deploy/README.md).
+      RS_SIGNATURE_SCHEMES: ${RS_SIGNATURE_SCHEMES:-ed25519}
       RS_TRUST_DEV_VENDOR_KEY: ${RS_TRUST_DEV_VENDOR_KEY:-false}
       RS_UPDATE_SERVER_URL: ${RS_UPDATE_SERVER_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}
@@ -217,6 +283,12 @@ services:
       RS_AI_READING_MODEL: ${RS_AI_READING_MODEL:-}
       RS_AI_READING_BASE_URL: ${RS_AI_READING_BASE_URL:-}
       RS_AI_READING_API_KEY: ${RS_AI_READING_API_KEY:-}
+      RS_AI_RUN_BASE_URL: ${RS_AI_RUN_BASE_URL:-}
+      RS_AI_RUN_API_KEY: ${RS_AI_RUN_API_KEY:-}
+      RS_AI_PLANNING_BASE_URL: ${RS_AI_PLANNING_BASE_URL:-}
+      RS_AI_PLANNING_API_KEY: ${RS_AI_PLANNING_API_KEY:-}
+      RS_AI_PROJECT_MONTHLY_TOKEN_CAP: ${RS_AI_PROJECT_MONTHLY_TOKEN_CAP:-0}
+      RS_AI_PROJECT_MONTHLY_COST_CAP: ${RS_AI_PROJECT_MONTHLY_COST_CAP:-0}
       RS_AI_MONTHLY_COST_CAP: ${RS_AI_MONTHLY_COST_CAP:-0}
       RS_AI_PROVIDER_FALLBACK: ${RS_AI_PROVIDER_FALLBACK:-true}
       RS_AI_SECOND_TRY: ${RS_AI_SECOND_TRY:-false}
@@ -239,6 +311,12 @@ services:
       # RS_RENDER_NO_SANDBOX=true still means "off".
       RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
+      # Nuclei and ZAP are told to use the scope proxy. "auto": they are also
+      # started in a network of their own, whose only way out is that proxy,
+      # where the host allows it (the same condition as the browser's
+      # sandbox: security_opt below) — Admin → System check says which.
+      # "required": never outside one. "off": as before.
+      RS_ENGINE_HOLD: ${RS_ENGINE_HOLD:-auto}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf, practice]
@@ -291,16 +369,21 @@ services:
   # with RS_OAST_PUBLIC_URL set to its address as the targets see it (e.g.
   # http://10.20.0.5:8787). It serves nothing: every request gets the same two
   # bytes, and only a request for a token this installation made is written
-  # down. It needs the database and the secret key (to recognise its tokens),
-  # and no way to the targets.
+  # down. It is given the least of all: the callback tokens' key and no other
+  # (it does not start if it finds the session key or the data key in its
+  # environment), and a database account that reaches the three callback
+  # tables and nothing else. Set RS_OAST_KEY and RS_CALLBACK_DB_PASSWORD in
+  # .env before starting it.
   callback:
     build: ./api
     command: ["python", "-m", "app.oast"]
     profiles: ["callback"]
     restart: unless-stopped
     environment:
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
-      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      # Not ":?": compose reads this service's lines even when its profile is
+      # off. The listener says what is missing when it starts.
+      RS_DATABASE_URL: postgresql+psycopg://riftscope_callback:${RS_CALLBACK_DB_PASSWORD:-}@db:5432/riftscope
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
       RS_ENV: ${RS_ENV:-production}
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
       RS_OAST_PORT: "8787"
@@ -337,7 +420,7 @@ services:
   mobsf:
     # A named release, not `latest`: what analyses the uploaded APKs is the
     # version that was tried, until this line (or RS_MOBSF_IMAGE) says another.
-    image: ${RS_MOBSF_IMAGE:-opensecurity/mobile-security-framework-mobsf:v4.6.6}
+    image: ${RS_MOBSF_IMAGE:-opensecurity/mobile-security-framework-mobsf:v4.6.6@sha256:1108d19cf0e1dd1350f049d94f39c64fa9c029f4b5f17ef1dc33b489a149371e}
     restart: unless-stopped
     environment:
       MOBSF_API_KEY: ${RS_MOBSF_API_KEY:?set RS_MOBSF_API_KEY in .env (openssl rand -hex 32)}

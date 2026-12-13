@@ -1,0 +1,1776 @@
+{
+ "id": "riftscope_crypto_names",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Algorithm names the engine reads, and the row of NIST IR 8547 each falls under (this product's own)",
+ "source": "docs/adr/0026-cryptographic-inventory.md",
+ "retrieved": "2026-12-12",
+ "written_for": {
+  "nist_ir_8547": "2026"
+ },
+ "note": "None of this is NIST's table. IR 8547 names families of algorithms (ECDSA, 'Elliptic Curve DH and MQV', ML-KEM); a scan reads names a protocol uses (a TLS group, a certificate's key and signature identifiers, a token's 'alg', an SSH method name). This table says which family each name is, name by name, so that the engine holds no list of algorithms. 'families' gives each family its row of the standard ('row': a key of 'quantum_vulnerable' or 'post_quantum' in the standard's file) or says why it has none. A name with one part is that family; a name with several is a combination of them (section 3.2.1 calls it hybrid key establishment, 3.2.2 dual signatures). A part's classical security strength is 'strength_bits' where a publication names it for the curve, and otherwise read from its size by 'strength.by_size'; a part with neither was not sized (an SSH name does not say how long the host's RSA key is). A name that is not here is reported as not recognised and is not judged. The names were read from the registries under 'read_from' on the day given; the names in Bahasa Indonesia are this product's.",
+ "read_from": {
+  "tls_groups": {
+   "title": "IANA, Transport Layer Security (TLS) Parameters: TLS Supported Groups (registry last updated 2026-11-05)",
+   "url": "https://www.iana.org/assignments/tls-parameters/tls-parameters-8.csv",
+   "sha256": "d35959b23d588f8b4daa038788f168227cc1e909500a8a4d8412b0f6aeffbc17",
+   "retrieved": "2026-12-12"
+  },
+  "ssh_kex": {
+   "title": "IANA, Secure Shell (SSH) Protocol Parameters: Key Exchange Method Names",
+   "url": "https://www.iana.org/assignments/ssh-parameters/ssh-parameters-16.csv",
+   "sha256": "982273d0dabf48d2492054005e8902f24181d9085edf6bf42e4eb4ca60516fc5",
+   "retrieved": "2026-12-12",
+   "beside": "The names ending @libssh.org and @openssh.com are those implementations' own, older names for a method of the registry."
+  },
+  "ssh_host_keys": {
+   "title": "IANA, Secure Shell (SSH) Protocol Parameters: Public Key Algorithm Names",
+   "url": "https://www.iana.org/assignments/ssh-parameters/ssh-parameters-19.csv",
+   "sha256": "15205ec51556885ecdf3dc01b8b3090549b922e8d493df371b67bdc852c60401",
+   "retrieved": "2026-12-12",
+   "beside": "The names beginning sk- and ending -cert-v01@openssh.com are OpenSSH's own (a key held by a security key; a certificate over the key)."
+  },
+  "jwt_algs": {
+   "title": "IANA, JSON Object Signing and Encryption (JOSE): JSON Web Signature and Encryption Algorithms",
+   "url": "https://www.iana.org/assignments/jose/web-signature-encryption-algorithms.csv",
+   "sha256": "db4dc2cc41c50c2e16209dfc463f1ebf3fef6b17b57e634bdd429b40913c5690",
+   "retrieved": "2026-12-12"
+  },
+  "post_quantum_identifiers": {
+   "title": "RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 9935 (ML-KEM) in X.509: the object identifiers under 2.16.840.1.101.3.4",
+   "url": "https://www.rfc-editor.org/rfc/rfc9881.txt",
+   "retrieved": "2026-12-12"
+  }
+ },
+ "strength": {
+  "by_size": {
+   "rsa": [
+    [
+     1024,
+     80
+    ],
+    [
+     2048,
+     112
+    ],
+    [
+     3072,
+     128
+    ],
+    [
+     7680,
+     192
+    ],
+    [
+     15360,
+     256
+    ]
+   ],
+   "finite_field": [
+    [
+     1024,
+     80
+    ],
+    [
+     2048,
+     112
+    ],
+    [
+     3072,
+     128
+    ],
+    [
+     7680,
+     192
+    ],
+    [
+     15360,
+     256
+    ]
+   ],
+   "elliptic_curve": [
+    [
+     160,
+     80
+    ],
+    [
+     224,
+     112
+    ],
+    [
+     256,
+     128
+    ],
+    [
+     384,
+     192
+    ],
+    [
+     512,
+     256
+    ]
+   ]
+  },
+  "by_size_source": {
+   "title": "NIST SP 800-57 Part 1 Rev. 5 (May 2020), Table 2: Comparable security strengths of symmetric block cipher and asymmetric-key algorithms",
+   "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf",
+   "sha256": "cc32391022c1382ac7c91490f6bcc8838e0f889925270da23ef4e800e2ecb7ad",
+   "retrieved": "2026-12-12",
+   "read_as": "Each pair is (the smallest size of the table's row, its security strength): k for RSA, L for finite-field cryptography, f for elliptic curves. The table's first row says '≤ 80'; it is carried as 80, and a size below it is read as weaker still. A size between two rows has the strength of the row below it."
+  },
+  "by_name_source": {
+   "title": "NIST SP 800-186 (February 2023), Table 1: Approximate Security Strength of the Recommended Curves",
+   "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-186.pdf",
+   "sha256": "53c7cf3340528aaa0a7bbeaef947f2099568192367d4341a7d4abceb55f78432",
+   "retrieved": "2026-12-12",
+   "read_as": "112: P-224; 128: P-256, Curve25519, Edwards25519; 192: P-384; 224: Curve448, Edwards448; 256: P-521. A curve the table does not name (secp256k1, the Brainpool curves) is sized by SP 800-57's f instead."
+  }
+ },
+ "families": {
+  "rsa_signature": {
+   "name": "RSA signature",
+   "name_id": "Tanda tangan RSA",
+   "row": "rsa_signature",
+   "sized": "rsa"
+  },
+  "ecdsa": {
+   "name": "ECDSA",
+   "name_id": "ECDSA",
+   "row": "ecdsa",
+   "sized": "elliptic_curve"
+  },
+  "eddsa": {
+   "name": "EdDSA",
+   "name_id": "EdDSA",
+   "row": "eddsa"
+  },
+  "ffdh": {
+   "name": "Finite-field Diffie-Hellman",
+   "name_id": "Diffie-Hellman medan hingga",
+   "row": "finite_field_dh_mqv",
+   "sized": "finite_field"
+  },
+  "ecdh": {
+   "name": "Elliptic-curve Diffie-Hellman",
+   "name_id": "Diffie-Hellman kurva eliptik",
+   "row": "elliptic_curve_dh_mqv",
+   "sized": "elliptic_curve"
+  },
+  "rsa_key_transport": {
+   "name": "RSA key transport",
+   "name_id": "Pengangkutan kunci RSA",
+   "row": "rsa_key_establishment",
+   "sized": "rsa"
+  },
+  "ml_kem": {
+   "name": "ML-KEM",
+   "name_id": "ML-KEM",
+   "row": "ml_kem"
+  },
+  "ml_dsa": {
+   "name": "ML-DSA",
+   "name_id": "ML-DSA",
+   "row": "ml_dsa"
+  },
+  "slh_dsa": {
+   "name": "SLH-DSA",
+   "name_id": "SLH-DSA",
+   "row": "slh_dsa"
+  },
+  "dsa": {
+   "name": "DSA",
+   "name_id": "DSA",
+   "row": null,
+   "why": "Table 2 lists ECDSA, EdDSA and RSA; DSA is not among them, so IR 8547 gives it no date. It rests on the same problem as finite-field Diffie-Hellman.",
+   "why_id": "Tabel 2 memuat ECDSA, EdDSA, dan RSA; DSA tidak termasuk, sehingga IR 8547 tidak memberinya tanggal. DSA bertumpu pada masalah yang sama dengan Diffie-Hellman medan hingga."
+  },
+  "sntrup761": {
+   "name": "Streamlined NTRU Prime (sntrup761)",
+   "name_id": "Streamlined NTRU Prime (sntrup761)",
+   "row": null,
+   "why": "Not a NIST standard: Table 5 lists ML-KEM only.",
+   "why_id": "Bukan standar NIST: Tabel 5 hanya memuat ML-KEM."
+  },
+  "kyber_draft": {
+   "name": "Kyber (a draft from before FIPS 203)",
+   "name_id": "Kyber (draf sebelum FIPS 203)",
+   "row": null,
+   "why": "A draft of Kyber from before FIPS 203, not ML-KEM as standardized: Table 5 lists ML-KEM only. IANA marks the group obsolete.",
+   "why_id": "Draf Kyber sebelum FIPS 203, bukan ML-KEM yang distandarkan: Tabel 5 hanya memuat ML-KEM. IANA menandai grup ini usang."
+  },
+  "mac": {
+   "name": "Message authentication code (a shared secret)",
+   "name_id": "Kode autentikasi pesan (rahasia bersama)",
+   "row": null,
+   "why": "Not public-key cryptography: Tables 2 to 5 do not apply. Section 4.1.3 is about symmetric cryptography.",
+   "why_id": "Bukan kriptografi kunci publik: Tabel 2 sampai 5 tidak berlaku. Bagian 4.1.3 membahas kriptografi simetris."
+  },
+  "pre_shared_key": {
+   "name": "Pre-shared key",
+   "name_id": "Kunci yang dibagikan sebelumnya",
+   "row": null,
+   "why": "Not public-key cryptography: Tables 2 to 5 do not apply.",
+   "why_id": "Bukan kriptografi kunci publik: Tabel 2 sampai 5 tidak berlaku."
+  },
+  "unsigned": {
+   "name": "No signature",
+   "name_id": "Tanpa tanda tangan",
+   "row": null,
+   "why": "The token names no signature algorithm: there is nothing to place in a table.",
+   "why_id": "Token tidak menyebut algoritma tanda tangan: tidak ada yang dapat ditempatkan dalam tabel."
+  }
+ },
+ "tls": {
+  "offers": {
+   "post_quantum": [
+    4588,
+    4587,
+    4589,
+    513,
+    514,
+    512
+   ],
+   "classical": [
+    29,
+    23,
+    24,
+    25,
+    30,
+    256,
+    257,
+    258
+   ],
+   "why": "Two handshake starts, each naming groups and carrying no key share (RFC 8446, section 4.2.8): first the groups with an ML-KEM part, the three hybrid groups of RFC 10024 before ML-KEM alone; then the classical groups a current client offers. The server names the one it would use."
+  },
+  "groups": [
+   {
+    "name": "secp224r1",
+    "code": 21,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 112
+     }
+    ]
+   },
+   {
+    "name": "secp256k1",
+    "code": 22,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 256
+     }
+    ]
+   },
+   {
+    "name": "secp256r1",
+    "code": 23,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "secp384r1",
+    "code": 24,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 192
+     }
+    ]
+   },
+   {
+    "name": "secp521r1",
+    "code": 25,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 256
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP256r1",
+    "code": 26,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 256
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP384r1",
+    "code": 27,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 384
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP512r1",
+    "code": 28,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 512
+     }
+    ]
+   },
+   {
+    "name": "x25519",
+    "code": 29,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "x448",
+    "code": 30,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 224
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP256r1tls13",
+    "code": 31,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 256
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP384r1tls13",
+    "code": 32,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 384
+     }
+    ]
+   },
+   {
+    "name": "brainpoolP512r1tls13",
+    "code": 33,
+    "parts": [
+     {
+      "family": "ecdh",
+      "bits": 512
+     }
+    ]
+   },
+   {
+    "name": "ffdhe2048",
+    "code": 256,
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 2048
+     }
+    ]
+   },
+   {
+    "name": "ffdhe3072",
+    "code": 257,
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 3072
+     }
+    ]
+   },
+   {
+    "name": "ffdhe4096",
+    "code": 258,
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 4096
+     }
+    ]
+   },
+   {
+    "name": "ffdhe6144",
+    "code": 259,
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 6144
+     }
+    ]
+   },
+   {
+    "name": "ffdhe8192",
+    "code": 260,
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 8192
+     }
+    ]
+   },
+   {
+    "name": "MLKEM512",
+    "code": 512,
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-512"
+     }
+    ]
+   },
+   {
+    "name": "MLKEM768",
+    "code": 513,
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     }
+    ]
+   },
+   {
+    "name": "MLKEM1024",
+    "code": 514,
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-1024"
+     }
+    ]
+   },
+   {
+    "name": "SecP256r1MLKEM768",
+    "code": 4587,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     },
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     }
+    ]
+   },
+   {
+    "name": "X25519MLKEM768",
+    "code": 4588,
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "SecP384r1MLKEM1024",
+    "code": 4589,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 192
+     },
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-1024"
+     }
+    ]
+   },
+   {
+    "name": "X25519Kyber768Draft00",
+    "code": 25497,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     },
+     {
+      "family": "kyber_draft"
+     }
+    ]
+   },
+   {
+    "name": "SecP256r1Kyber768Draft00",
+    "code": 25498,
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     },
+     {
+      "family": "kyber_draft"
+     }
+    ]
+   }
+  ],
+  "key_exchange_of_cipher_suite": {
+   "why": "A TLS 1.2 cipher suite, by OpenSSL's name for it, says the kind of key exchange and not the group. The first prefix that matches is the suite's; a suite that matches none exchanges its key by RSA key transport.",
+   "prefixes": [
+    {
+     "prefix": "ECDHE-PSK-",
+     "shown": "ECDHE with a pre-shared key",
+     "parts": [
+      {
+       "family": "ecdh"
+      }
+     ]
+    },
+    {
+     "prefix": "DHE-PSK-",
+     "shown": "DHE with a pre-shared key",
+     "parts": [
+      {
+       "family": "ffdh"
+      }
+     ]
+    },
+    {
+     "prefix": "RSA-PSK-",
+     "shown": "RSA with a pre-shared key",
+     "parts": [
+      {
+       "family": "rsa_key_transport"
+      }
+     ]
+    },
+    {
+     "prefix": "PSK-",
+     "shown": "pre-shared key",
+     "parts": [
+      {
+       "family": "pre_shared_key"
+      }
+     ]
+    },
+    {
+     "prefix": "ECDHE-",
+     "shown": "ECDHE",
+     "parts": [
+      {
+       "family": "ecdh"
+      }
+     ]
+    },
+    {
+     "prefix": "AECDH-",
+     "shown": "anonymous ECDH",
+     "parts": [
+      {
+       "family": "ecdh"
+      }
+     ]
+    },
+    {
+     "prefix": "ECDH-",
+     "shown": "static ECDH",
+     "parts": [
+      {
+       "family": "ecdh"
+      }
+     ]
+    },
+    {
+     "prefix": "DHE-",
+     "shown": "DHE",
+     "parts": [
+      {
+       "family": "ffdh"
+      }
+     ]
+    },
+    {
+     "prefix": "EDH-",
+     "shown": "DHE",
+     "parts": [
+      {
+       "family": "ffdh"
+      }
+     ]
+    },
+    {
+     "prefix": "ADH-",
+     "shown": "anonymous DH",
+     "parts": [
+      {
+       "family": "ffdh"
+      }
+     ]
+    },
+    {
+     "prefix": "DH-",
+     "shown": "static DH",
+     "parts": [
+      {
+       "family": "ffdh"
+      }
+     ]
+    }
+   ],
+   "otherwise": {
+    "shown": "RSA key transport",
+    "parts": [
+     {
+      "family": "rsa_key_transport"
+     }
+    ]
+   },
+   "not_read": [
+    "SRP-",
+    "GOST",
+    "KRB5-",
+    "TLS_"
+   ]
+  }
+ },
+ "public_keys": [
+  {
+   "name": "RSA",
+   "oid": "1.2.840.113549.1.1.1",
+   "parts": [
+    {
+     "family": "rsa_signature",
+     "sized": "rsa"
+    }
+   ]
+  },
+  {
+   "name": "RSASSA-PSS",
+   "oid": "1.2.840.113549.1.1.10",
+   "parts": [
+    {
+     "family": "rsa_signature",
+     "sized": "rsa"
+    }
+   ]
+  },
+  {
+   "name": "EC",
+   "oid": "1.2.840.10045.2.1",
+   "parts": [
+    {
+     "family": "ecdsa",
+     "sized": "elliptic_curve"
+    }
+   ]
+  },
+  {
+   "name": "DSA",
+   "oid": "1.2.840.10040.4.1",
+   "parts": [
+    {
+     "family": "dsa"
+    }
+   ]
+  },
+  {
+   "name": "Ed25519",
+   "oid": "1.3.101.112",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 128
+    }
+   ]
+  },
+  {
+   "name": "Ed448",
+   "oid": "1.3.101.113",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 224
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-44",
+   "oid": "2.16.840.1.101.3.4.3.17",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-44"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-65",
+   "oid": "2.16.840.1.101.3.4.3.18",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-65"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-87",
+   "oid": "2.16.840.1.101.3.4.3.19",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-87"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-128s",
+   "oid": "2.16.840.1.101.3.4.3.20",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-128s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-128f",
+   "oid": "2.16.840.1.101.3.4.3.21",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-128f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-192s",
+   "oid": "2.16.840.1.101.3.4.3.22",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-192s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-192f",
+   "oid": "2.16.840.1.101.3.4.3.23",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-192f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-256s",
+   "oid": "2.16.840.1.101.3.4.3.24",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-256s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-256f",
+   "oid": "2.16.840.1.101.3.4.3.25",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-256f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-128s",
+   "oid": "2.16.840.1.101.3.4.3.26",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-128s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-128f",
+   "oid": "2.16.840.1.101.3.4.3.27",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-128f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-192s",
+   "oid": "2.16.840.1.101.3.4.3.28",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-192s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-192f",
+   "oid": "2.16.840.1.101.3.4.3.29",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-192f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-256s",
+   "oid": "2.16.840.1.101.3.4.3.30",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-256s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-256f",
+   "oid": "2.16.840.1.101.3.4.3.31",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-256f"
+    }
+   ]
+  },
+  {
+   "name": "ML-KEM-512",
+   "oid": "2.16.840.1.101.3.4.4.1",
+   "parts": [
+    {
+     "family": "ml_kem",
+     "parameter_set": "ML-KEM-512"
+    }
+   ]
+  },
+  {
+   "name": "ML-KEM-768",
+   "oid": "2.16.840.1.101.3.4.4.2",
+   "parts": [
+    {
+     "family": "ml_kem",
+     "parameter_set": "ML-KEM-768"
+    }
+   ]
+  },
+  {
+   "name": "ML-KEM-1024",
+   "oid": "2.16.840.1.101.3.4.4.3",
+   "parts": [
+    {
+     "family": "ml_kem",
+     "parameter_set": "ML-KEM-1024"
+    }
+   ]
+  }
+ ],
+ "signature_algorithms": [
+  {
+   "name": "md2WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.2",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "md5WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.4",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "sha1WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.5",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "RSASSA-PSS",
+   "oid": "1.2.840.113549.1.1.10",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "sha256WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.11",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "sha384WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.12",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "sha512WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.13",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "sha224WithRSAEncryption",
+   "oid": "1.2.840.113549.1.1.14",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "ecdsa-with-SHA1",
+   "oid": "1.2.840.10045.4.1",
+   "parts": [
+    {
+     "family": "ecdsa"
+    }
+   ]
+  },
+  {
+   "name": "ecdsa-with-SHA224",
+   "oid": "1.2.840.10045.4.3.1",
+   "parts": [
+    {
+     "family": "ecdsa"
+    }
+   ]
+  },
+  {
+   "name": "ecdsa-with-SHA256",
+   "oid": "1.2.840.10045.4.3.2",
+   "parts": [
+    {
+     "family": "ecdsa"
+    }
+   ]
+  },
+  {
+   "name": "ecdsa-with-SHA384",
+   "oid": "1.2.840.10045.4.3.3",
+   "parts": [
+    {
+     "family": "ecdsa"
+    }
+   ]
+  },
+  {
+   "name": "ecdsa-with-SHA512",
+   "oid": "1.2.840.10045.4.3.4",
+   "parts": [
+    {
+     "family": "ecdsa"
+    }
+   ]
+  },
+  {
+   "name": "dsa-with-sha1",
+   "oid": "1.2.840.10040.4.3",
+   "parts": [
+    {
+     "family": "dsa"
+    }
+   ]
+  },
+  {
+   "name": "dsa-with-sha224",
+   "oid": "2.16.840.1.101.3.4.3.1",
+   "parts": [
+    {
+     "family": "dsa"
+    }
+   ]
+  },
+  {
+   "name": "dsa-with-sha256",
+   "oid": "2.16.840.1.101.3.4.3.2",
+   "parts": [
+    {
+     "family": "dsa"
+    }
+   ]
+  },
+  {
+   "name": "Ed25519",
+   "oid": "1.3.101.112",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 128
+    }
+   ]
+  },
+  {
+   "name": "Ed448",
+   "oid": "1.3.101.113",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 224
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-44",
+   "oid": "2.16.840.1.101.3.4.3.17",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-44"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-65",
+   "oid": "2.16.840.1.101.3.4.3.18",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-65"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-87",
+   "oid": "2.16.840.1.101.3.4.3.19",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-87"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-128s",
+   "oid": "2.16.840.1.101.3.4.3.20",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-128s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-128f",
+   "oid": "2.16.840.1.101.3.4.3.21",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-128f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-192s",
+   "oid": "2.16.840.1.101.3.4.3.22",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-192s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-192f",
+   "oid": "2.16.840.1.101.3.4.3.23",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-192f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-256s",
+   "oid": "2.16.840.1.101.3.4.3.24",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-256s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHA2-256f",
+   "oid": "2.16.840.1.101.3.4.3.25",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHA2-256f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-128s",
+   "oid": "2.16.840.1.101.3.4.3.26",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-128s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-128f",
+   "oid": "2.16.840.1.101.3.4.3.27",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-128f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-192s",
+   "oid": "2.16.840.1.101.3.4.3.28",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-192s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-192f",
+   "oid": "2.16.840.1.101.3.4.3.29",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-192f"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-256s",
+   "oid": "2.16.840.1.101.3.4.3.30",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-256s"
+    }
+   ]
+  },
+  {
+   "name": "SLH-DSA-SHAKE-256f",
+   "oid": "2.16.840.1.101.3.4.3.31",
+   "parts": [
+    {
+     "family": "slh_dsa",
+     "parameter_set": "SLH-DSA-SHAKE-256f"
+    }
+   ]
+  }
+ ],
+ "jwt_algs": [
+  {
+   "name": "HS256",
+   "parts": [
+    {
+     "family": "mac"
+    }
+   ]
+  },
+  {
+   "name": "HS384",
+   "parts": [
+    {
+     "family": "mac"
+    }
+   ]
+  },
+  {
+   "name": "HS512",
+   "parts": [
+    {
+     "family": "mac"
+    }
+   ]
+  },
+  {
+   "name": "RS256",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "RS384",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "RS512",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "PS256",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "PS384",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "PS512",
+   "parts": [
+    {
+     "family": "rsa_signature"
+    }
+   ]
+  },
+  {
+   "name": "ES256",
+   "parts": [
+    {
+     "family": "ecdsa",
+     "strength_bits": 128
+    }
+   ]
+  },
+  {
+   "name": "ES384",
+   "parts": [
+    {
+     "family": "ecdsa",
+     "strength_bits": 192
+    }
+   ]
+  },
+  {
+   "name": "ES512",
+   "parts": [
+    {
+     "family": "ecdsa",
+     "strength_bits": 256
+    }
+   ]
+  },
+  {
+   "name": "ES256K",
+   "parts": [
+    {
+     "family": "ecdsa",
+     "bits": 256
+    }
+   ]
+  },
+  {
+   "name": "EdDSA",
+   "parts": [
+    {
+     "family": "eddsa"
+    }
+   ]
+  },
+  {
+   "name": "Ed25519",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 128
+    }
+   ]
+  },
+  {
+   "name": "Ed448",
+   "parts": [
+    {
+     "family": "eddsa",
+     "strength_bits": 224
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-44",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-44"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-65",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-65"
+    }
+   ]
+  },
+  {
+   "name": "ML-DSA-87",
+   "parts": [
+    {
+     "family": "ml_dsa",
+     "parameter_set": "ML-DSA-87"
+    }
+   ]
+  },
+  {
+   "name": "none",
+   "parts": [
+    {
+     "family": "unsigned"
+    }
+   ]
+  }
+ ],
+ "ssh": {
+  "key_exchange": [
+   {
+    "name": "diffie-hellman-group1-sha1",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 1024
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group14-sha1",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 2048
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group14-sha256",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 2048
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group15-sha512",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 3072
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group16-sha512",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 4096
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group17-sha512",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 6144
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group18-sha512",
+    "parts": [
+     {
+      "family": "ffdh",
+      "bits": 8192
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group-exchange-sha1",
+    "parts": [
+     {
+      "family": "ffdh"
+     }
+    ]
+   },
+   {
+    "name": "diffie-hellman-group-exchange-sha256",
+    "parts": [
+     {
+      "family": "ffdh"
+     }
+    ]
+   },
+   {
+    "name": "ecdh-sha2-nistp256",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "ecdh-sha2-nistp384",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 192
+     }
+    ]
+   },
+   {
+    "name": "ecdh-sha2-nistp521",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 256
+     }
+    ]
+   },
+   {
+    "name": "curve25519-sha256",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "curve25519-sha256@libssh.org",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "curve448-sha512",
+    "parts": [
+     {
+      "family": "ecdh",
+      "strength_bits": 224
+     }
+    ]
+   },
+   {
+    "name": "rsa1024-sha1",
+    "parts": [
+     {
+      "family": "rsa_key_transport",
+      "bits": 1024
+     }
+    ]
+   },
+   {
+    "name": "rsa2048-sha256",
+    "parts": [
+     {
+      "family": "rsa_key_transport",
+      "bits": 2048
+     }
+    ]
+   },
+   {
+    "name": "sntrup761x25519-sha512",
+    "parts": [
+     {
+      "family": "sntrup761"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "sntrup761x25519-sha512@openssh.com",
+    "parts": [
+     {
+      "family": "sntrup761"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "mlkem768x25519-sha256",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "mlkem768nistp256-sha256",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "mlkem1024nistp384-sha384",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-1024"
+     },
+     {
+      "family": "ecdh",
+      "strength_bits": 192
+     }
+    ]
+   },
+   {
+    "name": "mlkem512-sha256",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-512"
+     }
+    ]
+   },
+   {
+    "name": "mlkem768-sha256",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-768"
+     }
+    ]
+   },
+   {
+    "name": "mlkem1024-sha384",
+    "parts": [
+     {
+      "family": "ml_kem",
+      "parameter_set": "ML-KEM-1024"
+     }
+    ]
+   }
+  ],
+  "host_keys": [
+   {
+    "name": "ssh-rsa",
+    "parts": [
+     {
+      "family": "rsa_signature"
+     }
+    ]
+   },
+   {
+    "name": "rsa-sha2-256",
+    "parts": [
+     {
+      "family": "rsa_signature"
+     }
+    ]
+   },
+   {
+    "name": "rsa-sha2-512",
+    "parts": [
+     {
+      "family": "rsa_signature"
+     }
+    ]
+   },
+   {
+    "name": "ssh-dss",
+    "parts": [
+     {
+      "family": "dsa"
+     }
+    ]
+   },
+   {
+    "name": "ecdsa-sha2-nistp256",
+    "parts": [
+     {
+      "family": "ecdsa",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "ecdsa-sha2-nistp384",
+    "parts": [
+     {
+      "family": "ecdsa",
+      "strength_bits": 192
+     }
+    ]
+   },
+   {
+    "name": "ecdsa-sha2-nistp521",
+    "parts": [
+     {
+      "family": "ecdsa",
+      "strength_bits": 256
+     }
+    ]
+   },
+   {
+    "name": "sk-ecdsa-sha2-nistp256@openssh.com",
+    "parts": [
+     {
+      "family": "ecdsa",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "ssh-ed25519",
+    "parts": [
+     {
+      "family": "eddsa",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "sk-ssh-ed25519@openssh.com",
+    "parts": [
+     {
+      "family": "eddsa",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "ssh-ed448",
+    "parts": [
+     {
+      "family": "eddsa",
+      "strength_bits": 224
+     }
+    ]
+   },
+   {
+    "name": "ssh-mldsa-44",
+    "parts": [
+     {
+      "family": "ml_dsa",
+      "parameter_set": "ML-DSA-44"
+     }
+    ]
+   },
+   {
+    "name": "ssh-mldsa-65",
+    "parts": [
+     {
+      "family": "ml_dsa",
+      "parameter_set": "ML-DSA-65"
+     }
+    ]
+   },
+   {
+    "name": "ssh-mldsa-87",
+    "parts": [
+     {
+      "family": "ml_dsa",
+      "parameter_set": "ML-DSA-87"
+     }
+    ]
+   },
+   {
+    "name": "ssh-mldsa44-ed25519",
+    "parts": [
+     {
+      "family": "ml_dsa",
+      "parameter_set": "ML-DSA-44"
+     },
+     {
+      "family": "eddsa",
+      "strength_bits": 128
+     }
+    ]
+   },
+   {
+    "name": "ssh-mldsa87-p384",
+    "parts": [
+     {
+      "family": "ml_dsa",
+      "parameter_set": "ML-DSA-87"
+     },
+     {
+      "family": "ecdsa",
+      "strength_bits": 192
+     }
+    ]
+   }
+  ],
+  "host_key_suffixes": [
+   "-cert-v01@openssh.com"
+  ],
+  "not_algorithms": [
+   "ext-info-s",
+   "ext-info-c",
+   "kex-strict-s-v00@openssh.com",
+   "kex-strict-c-v00@openssh.com"
+  ]
+ }
+}

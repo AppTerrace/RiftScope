@@ -1,0 +1,70 @@
+# What OWASP Benchmark 1.2 is known to have. The list is its own:
+# expectedresults-1.2.csv, one line a test case — its name, its category,
+# whether the weakness is really there, and its class. 2,740 cases: 1,415
+# that have their weakness and 1,325 made to look as if they had it.
+#
+# The table is the Benchmark's file, under the Benchmark's licence (GPL-2.0).
+# It is not kept here: it is read from the image the target file pins, which
+# carries it, and held to the digest below (tools/benchmark/targets.py,
+# case_table). The categories are what is written here.
+#
+# A case that has its weakness is a known weakness. A finding of a case's
+# class at a case that does not have it is a false report, by the table's own
+# word. The Benchmark scores a tool per category by both — its scorecard
+# pages say "True Positive Rate (TPR) = TP / ( TP + FN )", "False Positive
+# Rate (FPR) = FP / ( FP + TN )" and "Score = TPR - FPR" — and the scorecard
+# here gives the same three numbers.
+#
+# Four categories are left to a person. Each was asked for by hand in the
+# pinned image on 12 Dec 2026 and ``why`` says what the answer did and did not
+# hold. They are counted among the known weaknesses, and not among those in
+# reach of a scan.
+target: owasp-benchmark
+source: expectedresults-1.2.csv of OWASP Benchmark 1.2 (https://github.com/OWASP-Benchmark/BenchmarkJava)
+cases:
+  file: expectedresults-1.2.csv
+  in_image: /owasp/BenchmarkJava/expectedresults-1.2.csv
+  sha256: 1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1
+  categories:
+    cmdi:
+      title: Command injection
+      cwe: [CWE-78, CWE-77]
+    sqli:
+      title: SQL injection
+      cwe: [CWE-89]
+    xss:
+      title: Cross-site scripting
+      cwe: [CWE-79]
+    pathtraver:
+      title: Path traversal
+      cwe: [CWE-22, CWE-23, CWE-36, CWE-73]
+    ldapi:
+      title: LDAP injection
+      cwe: [CWE-90]
+    xpathi:
+      title: XPath injection
+      cwe: [CWE-643, CWE-91]
+    securecookie:
+      title: Cookie set without the Secure flag
+      cwe: [CWE-614]
+    crypto:
+      title: Weak encryption algorithm
+      cwe: [CWE-327]
+      reach: person
+      why: The answer says a value was encrypted and stored, and not with what; the algorithm is read in the source
+    hash:
+      title: Weak hash algorithm
+      cwe: [CWE-328]
+      reach: person
+      why: The answer names the Java call that hashed the value, and not the algorithm it was given; that is read in the source
+    weakrand:
+      title: Weak random number
+      cwe: [CWE-330]
+      reach: person
+      why: The answer names the Java call that made the number, in the suite's own sentence; a scan that went by it would be reading this suite, not finding a weak generator
+    trustbound:
+      title: Trust boundary violation
+      cwe: [CWE-501]
+      reach: person
+      why: The answer says a value was saved in the session; that it came from the request unchecked is read in the source
+weaknesses: []

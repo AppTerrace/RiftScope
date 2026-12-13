@@ -52,14 +52,22 @@ These hold in every phase of the build:
 
 ```bash
 cp .env.example .env
-# Set RS_SECRET_KEY, RS_DB_PASSWORD and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
+# Set RS_SECRET_KEY, RS_DATA_KEY, RS_DB_PASSWORD, RS_WORKER_DB_PASSWORD and
+# RS_MOBSF_API_KEY, each a value of its own, e.g.  openssl rand -hex 32
 docker compose up --build
 ```
 
-The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
-placeholder from `.env.example`: it signs every session and derives the key
-that encrypts stored target credentials. `docker compose` does not start
-without `RS_DB_PASSWORD`: there is no built-in database password. An install
+There is one key per purpose: `RS_SECRET_KEY` signs every session and is
+given to the API only, `RS_DATA_KEY` encrypts stored target credentials,
+evidence (proof, screenshots, attachments, documents, reports) and backups and
+is given to the API and the scanner, and the scanner connects to the database
+with an account of its own (`RS_WORKER_DB_PASSWORD`) that cannot change user
+accounts. The API refuses to start while a key is still the placeholder from
+`.env.example` or equals another key (`docs/guide/install.md`, *Keys*).
+Finding text stays searchable in the database and relies on an encrypted disk
+(`docs/guide/install.md`, *Encryption at rest*).
+`docker compose` does not start without `RS_DB_PASSWORD`: there is no
+built-in database password. An install
 whose database was created before this was required sets the password that
 database has (`riftscope`, if none was ever set) and is told at every start to
 change it — `deploy/README.md`, "Database password", says how.
@@ -68,7 +76,7 @@ change it — `deploy/README.md`, "Database password", says how.
 developer's own machine.
 
 - Web UI: http://localhost:8080
-- API docs: http://localhost:8080/api/docs
+- API docs: http://localhost:8080/api/docs (after signing in)
 
 `compose.yaml` starts five services: `db`, `api`, `web`, the scanner
 (`worker`: it runs the scans and the deep analysis of uploaded APKs, so
@@ -77,9 +85,18 @@ that only the api and the worker reach). The first start pulls the MobSF
 image, which is large; it is a named release (`RS_MOBSF_IMAGE` to use
 another), not `latest`.
 
-On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
-`RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
-in the `api` container logs (`docker compose logs api`).
+Create the first administrator (`RS_ADMIN_EMAIL`) once the stack is up. The
+password is generated, shown once on your terminal and written nowhere, the
+log included:
+
+```bash
+docker compose exec api python -m app.seed first-admin
+```
+
+With a usable `RS_ADMIN_PASSWORD` in `.env` the account is created at the
+first boot instead: remove the setting afterwards. Either way the first
+sign-in asks for a password of your own before anything else, as does every
+account an administrator gives a password to.
 
 ## Local development
 
@@ -90,7 +107,7 @@ cd api
 uv sync
 export RS_SECRET_KEY=dev RS_DATABASE_URL=postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
 uv run alembic upgrade head
-uv run python -m app.seed
+uv run python -m app.seed first-admin   # shows the administrator's password once
 uv run uvicorn app.main:app --reload
 ```
 
@@ -155,9 +172,12 @@ The `/gallery` page renders every token and component.
   cannot (the route answers with a session), and wrong guesses of the current
   password count towards the same lock as wrong sign-ins. Sign-ins, sign-outs
   and lockouts are in the audit log.
-- Sessions are signed, HTTP-only cookies with a per-user version so password
-  changes, role or organization changes, deactivation and signing out revoke
-  outstanding sessions (signing out ends the user's sessions on every device).
+- Sessions are signed, HTTP-only cookies, each with a record on the server
+  (`user_sessions`) and a per-user version: password changes, role or
+  organization changes and deactivation end all of an account's sessions;
+  signing out ends that browser's. A session ends after an hour without use
+  and eight hours at most, and is listed and ended under **Account menu →
+  Sessions** (`docs/guide/install.md`, *Sessions*).
   They are marked `Secure` when `RS_PUBLIC_URL` is https (`RS_COOKIE_SECURE`
   overrules that either way). A custom header guards against CSRF. Failed logins are counted atomically,
   and a locked account answers exactly like a wrong password.
@@ -618,7 +638,7 @@ approved scan, a schedule) is checked again when it starts.
   supplied only after ownership is verified; the login request goes through the
   same scope/window/address egress checks as every probe; logout links are
   skipped so a scan can't log itself out. Secrets are encrypted at rest
-  (`api/app/crypto.py`, a key derived from `RS_SECRET_KEY`), never returned by
+  (`api/app/crypto.py`, under the data key `RS_DATA_KEY`), never returned by
   the API, and scrubbed from saved evidence and request logs. A **Test login**
   button on the target page tries the credentials through the gate before a
   scan — the values on screen, saved or not (an unsaved edit is tried without
@@ -722,20 +742,43 @@ approved scan, a schedule) is checked again when it starts.
     ports that accept a connection, the services that should not be reachable
     from where the scanner sits (Telnet, rsh and FTP; databases, caches and
     queues; remote desktop and management; container and cluster control
-    ports) and the known-vulnerable versions a service announces, through the
-    same CVE feed as the web banner check.
+    ports), the services that ask for no login, a short list of UDP services
+    that answer, and the known-vulnerable versions a service announces,
+    through the same CVE feed as the web banner check.
   - **Network ranges and host discovery**: a target can be a range
     (`10.0.0.0/24`, IPv4, up to 1,024 addresses). Its scan finds the hosts in
     it, then lists the services of each. A range is verified by a signed
     authorization letter only, and nothing of a web scan (crawl, login,
-    engines, Focus, destructive) applies to it.
-  - **What it does to a port**: a TCP connection is opened, what the service
-    says first is read for a moment, and it is closed. Nothing is sent: no
-    probe, no login attempt. A service that speaks first (SSH, FTP, SMTP,
-    MySQL, VNC, Telnet) is named by its own words; a silent one by the port it
-    is on, and the finding says which. A host is "there" if it accepts or
-    refuses a connection on one of six ports; one that drops everything is
-    not found, and ICMP is not used.
+    engines, Focus) applies to it.
+  - **What it does to a port**: a TCP connection is opened and what the
+    service says first is read. A service that speaks first (SSH, FTP, SMTP,
+    MySQL, VNC, Telnet) is named by its own words. One that says nothing is
+    sent a short greeting, at most three per port
+    (`api/app/scanning/netprobe.py`: an HTTP request line, a Redis `PING`, a
+    PostgreSQL TLS question and the like), and is named by its answer; one
+    that answers none, or answers only in plain HTTP on a port that usually
+    carries one service in particular, is named by the port it is on, and the
+    finding says which. Nine UDP
+    services (DNS, RPC portmapper, NTP, NetBIOS name service, SNMP, IPMI,
+    SSDP, mDNS, memcached) are sent one query each. No greeting or query
+    carries a credential or writes anything. A host is "there" if it accepts
+    or refuses a connection on one of six ports, answers a query on UDP 53,
+    123 or 161, or answers an ICMP echo; the echo is sent only where the
+    scanner's host lets the process open an ICMP socket, and the run says so
+    where it may not. ARP is not used.
+  - **Default credentials at network services**: only in a scan that carries
+    both keys of the destructive authorization as well (for a network range,
+    asked through the API: the range's scan form does not offer it). A short
+    fixed list (`api/app/scanning/netcreds.py`) is tried at FTP, Telnet,
+    Redis, PostgreSQL and the SNMP community string: at most three sign-ins
+    per service, and after one is accepted one more with a password made up on
+    the spot (a service that takes any password is not reported as having a
+    default one); at most two wrong passwords per account; it stops at the
+    first one accepted and as soon as a service says it counts attempts. A
+    finding names the account and masks the password. SSH, MySQL, SMB and
+    remote desktop are not tried, passwords are not cracked offline, and a
+    network service is not exploited beyond that one sign-in: the report says
+    these are for a person to test.
   - **Authorization**: two keys, like destructive testing. The project must
     carry **Allow port scans** (its Rules of Engagement authorize scanning the
     hosts' ports), and the scan must ask. Internal addresses also need
@@ -813,6 +856,34 @@ approved scan, a schedule) is checked again when it starts.
     analysis's catalogue, masked); and source maps the target hands out. At
     most 12 script files (up to 4 MB each) and 3 source maps are fetched per
     run, whatever the number of pages.
+  - **Web messaging and WebSockets** (read with the JavaScript files;
+    `scanning/web_messaging.py`, `scanning/websockets.py`): the page's
+    inline scripts and the target's own script files are read, never run,
+    for a `postMessage` call whose target origin is `"*"` (CWE-201, a lead,
+    rated higher where what it posts names a credential) and a `message`
+    listener on the window that reads the message without checking where it
+    came from, or checks a part of the origin's text (`indexOf`,
+    `includes`, `startsWith`…; CWE-940); and for the socket addresses they
+    name, where a `ws://` address in a page served over HTTPS is a lead
+    (CWE-319). The API exposure check then sends up to three sockets on the
+    host under test their opening handshake (one GET with
+    `Upgrade: websocket`): as the site's own page, with the origin of a site
+    that does not exist and, on a scan that signs in, without the session.
+    Taken from another origin, the socket does not check where it is opened
+    from (CWE-1385). No frame is sent or read: what goes on inside a socket,
+    and a handler a reading of the text cannot follow, are a person's.
+  - **Older versions of an API** (`api_exposure`; `scanning/api_versions.py`):
+    up to four versioned addresses the run already knows (functions of the
+    target's description, pages that answered in JSON) are asked one
+    version down and at version 1, by GET, on the host under test — after a
+    made-up version, so that a target that does not read the version in the
+    path is left alone. An older version that answers a request with no
+    session that the current version refuses is a finding (CWE-288; on an
+    API, API9:2023); one that answers on the current one's terms is
+    reported as a fact for the inventory. Only an answer in JSON with
+    something in it counts. Other hosts of the API, a version chosen by a
+    header, and whether an older version runs unpatched code are a
+    person's.
   - **Forwarded host** (`host_header`, Active and up): one GET with
     `X-Forwarded-Host` and its relatives naming a host of ours, to an address
     of its own so a cache cannot serve the answer to a visitor; reported when
@@ -1533,7 +1604,12 @@ approved scan, a schedule) is checked again when it starts.
     a new session (CWE-384); whether the session is still accepted after the
     target's own logout link, or the logout address its settings name
     (CWE-613); for a login with a one-time code on a step of its own,
-    whether the signed-in page answers before the code (CWE-304). Tokens are
+    whether the signed-in page answers before the code (CWE-304); whether
+    the logged-in check of one account, asked with every credential of its
+    session replaced by nothing, a made-up value and 8,192 characters, still
+    serves the signed-in page where no session is refused — a server that
+    fails open (CWE-636, OWASP Top 10:2025 A10;
+    `scanning/session_malformed.py`). Tokens are
     read offline: no signature, a signing secret from a short public list,
     no expiry. What cannot be told — no logged-in check, a check a visitor
     without a session passes, no logout address — is said, not guessed.
@@ -2358,15 +2434,23 @@ approved scan, a schedule) is checked again when it starts.
     a property the registration does not state — what the first account
     shows of itself that says what it may do, failing that `admin` and
     `role`. An account that shows the property as it was sent was given it.
-    *What it leaves*: UP TO THREE ACCOUNTS STAY ON THE TARGET, one of them
-    an administrator if the property is taken. The run names each, and the
-    finding names the one to remove.
+    Between the two, one registration is sent with a made-up password of
+    seven characters, one of each kind (WSTG-ATHN-07, CWE-521): taken, and
+    signed in with, it is a finding.
+    *What it leaves*: UP TO FOUR ACCOUNTS STAY ON THE TARGET, one of them
+    an administrator if the property is taken, and one with a password of
+    seven characters if that is taken. The run names each, and the finding
+    names the one to remove.
   - **Not built**: wrong passwords for more than one account, or more than
     ten; a limit counted per address rather than per account is not told
     apart from none; conditions at the sign-in, which is what would show a
     sign-in without a password — left to a person on purpose; registration
     functions that are not in the catalog (an application with no API
-    description), and properties beyond the two tried.
+    description), and properties beyond the two tried. Of a password
+    policy, only the shortest length is asked: a common or breached
+    password, the account's own name, reuse and ageing are left to a person,
+    since an account with a password anyone can guess would stay on the
+    target.
 
 - **Confidence before a release** *(done)*: what a customer is shown is what
   is established, the benchmark says how sure that is, and three things that

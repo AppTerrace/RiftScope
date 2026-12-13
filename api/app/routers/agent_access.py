@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
-from app import agent_access, agent_tools, api_tokens, entitlements
+from app import agent_access, agent_tools, api_tokens, entitlements, sessions
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
@@ -117,7 +117,7 @@ def agent_caller(request: Request) -> agent_access.Caller:
     back before the protocol is spoken."""
     raw = api_tokens.bearer_token(request)
     settings = get_settings()
-    if raw is None or settings.session_cookie in request.cookies:
+    if raw is None or sessions.has_session_cookie(request):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Agent access takes a personal API token and nothing else: Authorization: Bearer rs_…",

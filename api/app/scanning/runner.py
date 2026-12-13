@@ -40,16 +40,26 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit
 
-from sqlalchemy import ColumnElement, and_, delete, or_, select
+from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import audit, suppressions, target_identities, triage
+from app import (
+    audit,
+    crypto_inventory,
+    evidence_integrity,
+    exploitation,
+    mappings,
+    signoff,
+    suppressions,
+    target_identities,
+    triage,
+)
 from app import flows as target_flows
 from app.ai import composer as ai_composer
 from app.ai import director as ai_director
@@ -88,6 +98,7 @@ from app.models import (
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
+    ai_probes,
     api_attacks,
     api_object_validation,
     api_objects,
@@ -114,6 +125,7 @@ from app.scanning import (
     function_writes,
     graphql_mutations,
     header_rules,
+    impact,
     input_tests,
     killswitch,
     ledger,
@@ -122,6 +134,7 @@ from app.scanning import (
     nuclei,
     place_probes,
     places,
+    profiles,
     prototype_pollution,
     ranking,
     render,
@@ -149,7 +162,13 @@ from app.scanning.crawl import (
 )
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
-from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
+from app.scanning.normalize import (
+    NormalizedFinding,
+    RawFinding,
+    cvss_score,
+    normalize,
+    storable,
+)
 from app.scanning.policy import EgressContext, normalize_host, scope_ports
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.stages import RunStages
@@ -494,6 +513,23 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
+    # What the project's authorization record adds to its own fields: the
+    # hosts nothing is sent to and the hours of the day (app/authorization.py).
+    record = getattr(project, "authorization", None)
+    daily = record.daily_hours if record is not None else None
+    terms: dict[str, Any] = {
+        "out_of_scope": tuple(record.out_of_scope or ()) if record is not None else (),
+        "daily_hours": (
+            (str(daily["from"]), str(daily["to"]), tuple(daily.get("days") or range(1, 8)))
+            if daily
+            else None
+        ),
+        "timezone": record.timezone if record is not None else "UTC",
+        "sign_in_permitted": (
+            frozenset(record.sign_in_hosts or ()) if record is not None else None
+        ),
+        "practice": bool(getattr(project, "is_sample", False)),
+    }
     if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
         # The range's addresses are in scope, as addresses; no name is, and no
         # port until a sweep names the ones the plan lists.
@@ -505,6 +541,10 @@ def build_context(
             window_end=project.window_end,
             allow_private_ips=project.allow_private_ips,
             allow_metadata_ip=project.allow_metadata_ip,
+            # For the default credentials at the range's services, and for
+            # nothing else: a range has no application to attack.
+            allow_destructive=allow_destructive,
+            **terms,
         )
     return EgressContext(
         # The policy compares names without a trailing dot, on both sides.
@@ -515,6 +555,7 @@ def build_context(
         allow_private_ips=project.allow_private_ips,
         allow_metadata_ip=project.allow_metadata_ip,
         allow_destructive=allow_destructive,
+        **terms,
     )
 
 
@@ -534,6 +575,25 @@ def _build_auth_session(target: Target) -> AuthSession | None:
 
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
     return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
+
+
+def _kept(rf: RawFinding, floor: Severity, cvss_floor: float | None) -> bool:
+    """Whether the scan's profile keeps a finding. The plan's floor is a CVSS
+    base score (app/scanning/profiles.py): a finding is held to the score of
+    the vector its check filed, and one that carries no vector to its label.
+    A plan made before the floor was a score has none, and is read by label
+    as it was approved."""
+    if cvss_floor is None:
+        return _meets_floor(rf.severity, floor)
+    score = cvss_score((rf.cvss_vector or "").strip())
+    return profiles.keeps(cvss_floor, score or 0.0, score is not None, rf.severity)
+
+
+def _cvss_floor(scan: Scan) -> float | None:
+    value = (scan.plan or {}).get("cvss_floor")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 _CONFIDENCE_RANK = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
@@ -733,6 +793,7 @@ def _run_engines(
     not the price of an engine that could not start."""
     import inspect
 
+    from app.scanning import delivered_checks, engine_contract
     from app.scanning.engines import EngineResult, coverage_gap
     from app.scanning.transport import path_is_excluded
 
@@ -766,7 +827,12 @@ def _run_engines(
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
-        engine = ENGINES[ScanEngine(tc.value)]
+        engine = ENGINES[tc.value]
+        # The check entries a package delivered for the templates this run was
+        # handed, as they stand when the engine starts (None: none do).
+        described = (
+            delivered_checks.for_run(nuclei_templates_dir) if tc == TestClass.NUCLEI else None
+        )
         live: dict = {"phase": tc.value, "started_at": datetime.now(UTC).isoformat()}
         if stages is not None:
             stages.begin(tc.value, stage.ENGINE)
@@ -844,6 +910,9 @@ def _run_engines(
                 result = EngineResult(
                     engine.engine, False, [], f"{tc.value} is not installed on this host"
                 )
+            # What an adapter hands back is held to the adapter contract
+            # before any of it is used (app/scanning/engine_contract.py).
+            result = engine_contract.accepted(tc.value, result)
         except ScanHalted:
             raise
         except Exception as e:  # one broken engine must not sink the rest of the run
@@ -874,6 +943,9 @@ def _run_engines(
             # the engine speaking.
             "cut_short": any(m in result.detail for m in _ENGINE_CUT_SHORT),
         }
+        if result.confined:
+            # Started in a network whose only way out was the scope proxy.
+            entry["confined"] = True
         report[tc.value] = entry
         if crashed:
             entry["failed"] = True
@@ -935,7 +1007,17 @@ def _run_engines(
         entry["detail"] = "; ".join(part for part in (result.detail, *notes) if part)
         for rf in result.findings:
             rf.test_class = tc.value
-        raw.extend(result.findings)
+        if described is not None:
+            # A result of a template a delivered check describes is filed
+            # under that check (app/scanning/delivered_checks.py).
+            delivered_checks.name(result.findings, described)
+        if engine_contract.stored_name(tc.value) is None:
+            # An adapter whose name the database cannot store findings under
+            # (a sample, registered in a test): its findings are handed to
+            # ``results`` and not to what is stored.
+            entry["not_stored"] = len(result.findings)
+        else:
+            raw.extend(result.findings)
         if stages is not None:
             stages.end(
                 tc.value,
@@ -946,15 +1028,38 @@ def _run_engines(
     return raw, report
 
 
+def _not_carried(client: ScopedHttpClient, label: str) -> str:
+    """Why what files its requests under ``label`` is not run by this plan:
+    its impact class is not one the approved plan carries ("" where it is).
+    The client would refuse each of its requests; this says it once."""
+    own = client.declares(label).impact
+    if client.carries is None or own in client.carries:
+        return ""
+    return f"not run — its impact class ({own.value}) is not one the approved plan carries"
+
+
 class RequestLog:
     """Turns each request the scan's client makes into a ScanRequest row, tagged
     with the check that sent it, and hands it to ``write`` as it happens."""
 
     def __init__(self, scan_id: uuid.UUID, write: Callable[[ScanRequest], None]) -> None:
         self.scan_id = scan_id
-        self.check = ""
+        # Told each new name the requests are filed under: the run's client,
+        # which holds what is sending to what it declared (impact.py).
+        self.follow: Callable[[str], None] | None = None
+        self._check = ""
         self.seq = 0
         self._write = write
+
+    @property
+    def check(self) -> str:
+        return self._check
+
+    @check.setter
+    def check(self, label: str) -> None:
+        self._check = label
+        if self.follow is not None:
+            self.follow(label)
 
     def __call__(self, rec: RequestRecord) -> None:
         self.seq += 1
@@ -1451,6 +1556,26 @@ SILENT_STAGES_END_THE_RUN = 3
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
+def focus_paths(plan: Mapping[str, Any], sessions: Iterable[Any] = ()) -> tuple[str, ...]:
+    """The paths a scan's client is held to: those of the approved functions
+    of a Focus scan that stays on them (``focus_only`` in its plan), as their
+    specification writes them. Empty for every other scan.
+
+    With them, the signed-in page each of the run's accounts is checked by
+    (``sessions``: their ``logged_in_url``, where it is on the target): a
+    person named it in the target's sign-in settings, and the checks of a
+    session read it to tell whether the session still stands."""
+    scoped = plan.get("scoped_endpoints") or []
+    if not plan.get("focus_only") or not scoped:
+        return ()
+    paths = [str(ep.get("path") or "") if isinstance(ep, dict) else str(ep) for ep in scoped]
+    for session in sessions:
+        checked = getattr(getattr(session, "spec", None), "logged_in_url", "") or ""
+        if checked:
+            paths.append(urlsplit(checked).path or "/")
+    return tuple(dict.fromkeys(p for p in paths if p.startswith("/")))
+
+
 def engine_urls(base_url: str, scoped: list, excluded_paths: tuple[str, ...] = ()) -> list[str]:
     """The addresses of a scan's scoped endpoints, for an external engine. A
     path with a placeholder (``/users/{id}``) is taken up to it: an engine
@@ -1718,6 +1843,12 @@ def _run_scan(
             and not retest_of
             and any(destructive.uses_the_sign_in(d) for d in _destructive_classes(scan))
         )
+        or (
+            # …or the probes for an AI application, one of which asks the
+            # feature as a second account for what the scan's own stored
+            # (scanning/ai_probes.py).
+            allow_destructive and bool(scan.plan.get("ai_application"))
+        )
     )
     if auth_session is not None and asks_as_accounts:
         held, unusable_accounts = target_identities.sessions(db, target)
@@ -1744,6 +1875,11 @@ def _run_scan(
         # A port scan: the ports the plan lists, and for a range target the
         # range as the target has it (which is also what the policy allows).
         ports=tuple(int(p) for p in scan.plan.get("ports") or ()),
+        # What the plan says of a port scan beyond the connection attempts.
+        udp_ports=tuple(int(p) for p in scan.plan.get("udp_ports") or ()),
+        service_probes=bool(scan.plan.get("service_probes")),
+        icmp_discovery=bool(scan.plan.get("icmp_discovery")),
+        network_logins=bool(scan.plan.get("network_logins")),
         network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
         # Addresses of the callback listener to hand the target, when the plan
         # has the out-of-band check and a callback address is (still) set.
@@ -1776,7 +1912,13 @@ def _run_scan(
         input_tests=dict(scan.plan.get("input_tests") or {}),
         # How far the site is crawled as each account by the checks that ask
         # as one: the plan's own crawl caps.
-        account_pages=int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages)),
+        # (A Focus scan that stays on its functions follows no links: the
+        # account check asks the functions' objects and crawls nothing.)
+        account_pages=(
+            0
+            if focus_paths(scan.plan)
+            else int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages))
+        ),
         account_depth=int(scan.plan.get("crawl_max_depth", scan_settings.DEFAULTS.crawl_max_depth)),
     )
     nuclei_templates_dir: str | None = None
@@ -1821,10 +1963,23 @@ def _run_scan(
         stage_was = request_log.check
         request_log.check = engine
         try:
+            # Counted under the engine's class in this plan: the proxy sees
+            # a request's method on plain HTTP only, so the class is the
+            # engine's, not one read off each request.
+            sent_as = impact.in_plan(engine, keys=allow_destructive, **impact.facts_of(scan.plan))
             for a in asked:
                 on_request(
-                    RequestRecord(client.masked(a.url), a.method, a.allowed, None, list(a.reasons))
+                    RequestRecord(
+                        client.masked(a.url),
+                        a.method,
+                        a.allowed,
+                        None,
+                        list(a.reasons),
+                        impact=sent_as.value,
+                    )
                 )
+                if a.allowed:
+                    client.count_sent(engine, sent_as)
         finally:
             request_log.check = stage_was
 
@@ -1832,7 +1987,7 @@ def _run_scan(
         ctx,
         # The target's clock, shared with whatever else this process sends
         # there meanwhile (a retest): together they keep to one rate.
-        rate_limiter=target_limiter(target.id, rate),
+        rate_limiter=target_limiter(target.id, rate, ceiling=tsettings.max_rate_per_second),
         halt_check=halted_now,
         on_record=on_request,
         auth=auth_session,
@@ -1845,9 +2000,31 @@ def _run_scan(
         # One connection carries the run's requests one after another, rather
         # than each opening (and, over HTTPS, negotiating) its own.
         keep_connections=True,
+        # A Focus scan that stays on its functions is held to their paths by
+        # the client too, whatever a check asks for.
+        only_paths=focus_paths(
+            scan.plan, [s for s in (auth_session, *(their for *_, their in further)) if s]
+        ),
         **tsettings.client_options(),
     )
     cleanup.callback(client.close)
+    # What the approved plan carries, and nothing above it: every request is
+    # held to the impact class of whatever sends it (app/scanning/impact.py).
+    client.carries = impact.of_plan(scan.plan, keys=allow_destructive)
+    plan_facts = impact.facts_of(scan.plan)
+    client.declares = lambda label: impact.declared_in(label, **plan_facts)
+    request_log.follow = client.now_sending
+    client.now_sending(request_log.check)
+    # Each stage says its class in this plan and what was sent under each
+    # class while it ran: live on the run's progress, stored with the scan.
+    stages.account(
+        client.sent_by,
+        lambda key: (
+            impact.in_plan(key, keys=allow_destructive, **plan_facts).value
+            if key in impact.DECLARED
+            else ""
+        ),
+    )
     # However the run ends, what it had sent is on record for the scan row.
     cleanup.callback(_note_traffic, scan_id, client)
     # Kept past the run's own end: the failure it ends in is written after.
@@ -1958,6 +2135,7 @@ def _run_scan(
         raw_pairs.append((rf, func_id))
 
     floor = Severity(scan.severity_floor)
+    cvss_floor = _cvss_floor(scan)
 
     def stored_form(rf: RawFinding, func_id: uuid.UUID | None) -> NormalizedFinding:
         """A finding as the store takes it: normalized, masked, its proof cut
@@ -2014,11 +2192,7 @@ def _run_scan(
         try:
             save_checkpoint(
                 stage_key,
-                [
-                    stored_form(rf, func_id)
-                    for rf, func_id in fresh
-                    if _meets_floor(rf.severity, floor)
-                ],
+                [stored_form(rf, func_id) for rf, func_id in fresh if _kept(rf, floor, cvss_floor)],
             )
         except Exception:
             log.exception("could not checkpoint stage %s of scan %s", stage_key, scan_id)
@@ -2257,6 +2431,9 @@ def _run_scan(
     # in this run (scanning/write_tactics.py): [path, what a finding there is
     # filed under], for the check's coverage.
     written_at: list[list[str]] = []
+    # What the probes for an AI application did, where the target is declared
+    # one and the plan sends them (scanning/ai_probes.py).
+    ai_asked = ai_probes.Asked()
 
     def prototype_of(page_url: str) -> None:
         """Where the crawl rendered pages, its browser loads a page with a
@@ -2443,6 +2620,19 @@ def _run_scan(
                         # coverage takes for "asked about again".
                         written_at.append([place.path, write_tactics.param_of(place)])
                     sent_before = client.request_count
+                if scan.plan.get("ai_application") and tsettings.ai_application:
+                    # A target a person declared an AI application, in a
+                    # plan that says so: its functions marked as taking a
+                    # prompt are asked the probes for one beside the canary
+                    # (scanning/ai_probes.py).
+                    for place, found_there in ai_probes.run(
+                        tactic_run, written.places, api_functions, target.base_url, ai_asked
+                    ):
+                        for rf in found_there:
+                            keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+                        if found_there:
+                            covered.say(tc.value, place, ledger.FINDING)
+                    written_at.extend(ai_asked.written)
                 for rf in write_tactics.finish(tactic_run, written):
                     keep(rf)
             finally:
@@ -2732,6 +2922,26 @@ def _run_scan(
             budget_spent, spent_why = True, NOT_ANSWERING
         return True
 
+    def left_by_engines(url: str) -> str | None:
+        """Why an address is not handed to the external engines (None: it
+        is). The list is one for every engine of the run, so it is the list
+        of whichever of them may do least: an address named for what it does
+        is handed over only where each engine that runs declared a write for
+        this plan — whatever check happened to send last."""
+        least = min(
+            (tc.value for tc in engine_classes),
+            key=lambda name: impact.ORDER.index(
+                impact.in_plan(name, keys=allow_destructive, **plan_facts)
+            ),
+            default="",
+        )
+        stage_was = request_log.check
+        request_log.check = least
+        try:
+            return client.would_skip(url)
+        finally:
+            request_log.check = stage_was
+
     def engine_not_run() -> str:
         """Why an engine is not started ("" = it is)."""
         if budget_spent:
@@ -2848,6 +3058,12 @@ def _run_scan(
                 check_detail[tc.value] = "not run — the project no longer authorizes a port scan"
                 stages.skip(tc.value, check_detail[tc.value])
                 partial.append("the project no longer authorizes a port scan")
+                continue
+            if above_plan := _not_carried(client, tc.value):
+                check_requests[tc.value] = 0
+                check_detail[tc.value] = above_plan
+                stages.skip(tc.value, above_plan)
+                partial.append(f"{tc.value}: its impact class is not one the plan carries")
                 continue
             request_log.check = tc.value
             check_began = getattr(client, "exchange_seq", 0)
@@ -3012,9 +3228,17 @@ def _run_scan(
             # itself finds nothing.
             pages = [url for url, _fid in attack_pages()]
             pages += engine_urls(target.base_url, scoped, tsettings.excluded_paths)
-            requests_to_attack, zap_left = attacks.requests_of(
-                client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
-            )
+            # Read for ZAP, and so under ZAP's name: what it may be handed
+            # is decided by what ZAP declared for this plan, not by whatever
+            # check sent last.
+            stage_was = request_log.check
+            request_log.check = TestClass.ZAP.value
+            try:
+                requests_to_attack, zap_left = attacks.requests_of(
+                    client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
+                )
+            finally:
+                request_log.check = stage_was
             zap_attack = zap.Active(
                 tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
                 stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
@@ -3032,7 +3256,9 @@ def _run_scan(
             )
 
         engine_raw, engines_report = _run_engines(
-            engine_classes,
+            # (An engine whose class the plan does not carry is not started:
+            # the scope proxy holds an engine to scope, not to a class.)
+            [tc for tc in engine_classes if not _not_carried(client, tc.value)],
             target.base_url,
             ctx,
             nuclei_templates_dir,
@@ -3054,7 +3280,7 @@ def _run_scan(
             urls=with_crawled(
                 engine_urls(target.base_url, scoped, tsettings.excluded_paths),
                 crawler,
-                client.would_skip,
+                left_by_engines,
             ),
             zap_timeout=int(
                 scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
@@ -3080,6 +3306,15 @@ def _run_scan(
             not_run=engine_not_run,
             seconds_left=lambda: client.seconds_left,
         )
+        for engine_tc in engine_classes:
+            if above_plan := _not_carried(client, engine_tc.value):
+                engines_report[engine_tc.value] = {
+                    "available": True,
+                    "findings": 0,
+                    "detail": above_plan,
+                }
+                stages.skip(engine_tc.value, above_plan)
+                partial.append(f"{engine_tc.value}: its impact class is not one the plan carries")
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             # A pause ZAP reported is asked again by the scan's own client:
             # what is not there twice was a slow answer, and is not filed.
@@ -3125,8 +3360,10 @@ def _run_scan(
                     }
                     continue
                 silent = target_silent()
-                if budget_spent or silent:
-                    not_run = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                if budget_spent or silent or _not_carried(client, dc.value):
+                    not_run = _not_carried(client, dc.value) or (
+                        f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                    )
                     stages.skip(dc.value, not_run)
                     attack_report[dc.value] = {
                         "available": True,
@@ -3618,7 +3855,7 @@ def _run_scan(
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
     for rf, func_id in raw_pairs:
-        if not _meets_floor(rf.severity, floor):
+        if not _kept(rf, floor, cvss_floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
             continue
         normalized.append(stored_form(rf, func_id))
@@ -3687,6 +3924,17 @@ def _run_scan(
             # finding of theirs was asked about again only by a run that
             # wrote to the same place (app/findings_scope.py).
             coverage[tc.value]["written"] = written_at[: write_tactics.MAX_WRITTEN]
+        if tc == write_tactics.FAMILY and tsettings.ai_application:
+            # A target declared an AI application: which of the probes for
+            # one sent what it asks, and of each that did not, why
+            # (scanning/ai_probes.py).
+            coverage[tc.value]["subtests"] = ai_probes.subtests(
+                ai_asked,
+                ""
+                if scan.plan.get("ai_application")
+                else "this scan's plan sends none of the probes for an AI application: it "
+                "holds no keys with an attack class, or no function marked as taking a prompt",
+            )
         if tc == TestClass.INPUT_VALIDATION:
             # Each test and how the server answered it, for the scan's view;
             # and, per field ("path name"), the tests that were sent and
@@ -3769,6 +4017,10 @@ def _run_scan(
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
             coverage[tc.value]["hosts"] = list(check_ctx.discovered.get("live", []))
+        if (algorithms := check_ctx.crypto.of(tc.value)) is not None:
+            # The public-key algorithms the check saw, for the report's
+            # cryptographic inventory (app/crypto_inventory.py). Not findings.
+            coverage[tc.value][crypto_inventory.KEPT_UNDER] = algorithms
         if not_there and tc not in checks.HOST_LEVEL_CHECKS:
             coverage[tc.value]["functions_not_there"] = sorted(not_there)
         if templated and tc not in checks.HOST_LEVEL_CHECKS:
@@ -3778,7 +4030,7 @@ def _run_scan(
     addresses = list(
         dict.fromkeys(
             urlsplit(u).path or "/"
-            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, client.would_skip)
+            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, left_by_engines)
         )
     )
     for name, entry in engines_report.items():
@@ -4379,6 +4631,12 @@ def _refresh(
             existing.test_class = n.test_class
     if now_ >= was:
         existing.evidence = n.evidence
+        if n.check_id and not existing.is_manual:
+            # The run whose evidence the finding shows is the one whose check,
+            # check version and definitions version it names.
+            existing.check_id = n.check_id[:120]
+            existing.check_version = n.check_version[:40]
+            existing.definitions_version = n.definitions_version[:40]
     if "affected" in n.extra:
         # The newest run that reported it says which other addresses it
         # stands for.
@@ -4453,8 +4711,9 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
-    # The CVEs known to be exploited, by the feed in use (read once a store).
-    known_exploited = cve_feed.exploited(db)
+    # What the feed in use says of exploitation: the CVEs known to be
+    # exploited, and EPSS (read once a store; app/exploitation.py).
+    feed = exploitation.feed(db)
     # What this store may still keep of requests and answers, in all.
     proof_room = exchanges.MAX_PER_SCAN
 
@@ -4477,10 +4736,15 @@ def upsert_findings(
             .execution_options(populate_existing=True)
         ).all()
 
+    stored_on = db.get(Target, target_id)
+    api = stored_on is not None and stored_on.type == TargetType.API
     for n, existing, moved in resolved:
         owed: list[dict] = []
         suppressed = suggested = was_reopened = False
-        exploited = cve_feed.names_exploited(n.cve, known_exploited)
+        filed_as = (existing.cwe, existing.owasp_category) if existing is not None else None
+        # The CVEs it will name once stored: this run's, else the ones on file.
+        named = existing.cve if existing is not None else None
+        exploited = feed.of(n.cve or named or "").exploited
         try:
             with db.begin_nested():
                 if existing is None:
@@ -4516,6 +4780,9 @@ def upsert_findings(
                         evidence=n.evidence,
                         engine=n.engine,
                         test_class=n.test_class,
+                        check_id=n.check_id[:120],
+                        check_version=n.check_version[:40],
+                        definitions_version=n.definitions_version[:40],
                         first_scan_id=scan_id,
                         last_scan_id=scan_id,
                         last_seen_at=now,
@@ -4544,9 +4811,25 @@ def upsert_findings(
                         events=owed,
                         exploited=exploited,
                     )
+                # The day added, the catalogue and EPSS, beside the flag.
+                feed.keep(finding, was=named)
                 db.flush()
                 if n.proof or n.screenshot:
                     proof_room = _keep_proof(db, finding, n, scan_id, proof_room)
+                # What stands behind it (app/signoff.py). Proof an earlier run
+                # kept is still there: only a finding with none stored is read
+                # by its text.
+                if finding.evidence_state != signoff.RECORDED:
+                    finding.evidence_state = signoff.from_text(finding)
+                # Filed under the lists of today, on record; filed again only
+                # where this scan changed its weakness or its category
+                # (app/mappings.py).
+                if filed_as is None:
+                    mappings.issue(db, finding, api=api)
+                elif filed_as != (finding.cwe, finding.owasp_category):
+                    refiled = mappings.reissue(db, finding, api=api)
+                    if refiled:
+                        owed.append(mappings.audit_event(finding, refiled, "scan", scan_id))
         except Exception as e:
             if report is None:
                 raise
@@ -4639,8 +4922,9 @@ def _keep_proof(
     scan_id: uuid.UUID | None,
     room: int,
 ) -> int:
-    """Store the proof a run brought for a finding in place of what an earlier
-    run kept — a retest's stays beside it — and its screenshot. Returns what
+    """Store the proof a run brought for a finding as its current proof — what
+    an earlier run kept is kept and marked superseded, a retest's stays
+    beside it — and its screenshot, each with its digest. Returns what
     is left of the store's room: past it, a finding is stored without proof."""
     rows = []
     for row in n.proof:
@@ -4649,14 +4933,28 @@ def _keep_proof(
             break
         room -= cost
         rows.append(row)
+    now = datetime.now(UTC)
     if rows:
+        # What an earlier run kept stays, marked as no longer current: proof
+        # is evidence of what was seen then (SP 800-115 §7.4).
         db.execute(
-            delete(FindingExchange).where(
+            update(FindingExchange)
+            .where(
                 FindingExchange.finding_id == finding.id,
                 FindingExchange.role != exchanges.RETEST,
+                FindingExchange.superseded_at.is_(None),
             )
+            .values(superseded_at=now)
         )
-        db.add_all(FindingExchange(finding_id=finding.id, scan_id=scan_id, **row) for row in rows)
+        db.add_all(
+            FindingExchange(
+                finding_id=finding.id,
+                scan_id=scan_id,
+                **evidence_integrity.sealed(row, finding.id),
+            )
+            for row in rows
+        )
+        finding.evidence_state = signoff.RECORDED
     if n.screenshot is not None:
         data, content_type = n.screenshot
         if (
@@ -4665,7 +4963,14 @@ def _keep_proof(
             and len(data) <= room
         ):
             room -= len(data)
-            db.execute(delete(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+            db.execute(
+                update(FindingScreenshot)
+                .where(
+                    FindingScreenshot.finding_id == finding.id,
+                    FindingScreenshot.superseded_at.is_(None),
+                )
+                .values(superseded_at=now)
+            )
             db.add(
                 FindingScreenshot(
                     finding_id=finding.id,
@@ -4673,8 +4978,10 @@ def _keep_proof(
                     content_type=content_type,
                     size=len(data),
                     data=data,
+                    **evidence_integrity.sealed_picture(data),
                 )
             )
+            finding.evidence_state = signoff.RECORDED
     db.flush()
     return room
 
@@ -4894,6 +5201,9 @@ def _execute(
                 prompt=str(taken.get("prompt", "")),
                 prompt_sha256=str(taken.get("prompt_sha256", ""))[:64],
                 answer=str(taken.get("answer", "")),
+                prompt_version=str(taken.get("prompt_version", ""))[:40],
+                # Whose scan the model was asked in.
+                triggered_by=scan.requested_by,
             )
         )
     for position, decided in enumerate(outcome.decisions or []):
@@ -4917,6 +5227,8 @@ def _execute(
                 prompt=str(decided.get("prompt", "")),
                 prompt_sha256=str(decided.get("prompt_sha256", ""))[:64],
                 answer=str(decided.get("answer", "")),
+                prompt_version=str(decided.get("prompt_version", ""))[:40],
+                triggered_by=scan.requested_by,
             )
         )
     if outcome.facts:

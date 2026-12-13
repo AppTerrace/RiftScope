@@ -15,7 +15,7 @@ it, must come from the same user.
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
 from app import entitlements, staging, uploads
-from app.deps import CurrentUser, DbSession
+from app.deps import CurrentUser, DbSession, refused
 from app.entitlements import Feature
 from app.models import User
 from app.rbac import has_permission
@@ -54,7 +54,7 @@ def _piece_too_large() -> HTTPException:
 
 
 @router.post("", response_model=UploadOut, status_code=status.HTTP_201_CREATED)
-def begin_upload(body: UploadIn, actor: CurrentUser, db: DbSession) -> UploadOut:
+def begin_upload(body: UploadIn, actor: CurrentUser, db: DbSession, request: Request) -> UploadOut:
     """Start an upload that arrives in pieces. Who may send this kind of file,
     and how big it may be, is settled here — before anything is sent."""
     kind = uploads.KINDS.get(body.kind)
@@ -64,9 +64,7 @@ def begin_upload(body: UploadIn, actor: CurrentUser, db: DbSession) -> UploadOut
             "Unknown kind of upload; one of: " + ", ".join(sorted(uploads.KINDS)),
         )
     if not has_permission(actor.role, kind.permission):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, f"Missing permission: {kind.permission.value}"
-        )
+        raise refused(request, actor, kind.permission.value)
     if kind.feature:
         entitlements.assert_feature(entitlements.current(db), Feature(kind.feature))
     if body.size > kind.max_bytes():

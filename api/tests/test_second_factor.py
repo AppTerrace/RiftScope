@@ -5,13 +5,12 @@ accounts with a password must have one."""
 
 from datetime import UTC, datetime, timedelta
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import crypto, second_factor, totp
+from app import crypto, keys, second_factor, totp
 from app.config import get_settings
 from app.main import create_app
 from app.models import AuditLog, RecoveryCode, User
@@ -156,7 +155,7 @@ def test_an_account_without_a_password_has_no_factor_of_ours(db, client, clock) 
     db.add(user)
     db.commit()
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     client.cookies.set("rs_session", cookie)
@@ -201,11 +200,9 @@ def test_the_second_step_signs_in_and_is_audited(client, enrolled, db, clock) ->
     assert client.get("/api/auth/me").status_code == 200
     assert client.cookies.get(second_factor.PENDING_COOKIE) is None
     login_entry = _last(db, "auth.login")
-    assert login_entry.details == {
-        "email": user.email,
-        "method": "password",
-        "second_factor": "totp",
-    }
+    # Who signed in is the entry's actor, by id: the address is not written.
+    assert login_entry.actor_id == user.id
+    assert login_entry.details == {"method": "password", "second_factor": "totp"}
 
 
 def test_a_code_is_taken_once_and_the_window_is_one_step_either_side(
@@ -318,16 +315,15 @@ def test_the_note_between_the_steps_ends(client, enrolled, make_user, login, db,
     # No note at all.
     assert _code(_client(), totp.code_for(secret, clock["step"])).status_code == 401
     # A note that has run out.
-    stale = jwt.encode(
+    stale = keys.sign_note(
+        keys.SECOND_STEP_NOTE,
         {
             "sub": str(user.id),
             "ver": 0,
             "method": "password",
-            "aud": "riftscope:second-step",
+            "iat": datetime.now(UTC) - timedelta(minutes=6),
             "exp": datetime.now(UTC) - timedelta(seconds=1),
         },
-        get_settings().secret_key,
-        algorithm="HS256",
     )
     late = _client()
     late.cookies.set(second_factor.PENDING_COOKIE, stale)
@@ -439,7 +435,7 @@ def test_an_administrator_resets_someone_elses_factor(
     assert _password(_client(), user).status_code == 200
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "user.second_factor_reset")).one()
     assert entry.actor_id == admin.id and entry.entity_id == str(user.id)
-    assert entry.details == {"email": user.email, "had_factor": True, "unlocked": False}
+    assert entry.details == {"had_factor": True, "unlocked": False}
     # Nothing left to reset; and an administrator's own factor is not reset here.
     assert client.post(f"/api/users/{user.id}/second-factor/reset").status_code == 409
     assert client.post(f"/api/users/{admin.id}/second-factor/reset").status_code == 409
@@ -478,7 +474,7 @@ def test_the_last_administrator_is_reset_from_the_servers_shell(
     assert _password(client, admin).status_code == 200
     entry = _last(db, "user.second_factor_reset")
     assert entry.actor_id is None
-    assert entry.details == {"email": admin.email, "via": "command_line"}
+    assert entry.details == {"via": "command_line"} and entry.entity_id == str(admin.id)
     # Nothing left to take away.
     assert second_factor.main(["reset", admin.email]) == 1
 
@@ -548,7 +544,7 @@ def test_the_rule_leaves_tokens_and_identity_provider_accounts_alone(
     db.add(sso)
     db.commit()
     response = Response()
-    issue_session(response, sso)
+    issue_session(response, sso, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     browser = _client()
@@ -560,7 +556,7 @@ def test_the_rule_leaves_tokens_and_identity_provider_accounts_alone(
 def test_every_route_a_session_reaches_is_held_to_the_rule_but_enrolment() -> None:
     """A new route that took the signed-in user without the rule would be a
     way to work without the second factor the installation requires."""
-    from app.deps import get_current_user, get_signed_in_user
+    from app.deps import get_enrolled_user, get_signed_in_user
     from tests.test_api_tokens import _all_api_routes
 
     def uses(dependant, call) -> bool:
@@ -569,7 +565,8 @@ def test_every_route_a_session_reaches_is_held_to_the_rule_but_enrolment() -> No
     open_to_enrolling = {
         (method, route.path)
         for route in _all_api_routes()
-        if uses(route.dependant, get_signed_in_user) and not uses(route.dependant, get_current_user)
+        if uses(route.dependant, get_signed_in_user)
+        and not uses(route.dependant, get_enrolled_user)
         for method in route.methods
     }
     assert open_to_enrolling == {

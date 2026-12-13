@@ -285,6 +285,7 @@ def check(
                 "objects that need it and nothing else), and remove from pages and scripts "
                 "the addresses that are no longer used."
             ),
+            check="client_scripts.cloud_storage_named",
         )
     for host in dangling:
         yield RawFinding(
@@ -322,4 +323,5 @@ def check(
                 "an inventory of DNS records that point outside, and remove a record "
                 "before the thing it points at is deleted — not after."
             ),
+            check="client_scripts.dangling_host_name",
         )

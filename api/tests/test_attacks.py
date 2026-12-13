@@ -306,6 +306,10 @@ def test_a_default_password_is_found_and_the_guessing_stops_there() -> None:
     assert (f.severity, f.confidence, f.cwe) == (Severity.CRITICAL, Confidence.HIGH, "CWE-1392")
     assert (f.endpoint, f.param) == ("/login", "username")
     assert "sent on to /dashboard" in f.evidence
+    # The password that worked is not written down: the entry of the list is.
+    accepted = attacks.DEFAULT_CREDENTIALS[2]
+    assert accepted == ("admin", "admin123") and "admin123" not in f.evidence
+    assert f"the password {attacks.MASK} (entry 3 of the " in f.evidence
     # The list in order up to the pair that was accepted, a wrong password
     # before it and one after, and nothing more.
     guesses = [pair for pair in logins if not pair[0].startswith("riftscope")]

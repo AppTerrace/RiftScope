@@ -22,6 +22,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "replaces version {n} of {date}",
         "id": "menggantikan versi {n} tertanggal {date}",
     },
+    "version.replaces_digest": {
+        "en": "replaces version {n} of {date} (SHA-256 of that file: {digest})",
+        "id": "menggantikan versi {n} tertanggal {date} (SHA-256 berkas tersebut: {digest})",
+    },
     "draft.mark": {"en": "Draft", "id": "Draf"},
     "draft.header": {
         "en": "Draft — not released",
@@ -79,7 +83,28 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "accept.col.by": {"en": "Accepted by", "id": "Diterima oleh"},
     "accept.col.behalf": {"en": "On behalf of", "id": "Atas nama"},
+    "accept.col.when": {"en": "Accepted on", "id": "Diterima pada"},
     "accept.col.until": {"en": "Until", "id": "Hingga"},
+    "accept.docs.head": {
+        "en": "Signed acceptances on file",
+        "id": "Dokumen penerimaan bertanda tangan yang tersimpan",
+    },
+    "accept.docs.text": {
+        "en": (
+            "A document in which the client accepts the risk, as it was put on file. It is "
+            "named here by its SHA-256 so that a copy can be compared with it. It was not "
+            "examined as evidence of the finding, and whose signature it carries was not "
+            "verified by this report."
+        ),
+        "id": (
+            "Dokumen tempat klien menerima risiko, sebagaimana disimpan. Dokumen disebut di "
+            "sini dengan SHA-256-nya agar salinannya dapat dibandingkan. Dokumen ini tidak "
+            "diperiksa sebagai bukti temuan, dan tanda tangan di dalamnya tidak diverifikasi "
+            "oleh laporan ini."
+        ),
+    },
+    "accept.docs.col.file": {"en": "Document", "id": "Dokumen"},
+    "accept.docs.col.since": {"en": "On file since", "id": "Tersimpan sejak"},
     "accept.lead": {"en": "Of the risk acceptances:", "id": "Dari penerimaan risiko tersebut:"},
     "accept.by": {
         "en": "{n} accepted by {name} ({role}).",
@@ -213,6 +238,243 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "{n} earlier entries are not listed here; the audit log holds them.",
         "id": "{n} entri yang lebih lama tidak dicantumkan di sini; log audit menyimpannya.",
     },
+    # Standards and versions (app/mappings.py).
+    "sec.standards": {"en": "Standards and versions", "id": "Standar dan versi"},
+    "n.standard.one": {"en": "{n} standard", "id": "{n} standar"},
+    "n.standard.many": {"en": "{n} standards", "id": "{n} standar"},
+    "n.method.one": {"en": "{n} method", "id": "{n} metode"},
+    "n.method.many": {"en": "{n} methods", "id": "{n} metode"},
+    "std.text": {
+        "en": "Every standard this report refers to, in the version it used. A finding's "
+        "mapping says which item of a standard the finding bears on, as it was filed when "
+        "the finding was stored or last filed again. It does not say that the system meets "
+        "the standard.",
+        "id": "Setiap standar yang dirujuk laporan ini, dalam versi yang digunakan. Pemetaan "
+        "sebuah temuan menyatakan butir standar mana yang terkait dengan temuan itu, "
+        "sebagaimana dicatat saat temuan disimpan atau terakhir dicatat ulang. Pemetaan "
+        "tidak menyatakan bahwa sistem memenuhi standar tersebut.",
+    },
+    "std.col.standard": {"en": "Standard", "id": "Standar"},
+    "std.col.version": {"en": "Version", "id": "Versi"},
+    "std.col.findings": {"en": "Findings mapped", "id": "Temuan dipetakan"},
+    "std.col.source": {"en": "Source", "id": "Sumber"},
+    "std.counted_by": {
+        "en": "The Top 10 table of this report counts by this list.",
+        "id": "Tabel Top 10 laporan ini dihitung menurut daftar ini.",
+    },
+    "std.held_to": {
+        "en": "A framework this project is held to.",
+        "id": "Kerangka yang berlaku bagi proyek ini.",
+    },
+    "std.computed": {
+        "en": "{n} not on record: worked out when this report was generated",
+        "id": "{n} tidak tercatat: ditentukan saat laporan ini dibuat",
+    },
+    "std.retrieved": {"en": "read {date}", "id": "dibaca {date}"},
+    "std.digest": {
+        "en": "SHA-256 of the list as shipped: {digest}",
+        "id": "SHA-256 daftar sebagaimana disertakan: {digest}",
+    },
+    "std.as_of": {"en": "scores as of {date}", "id": "skor per {date}"},
+    "std.note.cwe": {
+        "en": "Identifiers as the checks and people filed them, read against this "
+        "version of the list.",
+        "id": "Pengenal sebagaimana dicatat oleh pemeriksaan dan orang, dibaca terhadap "
+        "versi daftar ini.",
+    },
+    "std.cwe.not_in_list": {
+        "en": "{n} of them carry an identifier this version does not hold.",
+        "id": "{n} di antaranya memuat pengenal yang tidak ada dalam versi ini.",
+    },
+    "std.cwe.not_for_classifying": {
+        "en": "{n} carry an identifier the list does not allow for classifying a "
+        "vulnerability (a grouping, a view, or a deprecated or prohibited entry).",
+        "id": "{n} memuat pengenal yang menurut daftar tidak boleh dipakai untuk "
+        "mengklasifikasikan kerentanan (pengelompokan, tampilan, atau entri yang sudah "
+        "tidak dipakai atau dilarang).",
+    },
+    "std.note.epss": {
+        "en": "Scores as the findings keep them; the feed that gave them did not say "
+        "which version of the model scored them.",
+        "id": "Skor sebagaimana disimpan pada temuan; umpan data yang memberikannya tidak "
+        "menyebutkan versi model yang menghitungnya.",
+    },
+    "std.note.epss.versioned": {
+        "en": "Scores as the findings keep them, made by the model version shown. Each "
+        "finding says the day its score is as of.",
+        "id": "Skor sebagaimana disimpan pada temuan, dihitung oleh versi model yang "
+        "ditunjukkan. Tiap temuan menyebutkan tanggal skornya.",
+    },
+    "std.note.mitre_attack": {
+        "en": "What an adversary could do with the weakness that was found, by the "
+        "crosswalk named below. It does not say that anyone did.",
+        "id": "Apa yang dapat dilakukan penyerang dengan kelemahan yang ditemukan, menurut "
+        "tabel padanan yang disebut di bawah. Bukan pernyataan bahwa hal itu telah dilakukan.",
+    },
+    "std.note.riftscope_attack_crosswalk": {
+        "en": "From a class of weakness to ATT&CK techniques. MITRE publishes no such "
+        "table: this one is this product's own, with a reason for each entry.",
+        "id": "Dari kelas kelemahan ke teknik ATT&CK. MITRE tidak menerbitkan tabel "
+        "semacam itu: tabel ini milik produk ini sendiri, dengan alasan untuk tiap entri.",
+    },
+    "std.note.riftscope_top10_choices": {
+        "en": "Not OWASP's table: this product's own choices where the lists leave a "
+        "question open, each with its reason. How a category of one edition is carried on "
+        "in the next, and the entry of the API list for a weakness its pages do not settle.",
+        "id": "Bukan tabel OWASP: pilihan produk ini sendiri ketika daftar tidak "
+        "menentukannya, masing-masing dengan alasannya. Cara kategori suatu edisi "
+        "diteruskan ke edisi berikutnya, dan entri daftar API untuk kelemahan yang tidak "
+        "ditetapkan oleh halamannya.",
+    },
+    "std.note.riftscope_weakness_classes": {
+        "en": "Not a standard's table: this product's own list of which controls a class "
+        "of weakness bears on. It proposes; a mapping is on a finding only where a person "
+        "approved it.",
+        "id": "Bukan tabel suatu standar: daftar produk ini sendiri tentang kontrol mana "
+        "yang terkait dengan suatu kelas kelemahan. Daftar ini mengusulkan; pemetaan ada "
+        "pada temuan hanya jika disetujui seseorang.",
+    },
+    "std.note.owasp_wstg": {
+        "en": "The cases of the test coverage section. Which case a finding belongs to is "
+        "worked out when the report is generated, not stored.",
+        "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
+        "ditentukan saat laporan dibuat, tidak disimpan.",
+    },
+    "std.note.owasp_llm_top10": {
+        "en": "The list names no weakness for its entries. A finding is filed under an entry "
+        "by this product's own table, and its mapping says so.",
+        "id": "Daftar ini tidak menyebut kelemahan untuk entrinya. Temuan dicatat pada suatu "
+        "entri berdasarkan tabel produk ini sendiri, dan pemetaannya menyatakan hal itu.",
+    },
+    "std.note.owasp_agentic_top10": {
+        "en": "The list names no weakness for its entries. A finding is filed under an entry "
+        "only where the check that filed it observed what an agent did, by this product's "
+        "own table, and its mapping says so.",
+        "id": "Daftar ini tidak menyebut kelemahan untuk entrinya. Temuan dicatat pada suatu "
+        "entri hanya jika pemeriksaan yang mencatatnya mengamati apa yang dilakukan agen, "
+        "berdasarkan tabel produk ini sendiri, dan pemetaannya menyatakan hal itu.",
+    },
+    "std.note.owasp_aitg": {
+        "en": "A finding is filed under a test of the guide by the check that filed it. "
+        "Each such check carries out a part of its test from outside the application, "
+        "never the whole test; the tests no check is named for are a person's.",
+        "id": "Temuan dicatat pada suatu pengujian dalam panduan berdasarkan pemeriksaan "
+        "yang mencatatnya. Setiap pemeriksaan itu melaksanakan sebagian pengujiannya dari "
+        "luar aplikasi, tidak pernah seluruhnya; pengujian yang tidak disebut untuk "
+        "pemeriksaan mana pun adalah tugas orang.",
+    },
+    "std.note.riftscope_ai_lists": {
+        "en": "Not OWASP's table: the lists for AI applications cite no weakness, so which "
+        "weakness is filed under which entry — and, where the weakness alone does not say, "
+        "which check is filed under which entry or test of the guide — is this product's "
+        "own choice, each with its reason.",
+        "id": "Bukan tabel OWASP: daftar untuk aplikasi AI tidak menyebut kelemahan, sehingga "
+        "kelemahan mana yang dicatat pada entri mana — dan, jika kelemahan saja tidak "
+        "menentukannya, pemeriksaan mana yang dicatat pada entri atau pengujian mana dalam "
+        "panduan — adalah pilihan produk ini sendiri, masing-masing dengan alasannya.",
+    },
+    "std.note.riftscope_test_sources": {
+        "en": "Not a standard's table: this product's own reading of which of its checks "
+        "test which case, and how far. In the coverage section, tested means by those "
+        "checks, of the places a scan reached.",
+        "id": "Bukan tabel suatu standar: pembacaan produk ini sendiri tentang pemeriksaan "
+        "mana yang menguji kasus mana, dan sejauh apa. Pada bagian cakupan, teruji berarti "
+        "oleh pemeriksaan tersebut, pada tempat yang dijangkau pemindaian.",
+    },
+    "std.note.iso_27001": {
+        "en": "Annex A of the 2022 edition. Amendment 1:2024 to the standard was not read "
+        "for this list: whether it bears on Annex A is for a holder of the standard to check.",
+        "id": "Lampiran A edisi 2022. Amandemen 1:2024 atas standar ini tidak dibaca untuk "
+        "daftar ini: apakah amandemen itu menyangkut Lampiran A perlu diperiksa oleh pemegang "
+        "standar.",
+    },
+    "std.note.ptes": {
+        "en": "A method the report names. Only its section names are carried; which of "
+        "them this engagement's records show is in the section on methods.",
+        "id": "Metode yang disebut laporan ini. Hanya nama bagiannya yang dimuat; bagian "
+        "mana yang ditunjukkan catatan penugasan ini ada pada bagian tentang metode.",
+    },
+    "std.note.nist_sp_800_115": {
+        "en": "A method the report names, by the four phases of its section 5.2.1. Which "
+        "of them this engagement's records show is in the section on methods.",
+        "id": "Metode yang disebut laporan ini, menurut empat fase pada bagian 5.2.1. Fase "
+        "mana yang ditunjukkan catatan penugasan ini ada pada bagian tentang metode.",
+    },
+    "std.note.riftscope_method_phases": {
+        "en": "Not a publisher's table: this product's own reading of which records of an "
+        "engagement count toward which phase of a method.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
+        "mana yang dihitung untuk fase mana dari suatu metode.",
+    },
+    "std.note.riftscope_engagement_provisions": {
+        "en": "Not a publisher's table: this product's own reading of which records of an "
+        "engagement bear on a provision about the test itself.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
+        "mana yang berkaitan dengan ketentuan tentang pengujian itu sendiri.",
+    },
+    # The cryptographic inventory (app/crypto_inventory.py).
+    "std.note.nist_ir_8547": {
+        "en": "What the cryptographic inventory says of each algorithm it lists: its "
+        "Tables 2 to 5, row for row. An inventory for migration planning, not a rating.",
+        "id": "Apa yang dinyatakan inventaris kriptografi tentang setiap algoritma yang "
+        "dicantumkannya: Tabel 2 sampai 5, baris demi baris. Inventaris untuk perencanaan "
+        "migrasi, bukan penilaian.",
+    },
+    "std.note.riftscope_crypto_names": {
+        "en": "Not a publisher's table: this product's own reading of which name a protocol "
+        "uses (a TLS group, a certificate's algorithm, a token's alg, an SSH method) falls "
+        "under which row of NIST IR 8547, with the registries it was read from.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang nama yang dipakai "
+        "suatu protokol (grup TLS, algoritma sertifikat, alg token, metode SSH) yang termasuk "
+        "dalam baris NIST IR 8547 tertentu, beserta registri tempat nama itu dibaca.",
+    },
+    # Provisions about the test itself (app/provisions.py).
+    "sec.provisions": {
+        "en": "Provisions about the test itself",
+        "id": "Ketentuan tentang pengujian itu sendiri",
+    },
+    "provisions.text": {
+        "en": "Some provisions of the frameworks this project is held to are about the test "
+        "and not about a weakness. For each, what the records of this engagement show. A "
+        "row says that the records bear on a provision; whether the entity meets the "
+        "provision is an assessor's to judge, and this report does not state it.",
+        "id": "Beberapa ketentuan dari kerangka kerja yang berlaku bagi proyek ini mengatur "
+        "pengujiannya, bukan kelemahan. Untuk tiap ketentuan, apa yang ditunjukkan catatan "
+        "penugasan ini. Suatu baris menyatakan bahwa catatan berkaitan dengan ketentuan; "
+        "apakah entitas memenuhi ketentuan itu dinilai oleh asesor, dan laporan ini tidak "
+        "menyatakannya.",
+    },
+    "provisions.col.provision": {"en": "Provision", "id": "Ketentuan"},
+    "provisions.ours": {
+        "en": "(this product's description, not the standard's text)",
+        "id": "(uraian produk ini, bukan teks standar)",
+    },
+    "methods.state.person": {"en": "For a person to state", "id": "Untuk dinyatakan orang"},
+    # The methods a report names and which of their phases the records show
+    # (app/methods.py).
+    "sec.methods": {"en": "Methods and their phases", "id": "Metode dan fasenya"},
+    "methods.text": {
+        "en": "The methods this assessment names, and for each of their phases what the "
+        "records of this engagement show. A phase is stated as carried out only where a "
+        "record of it exists; work done outside the product is not on record here unless "
+        "a person wrote it into this report. Naming a method does not state that it was "
+        "followed in full: the last column says what the product leaves undone in a phase.",
+        "id": "Metode yang disebut penilaian ini, dan untuk setiap fasenya apa yang "
+        "ditunjukkan catatan penugasan ini. Suatu fase dinyatakan dilakukan hanya bila ada "
+        "catatannya; pekerjaan di luar produk tidak tercatat di sini kecuali ditulis "
+        "seseorang ke dalam laporan ini. Menyebut suatu metode bukan pernyataan bahwa "
+        "metode itu diikuti sepenuhnya: kolom terakhir menyatakan apa yang tidak dikerjakan "
+        "produk dalam suatu fase.",
+    },
+    "methods.col.phase": {"en": "Phase", "id": "Fase"},
+    "methods.col.state": {"en": "In this engagement", "id": "Dalam penugasan ini"},
+    "methods.col.records": {"en": "On record", "id": "Tercatat"},
+    "methods.col.limit": {"en": "How far the product goes", "id": "Sejauh mana produk bekerja"},
+    "methods.state.on_record": {"en": "Carried out", "id": "Dilakukan"},
+    "methods.state.in_part": {"en": "Carried out in part", "id": "Dilakukan sebagian"},
+    "methods.state.no_record": {"en": "Nothing on record", "id": "Tidak ada catatan"},
+    "methods.state.not_done": {"en": "Not done", "id": "Tidak dilakukan"},
+    "methods.section": {"en": "section {section}", "id": "bagian {section}"},
     "tl.when": {"en": "When (UTC)", "id": "Waktu (UTC)"},
     "tl.what": {"en": "Event", "id": "Peristiwa"},
     "tl.who": {"en": "By", "id": "Oleh"},
@@ -401,11 +663,15 @@ def version_line(dataset: dict, lang: str, fmt_date) -> str:
     line = str(version)
     replaced = meta.get("replaces")
     if replaced:
+        # A file cannot print its own digest; it can print that of the
+        # version it replaces, so each issue names exactly what it follows.
+        digest = replaced.get("sha256") or ""
         line += " · " + _t(
             lang,
-            "version.replaces",
+            "version.replaces_digest" if digest else "version.replaces",
             n=replaced.get("version"),
             date=fmt_date(replaced.get("generated_at")),
+            **({"digest": digest} if digest else {}),
         )
     return line
 
@@ -419,6 +685,56 @@ def paragraphs(text: str) -> list[str]:
     """A person's text as paragraphs: split at empty lines; a single line
     break stays inside its paragraph."""
     return [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+
+
+def methods_tables(dataset: dict, lang: str) -> list[dict]:
+    """The methods a report names, as both formats print them: per method a
+    title and one row a phase, each with its name, how it stands, the records
+    it stands on and how far the product goes in it."""
+    out = []
+    for method in dataset.get("methods") or []:
+        rows = []
+        for phase in method["phases"]:
+            name = phase["name"]
+            if phase.get("section"):
+                name += f" ({_t(lang, 'methods.section', section=phase['section'])})"
+            rows.append(
+                {
+                    "phase": name,
+                    "state_key": phase["state"],
+                    "state": _t(lang, "methods.state." + phase["state"]),
+                    "records": "; ".join(r["text"] for r in phase["records"]) or "—",
+                    "limit": phase["limit"],
+                }
+            )
+        out.append({"title": method["title"], "rows": rows})
+    return out
+
+
+def provisions_tables(dataset: dict, lang: str) -> list[dict]:
+    """The provisions about the test itself, as both formats print them: per
+    framework a title and one row a provision, each with its identifier and
+    subject, how it stands, the records it stands on and what is left to the
+    entity. A subject that is this product's description says so."""
+    out = []
+    for framework in dataset.get("engagement_provisions") or []:
+        rows = []
+        for row in framework["provisions"]:
+            subject = row["subject"]
+            if row["subject_is"] == "ours":
+                subject += " " + _t(lang, "provisions.ours")
+            rows.append(
+                {
+                    "provision": f"{framework['short']} {row['provision']}",
+                    "subject": subject,
+                    "state_key": row["state"],
+                    "state": _t(lang, "methods.state." + row["state"]),
+                    "records": "; ".join(r["text"] for r in row["records"]) or "—",
+                    "limit": row["limit"],
+                }
+            )
+        out.append({"title": framework["title"], "rows": rows})
+    return out
 
 
 def totality_line(dataset: dict, lang: str) -> str:
@@ -522,3 +838,50 @@ def timeline_what(lang: str, entry: dict) -> str:
         fill["requests"] = f"{int(fill['requests']):,}"
     line = _t(lang, entry["key"], **fill)
     return f"{line} — {entry['target']}" if entry.get("target") else line
+
+
+# ── Standards and versions (app/mappings.py) ─────────────────────────────────
+
+
+def standards_rows(dataset: dict, lang: str) -> list[dict[str, str]]:
+    """A report's manifest as its table prints it, one row a standard and
+    version: the name with what it was used for, the version, how many
+    findings are mapped to it, and where it was read."""
+    from app.reporting.i18n import t
+
+    rows = []
+    for entry in dataset.get("standards") or []:
+        about = []
+        if entry.get("counted_by"):
+            about.append(t(lang, "std.counted_by"))
+        if entry.get("held_to"):
+            about.append(t(lang, "std.held_to"))
+        note = f"std.note.{entry.get('standard')}"
+        if entry.get("standard") == "epss" and entry.get("version"):
+            note += ".versioned"
+        if note in STRINGS:
+            about.append(t(lang, note))
+        for counted in ("not_in_list", "not_for_classifying"):
+            if entry.get("standard") == "cwe" and entry.get(counted):
+                about.append(t(lang, f"std.cwe.{counted}", n=entry[counted]))
+        count = str(entry["findings"]) if "findings" in entry else "—"
+        if entry.get("computed"):
+            count += f" ({t(lang, 'std.computed', n=entry['computed'])})"
+        source = [str(entry.get("source") or "")]
+        if entry.get("retrieved"):
+            source.append(t(lang, "std.retrieved", date=entry["retrieved"]))
+        if entry.get("as_of"):
+            source.append(t(lang, "std.as_of", date=entry["as_of"]))
+        rows.append(
+            {
+                "title": str(entry.get("title") or entry.get("standard") or ""),
+                "about": " ".join(about),
+                "version": str(entry.get("version") or "") or "—",
+                "findings": count,
+                "source": " · ".join(part for part in source if part) or "—",
+                "digest": t(lang, "std.digest", digest=entry["sha256"])
+                if entry.get("sha256")
+                else "",
+            }
+        )
+    return rows

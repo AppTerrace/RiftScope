@@ -32,7 +32,7 @@ from app.enums import (
 from app.findings_scope import could_reobserve
 from app.models import AuditLog, Finding, Project, Scan, SuppressionRule, Target, User
 from app.rbac import Role
-from app.scanning import runner
+from app.scanning import dispatch, runner
 from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, normalize
 from app.scanning.planner import build_plan
@@ -171,6 +171,10 @@ def _scan(client, target_id, timeout=60.0, **body) -> dict:
     while time.time() < deadline:
         s = client.get(f"/api/scans/{s['id']}").json()
         if s["status"] in ("completed", "failed", "killed", "blocked", "cancelled"):
+            # The run's thread writes its audit entry after the status, in a
+            # transaction of its own. A test that reads the audit log next
+            # must not get there first.
+            dispatch.wait_idle(15)
             return s
         time.sleep(0.1)
     raise AssertionError(f"scan did not finish: {s['status']}")

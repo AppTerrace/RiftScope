@@ -17,7 +17,24 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from app import compliance, methodology, pentests, report_identity, top10, triage
+from app import (
+    APP_VERSION,
+    attachments,
+    compliance,
+    crypto_inventory,
+    evidence_integrity,
+    exploitation,
+    mappings,
+    methodology,
+    methods,
+    pentests,
+    provisions,
+    report_identity,
+    signoff,
+    top10,
+    triage,
+)
+from app import cwe as cwe_list
 from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
@@ -29,6 +46,7 @@ from app.enums import (
     Severity,
     TargetAuthKind,
     TargetType,
+    VerificationStatus,
 )
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
@@ -39,10 +57,12 @@ from app.models import (
     Finding,
     FindingAttachment,
     FindingExchange,
+    FindingRetest,
     FindingScreenshot,
     Pentest,
     Project,
     ResolutionGuide,
+    RetestRound,
     Scan,
     Target,
     User,
@@ -51,7 +71,7 @@ from app.reporting import firm
 from app.reporting.methodology_text import TITLES as CASE_TITLES
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
-from app.scanning import cve_feed, exchanges, followups
+from app.scanning import cve_feed, exchanges, followups, impact
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -75,53 +95,6 @@ STATUS_GROUPS: list[tuple[str, tuple[FindingStatus, ...]]] = [
     ("risk_accepted", (FindingStatus.RISK_ACCEPTED,)),
     ("false_positive", (FindingStatus.FALSE_POSITIVE,)),
 ]
-
-
-# Readable names for the weaknesses the engines report most.
-CWE_NAMES = {
-    "CWE-0": "Unclassified observation",
-    "CWE-16": "Security misconfiguration",
-    "CWE-20": "Improper input validation",
-    "CWE-22": "Path traversal",
-    "CWE-78": "OS command injection",
-    "CWE-79": "Cross-site scripting",
-    "CWE-89": "SQL injection",
-    "CWE-120": "Buffer overflow",
-    "CWE-125": "Out-of-bounds read",
-    "CWE-200": "Information exposure",
-    "CWE-209": "Error message information leak",
-    "CWE-306": "Missing authentication",
-    "CWE-307": "No limit on authentication attempts",
-    "CWE-319": "Cleartext transmission",
-    "CWE-326": "Inadequate encryption strength",
-    "CWE-327": "Broken or risky cryptography",
-    "CWE-347": "Signature not verified",
-    "CWE-352": "Cross-site request forgery",
-    "CWE-434": "Unrestricted file upload",
-    "CWE-502": "Deserialization of untrusted data",
-    "CWE-538": "Sensitive file exposure",
-    "CWE-540": "Sensitive information in source code",
-    "CWE-548": "Directory listing",
-    "CWE-601": "Open redirect",
-    "CWE-610": "Reference to a resource someone else may control",
-    "CWE-611": "XML external entity (XXE)",
-    "CWE-614": "Insecure cookie attributes",
-    "CWE-639": "Access to another user's object (IDOR)",
-    "CWE-644": "Untrusted HTTP header used to build the response",
-    "CWE-693": "Missing protection mechanism",
-    "CWE-770": "No limit on the resources a request may use",
-    "CWE-798": "Hard-coded credentials",
-    "CWE-942": "Permissive CORS policy",
-    "CWE-1004": "Cookie readable by script (no HttpOnly)",
-    "CWE-1021": "Missing browser hardening header",
-    "CWE-1104": "Unmaintained third-party component",
-    "CWE-1275": "Cookie sent with cross-site requests (no SameSite)",
-    "CWE-1321": "Prototype pollution",
-    "CWE-1336": "Server-side template injection",
-    "CWE-1392": "Default credentials",
-    "CWE-1395": "Vulnerable third-party component",
-    "CWE-1427": "Prompt injection",
-}
 
 
 def _resolution_index(db: Session, cwes: set[str]) -> dict[tuple[str, str], ResolutionGuide]:
@@ -173,9 +146,13 @@ def _finding_dict(
         "description": f.description,
         "severity": f.severity.value,
         "confidence": f.confidence.value,
-        # A person's CVSS 3.1 rating where they gave one, else the engine's.
+        # A person's CVSS 3.1 rating where they gave one, else the rating the
+        # finding's source gave, with the CVSS version its vector declares
+        # (app/cvss_version.py): 3.1 or 3.0 from an engine, sometimes 2.0 or
+        # 4.0 from an imported file. The keys are named for the common case.
         "cvss3_score": f.person_cvss3_score if f.person_cvss3_vector else f.cvss_score,
         "cvss3_vector": f.person_cvss3_vector or f.cvss_vector,
+        "cvss3_version": f.cvss3_shown_version,
         "cvss3_by_person": bool(f.person_cvss3_vector),
         # What a person added (app/routers/finding_work.py).
         "steps_to_reproduce": f.steps_to_reproduce,
@@ -229,6 +206,11 @@ def _finding_dict(
         # What the remediation advice is tailored with: which check found it,
         # where the target lives, and the stack its code examples are written for.
         "test_class": f.test_class,
+        # The registered check that filed it, its version, and the version of
+        # the definitions it was filed under (docs/checks.md).
+        "check_id": f.check_id,
+        "check_version": f.check_version,
+        "definitions_version": f.definitions_version,
         # The compliance controls a person mapped it to, and the same on one line.
         "compliance": compliance.resolve(f.compliance),
         "compliance_text": compliance.short_text(f.compliance),
@@ -246,20 +228,34 @@ def _finding_dict(
     }
 
 
-def _epss(table: cve_feed.Exploitation | None, cve: str) -> dict | None:
-    """EPSS for a finding's CVE field, as a report carries it: None when the
-    finding names no CVE, ``known`` False when the feed scores none of them."""
-    view = cve_feed.epss_view(table, cve)
+def _epss(f: Finding, table: cve_feed.Exploitation | None) -> dict | None:
+    """EPSS for a finding, as a report carries it: None when the finding names
+    no CVE, ``known`` False when it keeps no score. The values are the ones
+    the finding keeps (app/exploitation.py), so a report says which score, of
+    which day and model, the finding was rated with; what the feed in use says
+    at the time of the report is ``now``, and only where it differs."""
+    view = exploitation.epss_shown(f, table)
     if view is None:
         return None
+    now = view.now
     return {
         "known": view.known,
         "cve": view.cve,
         "score": view.score,
         "percentile": view.percentile,
         "scored_on": view.scored_on.isoformat() if view.scored_on else None,
+        "model_version": view.model_version,
         "age_days": view.age_days,
         "stale": view.stale,
+        "now": {
+            "cve": now.cve,
+            "score": now.score,
+            "percentile": now.percentile,
+            "scored_on": now.scored_on.isoformat() if now.scored_on else None,
+            "model_version": now.model_version,
+        }
+        if now is not None
+        else None,
     }
 
 
@@ -270,7 +266,10 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
         return
     kept = db.scalars(
         select(FindingExchange)
-        .where(FindingExchange.finding_id.in_(list(by_id)))
+        .where(
+            FindingExchange.finding_id.in_(list(by_id)),
+            FindingExchange.superseded_at.is_(None),
+        )
         .order_by(
             FindingExchange.finding_id,
             (FindingExchange.role == "retest").asc(),
@@ -289,7 +288,10 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
         ]
     shots = db.scalars(
         select(FindingScreenshot)
-        .where(FindingScreenshot.finding_id.in_(list(by_id)))
+        .where(
+            FindingScreenshot.finding_id.in_(list(by_id)),
+            FindingScreenshot.superseded_at.is_(None),
+        )
         .options(undefer(FindingScreenshot.data))
     ).all()
     for shot in shots:
@@ -297,7 +299,59 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             "content_type": shot.content_type,
             "size": shot.size,
             "data": base64.b64encode(shot.data).decode("ascii"),
+            "digest": shot.digest,
+            "digest_alg": shot.digest_alg,
+            "intact": evidence_integrity.screenshot_intact(shot),
         }
+
+
+def _attach_retests(db: Session, rows: list[dict], viewer: User) -> None:
+    """Give each finding of a report its retests on record (app/retests.py),
+    oldest first: how it was retested, who did it or started it, when, in
+    which round and with what outcome. People are named for the team: a
+    report a client viewer generates does not say who (app/retest_view.py)."""
+    for row in rows:
+        row["retests"] = []
+    by_id = {uuid.UUID(d["id"]): d for d in rows}
+    if not by_id:
+        return
+    kept = db.scalars(
+        select(FindingRetest)
+        .where(FindingRetest.finding_id.in_(list(by_id)))
+        .order_by(FindingRetest.finding_id, FindingRetest.created_at, FindingRetest.id)
+    ).all()
+    if not kept:
+        return
+    # Read here: app/retests.py reads the reports' own modules.
+    from app import retest_view
+
+    who = retest_view.names(db, viewer, [r.performed_by for r in kept])
+    wanted = {r.round_id for r in kept if r.round_id}
+    rounds: dict[uuid.UUID, str] = {}
+    if wanted:
+        for round_id, name in db.execute(
+            select(RetestRound.id, RetestRound.name).where(RetestRound.id.in_(wanted))
+        ):
+            rounds[round_id] = name
+    for r in kept:
+        by_id[r.finding_id]["retests"].append(
+            {
+                # engine | plan | person
+                "kind": r.kind,
+                # "" while not known | fixed | still_there | inconclusive
+                "outcome": r.outcome,
+                "by": who.get(r.performed_by, "") if r.performed_by else "",
+                "started_at": r.created_at.isoformat() if r.created_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+                "round_id": str(r.round_id) if r.round_id else None,
+                "round": rounds.get(r.round_id, "") if r.round_id else "",
+                "status_before": r.status_before,
+                "status_after": r.status_after,
+                # A person's: what was done, in their words. The engine's and
+                # a plan's: why there was no verdict, where there was none.
+                "note": r.note,
+            }
+        )
 
 
 # Pictures a person attached that a report prints under their finding: this
@@ -315,9 +369,14 @@ def _attach_files(db: Session, rows: list[dict]) -> None:
     by_id = {uuid.UUID(d["id"]): d for d in rows}
     if not by_id:
         return
+    # A client's signed acceptance of the risk is not evidence of the finding:
+    # it is named with the acceptance (reporting/firm.py ``acceptances``).
     files = db.scalars(
         select(FindingAttachment)
-        .where(FindingAttachment.finding_id.in_(list(by_id)))
+        .where(
+            FindingAttachment.finding_id.in_(list(by_id)),
+            FindingAttachment.kind == attachments.EVIDENCE,
+        )
         .order_by(FindingAttachment.finding_id, FindingAttachment.created_at, FindingAttachment.id)
     ).all()
     figures: dict[uuid.UUID, dict] = {}
@@ -476,19 +535,80 @@ def _stats(findings: list[dict]) -> dict:
 
 def _owasp_label(row: dict, lang: str, edition: str) -> str:
     """A finding's OWASP categories in one line: of the edition the report
-    counts by first, then of the other, then of the API list. One filed under
+    counts by first, then of the other, then of the API list and of a list for
+    AI applications. One filed under
     another list (an app's, under the Mobile Top 10) is shown as written."""
     filed = row["owasp"]
-    order = (edition, *(e for e in top10.EDITIONS if e != edition), top10.API_2023)
+    order = (
+        edition,
+        *(e for e in top10.editions() if e != edition),
+        *top10.api_lists(),
+        *top10.ai_lists(),
+    )
     said = [top10.label(filed[key], lang) for key in order if filed.get(key)]
     return " · ".join(said) or row["owasp_category"]
 
 
-def _top10(findings: list[dict], lang: str, edition: str) -> dict:
+# How far a category was tested, as a row of the table says it.
+T10_FINDINGS, T10_TESTED, T10_PARTLY = "findings", "tested", "partly"
+T10_NOT_TESTED, T10_PERSON, T10_NO_CASE = "not_tested", "person", "no_case"
+_T10_RAN = (methodology.TESTED, methodology.BY_HAND)
+_T10_SOME = (methodology.PARTLY_TESTED, methodology.INCOMPLETE, methodology.FINDING)
+
+
+def _top10_testing(code_cases: tuple[str, ...], coverage: list[dict]) -> dict:
+    """Where the test cases that bear on one category stand, over the
+    targets of the report the method applies to: one count per case and
+    target. A case a person recorded as not applicable to a target is left
+    out for that target."""
+    counts = {"tested": 0, "partly": 0, "not_tested": 0, "person": 0, "total": 0}
+    wanted = set(code_cases)
+    for target in coverage:
+        for item in target["items"]:
+            if item["id"] not in wanted or item["status"] == methodology.NOT_APPLICABLE:
+                continue
+            counts["total"] += 1
+            if item["status"] in _T10_RAN:
+                counts["tested"] += 1
+            elif item["status"] in _T10_SOME:
+                counts["partly"] += 1
+            elif item["status"] == methodology.NOT_TESTED:
+                counts["not_tested"] += 1
+            else:
+                counts["person"] += 1
+    return counts
+
+
+def _top10_state(total: int, cases: dict) -> str:
+    """A category with nothing filed under it was tested, tested in part,
+    not tested, or is a person's to test: the table says which, so that an
+    empty row is not read as a sound one."""
+    if total:
+        return T10_FINDINGS
+    if not cases["total"]:
+        return T10_NO_CASE
+    if cases["tested"] == cases["total"]:
+        return T10_TESTED
+    if cases["tested"] or cases["partly"]:
+        return T10_PARTLY
+    if cases["not_tested"]:
+        return T10_NOT_TESTED
+    return T10_PERSON
+
+
+def _top10(
+    findings: list[dict], lang: str, edition: str, coverage: list[dict] | None = None
+) -> dict:
     """The findings by category of one edition of the Top 10: every category
     of the list, in its order, with the findings filed under it. A false
     positive is in no row; a finding whose weakness is in no category of the
-    edition is counted beside the table, not left out in silence."""
+    edition is counted beside the table, not left out in silence.
+
+    ``coverage``: the report's coverage matrix (:func:`_methodology`). With
+    it each row also says how far the category was tested: by the cases of
+    the method that bear on it (``methodology.cases_of_top10``) and where
+    each stands on each target. Without one — no target of the report is of
+    a kind the method applies to — the rows say nothing of testing."""
     rows: dict[str, dict] = {
         code: {
             "code": code,
@@ -515,12 +635,19 @@ def _top10(findings: list[dict], lang: str, edition: str) -> dict:
         worst = row["worst"]
         if worst is None or _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(worst)]:
             row["worst"] = f["severity"]
+    if coverage:
+        of = methodology.cases_of_top10(edition)
+        for code, row in rows.items():
+            row["cases"] = _top10_testing(of.get(code, ()), coverage)
+            row["testing"] = _top10_state(row["total"], row["cases"])
     return {
         "edition": edition,
         "label": f"OWASP Top 10:{edition}",
         "rows": list(rows.values()),
         "filed": sum(row["total"] for row in rows.values()),
         "unfiled": unfiled,
+        # Whether the rows say how far each category was tested.
+        "tested": bool(coverage),
     }
 
 
@@ -545,7 +672,7 @@ def _categories(findings: list[dict], limit: int = 6) -> list[dict]:
             continue
         cwe = f["cwe"]
         c = counts.setdefault(
-            cwe, {"cwe": cwe, "name": CWE_NAMES.get(cwe, cwe), "count": 0, "worst": "info"}
+            cwe, {"cwe": cwe, "name": cwe_list.short_name(cwe) or cwe, "count": 0, "worst": "info"}
         )
         c["count"] += 1
         if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(c["worst"])]:
@@ -583,6 +710,10 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
         analyses.setdefault(a.target_id, []).append(a)
     per_target = []
     requests = checks = 0
+    # What the latest run of each target sent under each impact class
+    # (app/scanning/impact.py), as its stages recorded it; a run from before
+    # they did adds nothing here.
+    sent_as: dict[str, dict[str, int]] = {}
     first: datetime | None = None
     last: datetime | None = None
     for t in targets:
@@ -618,6 +749,11 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
             )
         requests += reqs
         checks = max(checks, n_checks)
+        for at, stage in enumerate((newest.timeline or []) if newest else []):
+            if isinstance(stage, dict) and isinstance(stage.get("sent"), dict):
+                sent_as[f"{t.id}:{at}"] = {
+                    str(k): int(v) for k, v in stage["sent"].items() if isinstance(v, int)
+                }
         for s in mine:
             when = s.finished_at or s.created_at
             first = when if first is None or when < first else first
@@ -638,10 +774,60 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     return {
         "scans_completed": len(scans),
         "requests_latest": requests,
+        # {class: requests}, least first; empty where no run recorded it.
+        "impact_sent": impact.totals(sent_as),
         "checks": checks,
         "first_scan_at": first.isoformat() if first else None,
         "last_scan_at": last.isoformat() if last else None,
         "targets": per_target,
+    }
+
+
+def _method_records(
+    db: Session, project: Project, targets: list[Target], data: dict
+) -> dict[str, int]:
+    """What the engagement has on record, by the names a table of phases may
+    use (app/methods.py, ``RECORDS``): each a count this dataset already
+    holds, so that a phase is stated as carried out on nothing else."""
+    coverage = data["coverage"]
+    sent = coverage.get("impact_sent") or {}
+    cases = 0
+    for target in data.get("methodology") or []:
+        n = target["summary"]
+        cases += n["tested"] + n["by_hand"] + n["partly"] + n["finding"]
+    return {
+        "roe_signed": int(project.roe_signed_on is not None),
+        "targets_verified": sum(
+            1 for t in targets if t.verification_status == VerificationStatus.VERIFIED
+        ),
+        "places_known": int(coverage.get("places_known") or 0),
+        "requests_reads": int(sent.get("reads", 0)),
+        "requests_probes": int(sent.get("probes", 0)),
+        # A mobile build that was analysed stands where a completed scan does.
+        "scans_completed": sum(int(t["scans"]) for t in coverage.get("targets") or []),
+        "cases_tested": cases,
+        "design_rules": int(coverage.get("design_rules") or 0),
+        "requests_attack": int(sent.get("changes_state", 0)) + int(sent.get("destructive", 0)),
+        "attack_scans": int(bool(coverage.get("destructive"))),
+        # The report that states this is itself the record of reporting.
+        "report": 1,
+        # Retests of these targets' findings that ended with an outcome
+        # (app/retests.py): the engine's, a plan's or a person's.
+        "retests": int(
+            db.scalar(
+                select(func.count())
+                .select_from(FindingRetest)
+                .join(Finding, Finding.id == FindingRetest.finding_id)
+                .where(
+                    Finding.target_id.in_([t.id for t in targets]),
+                    FindingRetest.outcome != "",
+                )
+            )
+            or 0
+        )
+        if targets
+        else 0,
+        "findings_reported": int(coverage.get("findings_reported") or 0),
     }
 
 
@@ -1033,11 +1219,23 @@ def build_dataset(
     stack_by_id = {t.id: t.tech_stack for t in targets}
     url_by_id = {t.id: t.base_url for t in targets}
 
+    # What stands behind each finding, read from what is stored now: a
+    # report never rests on a column that went stale, and reading changes
+    # no finding (app/signoff.py).
+    evidence_states = signoff.states(db, project.id)
     stmt = select(Finding).where(Finding.project_id == project.id)
     if wanted is not None:
         stmt = stmt.where(Finding.target_id.in_([t.id for t in targets]))
     findings = db.scalars(stmt).all()
+    signer_ids = {f.signed_off_by for f in findings if f.signed_off_by is not None}
+    signers = (
+        {u.id: u.name or u.email for u in db.scalars(select(User).where(User.id.in_(signer_ids)))}
+        if signer_ids
+        else {}
+    )
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
+    # What each finding was issued under, as on record (app/mappings.py).
+    issued = mappings.of(db, [f.id for f in findings])
     latest = latest_scans(db, {t.id for t in targets})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
 
@@ -1046,12 +1244,13 @@ def build_dataset(
     leads: list[dict] = []
     # What the CVE feed in use says of exploitation (app/scanning/cve_feed.py),
     # read once for the report.
-    exploitation = cve_feed.exploitation(db)
+    exploitation_table = cve_feed.exploitation(db)
     for f in findings:
         observed = in_latest_scan(f, latest, apk)
-        lead = triage.is_lead(f.status, f.confidence, f.is_manual)
+        lead = triage.lead(f)
         if lead and not observed:
             continue
+        signed = f.signed_off_at is not None
         d = _finding_dict(
             f,
             host_by_id.get(f.target_id, ""),
@@ -1059,11 +1258,37 @@ def build_dataset(
             idx,
             url_by_id.get(f.target_id, ""),
         )
+        # On CISA's catalogue, with the day it was added and the catalogue
+        # that said so, as the finding keeps them.
         d["known_exploited"] = f.known_exploited
-        d["epss"] = _epss(exploitation, f.cve)
+        d["known_exploited_added_on"] = f.kev_added_on.isoformat() if f.kev_added_on else None
+        d["known_exploited_catalog_version"] = f.kev_catalog_version
+        d["known_exploited_catalog_date"] = (
+            f.kev_catalog_date.isoformat() if f.kev_catalog_date else None
+        )
+        d["epss"] = _epss(f, exploitation_table)
         # Its category of each edition of the Top 10, and of the API list on
-        # a target that is an API (app/top10.py).
-        d["owasp"] = top10.shown(f.cwe, f.owasp_category, api=api_by_id.get(f.target_id, False))
+        # a target that is an API: what it was issued under, not what today's
+        # tables would make of it (app/mappings.py). With every mapping it
+        # has, the version of each standard and where each came from.
+        on_api = api_by_id.get(f.target_id, False)
+        d["owasp"] = mappings.shown(issued[f.id], f, api=on_api)
+        d["mappings"] = mappings.listed(issued[f.id], f, api=on_api)
+        # The ATT&CK techniques among them, named (app/attack.py).
+        d["attack"] = mappings.techniques(d["mappings"])
+        # Where the two editions of the Top 10 do not say the same of it, why.
+        d["owasp_note"] = " ".join(
+            mappings.top10_notes(d["mappings"], f.cwe, lang, stored=f.owasp_category).values()
+        )
+        # What stands behind it, who vouched for it, and — for a finding of
+        # the body — why the report is held back from release, if it is
+        # (app/signoff.py, app/reporting/release.py).
+        behind = evidence_states.get(f.id, f.evidence_state)
+        d["evidence_state"] = behind
+        d["signed_off_at"] = f.signed_off_at.isoformat() if f.signed_off_at else None
+        d["signed_off_by"] = signers.get(f.signed_off_by, "") if f.signed_off_by else ""
+        d["signed_off_origin"] = f.signed_off_origin if signed else ""
+        d["awaiting"] = "" if lead else signoff.holding(f.status, signed, behind)
         if lead:
             leads.append(d)
         elif observed or not triage.is_active(f.status):
@@ -1081,6 +1306,7 @@ def build_dataset(
     if with_proof:
         _attach_proof(db, current + unconfirmed)
         _attach_files(db, current + unconfirmed)
+    _attach_retests(db, current + not_observed + leads, generated_by)
     frameworks = compliance.chosen(project.compliance_frameworks)
     edition = top10.edition_of(project.owasp_top10)
 
@@ -1107,23 +1333,49 @@ def build_dataset(
         row["mitigation"] = mitigation_for(row, row.pop("guide"), lang, row["stack"])
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
-        row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
+        # The name a report prints, and what the installed CWE list says of
+        # the identifier (app/cwe.py): a report counts the ones it does not allow.
+        row["cwe_name"] = cwe_list.short_name(row["cwe"])
+        row["cwe_state"] = cwe_list.state(row["cwe"])
         row["owasp_label"] = _owasp_label(row, lang, edition)
         # The controls it was mapped to, among the frameworks the project is
         # held to, and titled in the report's language.
         row["compliance"] = compliance.resolve(row["compliance"], lang, frameworks=frameworks)
         row["compliance_text"] = compliance.short_of(row["compliance"])
+        # Each control with the version of its framework it was approved
+        # under (app/mappings.py).
+        versions = {(m["standard"], m["item"]): m["version"] for m in row["mappings"]}
+        for ref in row["compliance"]:
+            fw = compliance.FRAMEWORKS.get(ref["framework"])
+            ref["version"] = versions.get(
+                (ref["framework"], ref["control"]), fw.version if fw else ""
+            )
 
     stats = _stats(current)
     stats["risk_rating"] = _risk_rating(stats)
     stats["not_observed"] = len(not_observed)
     stats["leads"] = len(leads)
     stats["leads_high"] = len(unconfirmed)
+    # The findings of the body that hold the report back from release.
+    held = [d for d in current + not_observed if d["awaiting"]]
+    stats["awaiting_sign_off"] = sum(1 for d in held if d["awaiting"] == signoff.NO_SIGN_OFF)
+    stats["no_evidence"] = sum(1 for d in held if d["awaiting"] == signoff.NO_EVIDENCE)
 
+    # Which test cases of the method were run, found something, or are left
+    # for a person — per target. Read before the Top 10 table, whose rows
+    # say how far each category was tested.
+    coverage_matrix = _methodology(
+        db,
+        targets,
+        lang,
+        {row["id"]: row["ref"] for row in current + not_observed + leads},
+    )
     data: dict = {
         "meta": {
             "tool": "RiftScope",
-            "version": "0.1",
+            # The product's version (the shape of a JSON export has its own:
+            # app/reporting/export_schema.py).
+            "version": APP_VERSION,
             "lang": lang,
             "generated_at": datetime.now(UTC).isoformat(),
             "generated_by": generated_by.name or generated_by.email,
@@ -1192,7 +1444,7 @@ def build_dataset(
         "categories": _categories(current),
         # The findings by category of the Top 10, in the edition the project
         # counts by.
-        "owasp_top10": _top10(current, lang, edition),
+        "owasp_top10": _top10(current, lang, edition, coverage_matrix),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
         "coverage": {
@@ -1201,14 +1453,7 @@ def build_dataset(
             **_ahead_of_time(db, targets),
             **_how_it_was_done(db, targets, current),
         },
-        # Which test cases of the method were run, found something, or are
-        # left for a person — per target.
-        "methodology": _methodology(
-            db,
-            targets,
-            lang,
-            {row["id"]: row["ref"] for row in current + not_observed + leads},
-        ),
+        "methodology": coverage_matrix,
     }
     # Whose report it is, what a person wrote for it, who tested, what
     # happened when, what was covered against the scope and who accepted
@@ -1222,4 +1467,31 @@ def build_dataset(
         db, targets, latest, data["coverage"]["targets"], data["methodology"]
     )
     data["acceptances"] = firm.acceptances(db, current)
+    # The methods the report names, and which of their phases the records
+    # above show (app/methods.py).
+    on_record = _method_records(db, project, targets, data)
+    data["methods"] = methods.statement(on_record, lang)
+    # The provisions about the test itself, of the frameworks the project is
+    # held to, and what the same records show of each (app/provisions.py).
+    # Only for a framework the project chose: one that chose nothing is
+    # proposed controls of four all the same (``compliance.chosen``), and a
+    # report does not say of such a project that it is held to PCI DSS.
+    asked = frameworks if project.compliance_frameworks else ()
+    data["engagement_provisions"] = provisions.statement(asked, on_record, lang)
+    # The public-key algorithms the scans and app analyses saw the targets
+    # use, and what NIST IR 8547 says of each (app/crypto_inventory.py):
+    # information for migration planning, counted in no figure above. None
+    # where nothing was read; the report then has no such section.
+    data["crypto_inventory"] = crypto_inventory.for_report(db, targets)
+    # Every standard and version this report used (app/mappings.py); stored
+    # on the report when it is generated.
+    data["standards"] = mappings.manifest(data)
     return data
+
+
+def __getattr__(name: str) -> Any:
+    # The names a report prints were a literal here; they are data now
+    # (app/standards/riftscope_cwe_choices.json).
+    if name == "CWE_NAMES":
+        return dict(cwe_list._choices().get("names") or {})
+    raise AttributeError(name)

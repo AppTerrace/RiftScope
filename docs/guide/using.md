@@ -74,9 +74,53 @@ part is missing:
 
 - the target is ready and its ownership is verified;
 - its project is active, with a signed Rules of Engagement on file;
-- today is inside the project's authorization window;
+- today is inside the project's authorization window, and inside the hours
+  of the day the document allows, where it names any;
 - the Rules of Engagement cover what this target needs (port scans for a
-  network range, private addresses for a target at one).
+  network range, private addresses for a target at one);
+- the target is in the scope of the project's authorization on record, and
+  not among the hosts it puts out of scope;
+- nobody has halted the testing of the project.
+
+### The authorization on record
+
+Activating a project records what its Rules of Engagement permit as
+**version 1 of its authorization**: who signed and when, the window, the
+targets the project has at that moment, what is switched on (private
+addresses, port scans, destructive testing and so on), and the document with
+its fingerprint. The Activate dialog also takes, under *More of what the
+document says*, the hosts that are out of scope, the hours of the day, the
+signatory's title and how to reach them, the most requests a second the
+document allows, an emergency contact, and how data is to be handled. Set up
+a draft completely (targets, switches) before you activate it.
+
+A login can sign in somewhere else than its target: at a single sign-on
+service, or where a token is renewed. Those **sign-in hosts** are part of
+the record. Activation records the ones the project's logins name; after
+that, a login with a new sign-in host is saved only once an amendment has
+named the host, and a host taken out of the record stops the targets whose
+logins still use it.
+
+Where the record names a rate, nothing sent to the project's targets goes
+above it: a plan asked for more is lowered and says so, a target's own
+ceiling (its *Scan settings*) can be lower and not higher, and a retest
+during a scan takes turns with the scan.
+
+From then on the project stays inside that record. Testing less is yours to
+decide: close the window earlier, switch something off. Going beyond it
+needs the signatory's permission in writing, recorded as an **amendment**
+(the project's Settings → Rules of Engagement → **Amend…**): a sentence on
+what changes and why, the amended document or signed letter as a file, and
+the terms that change. That covers a longer window, a technique the record
+does not permit, a target added after activation, a new document, and a
+correction of who signed. An amendment is in force at once, and a scan it no
+longer covers stops. Earlier versions are kept and listed under the one in
+force, and all of them, with their documents, are kept when the project is
+deleted.
+
+A switch that the record does not cover opens the amendment instead of
+switching. An API token can neither activate a project nor amend its
+authorization.
 
 ## 3. Plan a scan
 
@@ -84,7 +128,7 @@ Start one from **Scans** or from the target's page.
 
 | Choice | Meaning |
 |---|---|
-| **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
+| **Profile** | *Quick* reports High and Critical findings only: those whose CVSS base score is 7.0 or more (a finding that carries no CVSS vector is kept by its label). *Full* reports every severity. *Focus* tests the API functions you approved from a specification. What each profile keeps, and which checks each intensity runs, ship as a data file (`api/app/scanning/profiles.yaml`). |
 | **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate, crawls further, and looks for what no page links to: folders beneath the ones found, copies left beside the files read, and parameter names a page reads without showing them. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, a sign-in in a browser, HTTP Digest, or a client certificate. Further accounts let the scan test what one user can see of another's. |
@@ -99,6 +143,19 @@ is not the target's, a description cut at 1,000 functions) — approve the
 functions a scan may ask. gRPC methods and the fields of a GraphQL schema are
 listed as *Not sent*: the engine does not test them as functions.
 
+A Focus scan stays on those functions. The checks that choose their own
+addresses (fixed paths under the origin, the usual places of an API
+description) are left out of its plan even when named, Nuclei and ZAP do not
+run in it, the account check follows no links, and the scan's own client
+refuses a request to any other path and logs the refusal. The exceptions are
+a sign-in's requests, the signed-in page named in the target's sign-in
+settings, and the one request that asks whether a target that went silent
+answers again. What fills a `{placeholder}` of a function's path is that
+function's input: an attack class in the plan may put its payload there. The plan says what
+was left out. Starting the scan with *stay on the functions* switched off
+(`focus_only: false`) lifts all of this, and the plan then says nothing of
+staying.
+
 A crawl reads up to a number of pages and links deep that Scan configuration
 sets for each intensity (Thorough reads the most). In an Active or Thorough
 scan it also fills in a search or a filter sent by GET once and reads what
@@ -108,6 +165,31 @@ named for what it does, or a form sent by POST.
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
 been sent at this point.
+
+Under *What it sends* the plan names the **impact classes** it carries: what
+its requests can do to the target. Every check declares one, and the run
+refuses a request under a class its plan does not carry.
+
+| Class | A request of it |
+|---|---|
+| **Reads** | What a visitor's browser could send: an address the site links or publishes. Nothing made to break anything. |
+| **Signs in** | Signing the test accounts in and out. |
+| **Probes with input** | A request that reads, carrying input made to provoke: an injection string, a forged header, a guessed path. |
+| **Changes state** | The target's own functions that write: a form sent, an object changed. What it makes stays. |
+| **Destructive** | Made to break in or break: attack payloads, guessed passwords, uploaded files. |
+
+A scan without the destructive authorization carries the first three at
+most. That is **safe mode**: it sends no request that changes state, except
+signing the test accounts in and out. The last two are carried only by a
+scan that holds both keys of the destructive authorization. Which check is
+of which class is listed in `docs/impact-classes.md`.
+
+Two limits. A link that changes something when it is merely requested, and
+is not named for what it does (no *add*, *delete* or the like in its
+address), is requested like any page: add such a word to the target's scan
+settings, or exclude the path. And inside an HTTPS connection RiftScope does
+not see what Nuclei or ZAP send; there their own settings hold them to their
+class.
 
 A sign-in can carry more than its method. Each is a switch under the
 target's **Login**, and each says what it does behind its ⓘ.
@@ -135,6 +217,15 @@ checked again at the moment it starts.
 **The kill switch** (on the Scans page) halts all scanning at once. What the
 scans had found is kept. Resuming is for a Lead or an Admin, or whoever
 halted it.
+
+**Halt testing** (on a project's page) stops the testing of that project
+and no other: for the call that comes during an engagement. It asks why.
+The project's running scans end at their next request and keep what they
+found, and no scan of its targets starts, by hand or by schedule, until the
+halt is lifted. The page says who halted it, when and why. Anyone who may
+run a scan can halt; lifting it is for a Lead or an Admin, or whoever halted
+it, signed in (an API token can halt and cannot lift). Scans the halt ended
+are not started again: plan them again if they are still needed.
 
 ### A scan that waits for a code
 
@@ -179,6 +270,10 @@ A scan's page shows what it found and what it tested.
   A check that did not finish has not shown the target to be clean. Findings
   it reported earlier are not treated as fixed.
 - **Requests** — every request the scan sent, which a check's line filters.
+- **Sent as** — how many requests the run sent under each impact class
+  (*1,240 Reads · 6 Signs in · 310 Probes with input*). A request refused
+  because its class is not one the plan carries is in the request log as
+  blocked, with that reason.
 - **What changed** since the target's previous scan: findings that are new,
   reopened or no longer seen. Under it, **New on the target** counts the
   hosts, open ports and API functions this scan saw that the target's last
@@ -196,7 +291,7 @@ A finding moves through these states:
 | State | Meaning |
 |---|---|
 | Open | Reported, not yet looked at. |
-| Confirmed | A tester agrees it is real. |
+| Confirmed | A tester agrees it is real, and has signed it off. |
 | Assigned / In progress | Someone is fixing it. |
 | Fix claimed | The fixer says it is done. |
 | Retesting | It is being checked again. |
@@ -210,6 +305,33 @@ be shown to the person who has to fix it. A later scan says of each earlier
 finding whether it was **reported again**, is **no longer observed**, or was
 **not checked** this time.
 
+### Signing a finding off
+
+A finding records two things beside its state: **what stands behind it**, and
+**who vouched for it**.
+
+- What stands behind it is *proof on record* (a request and its answer, a
+  screenshot, or a file you attached), *a description* (the engine's note, or
+  the steps you wrote), or *nothing*. What a retest kept is evidence of the
+  retest, not of the finding.
+- **Confirm** is the sign-off: you vouch for the finding with what stands
+  behind it, and your name and the time are recorded. Only a signed-in
+  person can: an API token cannot confirm a finding, and a model cannot. A
+  finding with nothing behind it is not confirmed until you attach a file or
+  write the steps to reproduce it.
+- A finding you write by hand with evidence is signed off by you as you save
+  it. Written with nothing behind it, or through an API token, it is a lead.
+- A finding that was taken further before anybody vouched for it (its risk
+  was accepted, or a scan closed it) is marked **Not signed off**; **More →
+  Sign off** signs it without changing its state.
+- The sign-off stays while the finding is fixed, retested, closed and
+  reopened. It is withdrawn when you move a confirmed finding back to open,
+  and when the finding is marked false positive.
+
+A finding's **Trace** says who signed it off and when. A report prints it for
+each finding, and is not released while a finding in its body has no sign-off
+or nothing behind it (see *Report*).
+
 ### Retesting a fix
 
 Every finding can be retested. How depends on what found it, and the
@@ -221,6 +343,16 @@ finding's page offers the right action:
 | A class that changes the target (SQL injection, command injection, file upload, brute force, API access control, API input validation) | **Plan a retest**: a plan of that class alone, aimed at where the finding was found. It waits for approval like any plan, and is made only where the project has destructive testing granted. |
 | A person (written by hand or imported), or anything the engine cannot ask again: the page says why | **Record retest**: you retest by hand and record what you found. |
 
+- **Retest this check** and **Re-run this check** send requests to the
+  target, so they run under the approval a scan runs under. Signed in, your
+  click is that approval, and the audit entry says what was approved: the
+  check and its version, the impact classes of its requests, who asked and
+  who approved. Where the approval policy asks for a second person for every
+  plan (Scan configuration → *Second approver: always*), your click is put
+  on record as a request and nothing is sent; it starts when somebody else
+  who may run scans asks for the same. An API token's call is always a
+  request (it answers `202`), which a signed-in person approves the same
+  way. A request stands for seven days.
 - The engine's retest of an account check's finding signs in the accounts the
   finding names. Where one of them can no longer sign in, the retest says so
   and moves nothing.
@@ -246,6 +378,11 @@ every finding of a report that is still open, or the findings you choose.
 
 - The engine retests what it can by itself, one finding after the other. It
   waits while a scan runs on a finding's target.
+- The engine's part runs under the same approval as a single retest. A
+  round an API token starts, or one you start where the policy asks for a
+  second person, is made and waits: its page shows **Approve and start** to
+  a signed-in person who may run scans (the second person: not the one who
+  started it). Nothing is sent before.
 - Each finding that needs a plan gets one, which waits for approval.
 - Each finding only a person can retest is listed as theirs, with **Record
   retest** beside it.
@@ -277,6 +414,18 @@ Every change is listed under **History** with what was changed, and kept in
 the audit log with what each field was and became. Secrets typed into the
 evidence or the steps are masked when they are saved.
 
+**Requests kept** on a finding is what the scan sent and what it was
+answered, masked. Each record has a tab **Record**: when the request was
+sent, when the record was stored, and the SHA-256 digest taken when it was
+stored. The record is checked against its digest every time it is opened and
+every time a report is built. One that no longer matches is marked *Changed
+after it was stored*, in the application and in the report, and the audit
+log gets an entry: do not rely on it, and run the check again. Proof an
+earlier scan kept is not replaced when a newer scan reports the finding
+again; it is listed under **Earlier proof**. Records from before digests
+were kept say that their digest was taken at an upgrade, and records of an
+external engine or an import carry no send time.
+
 **Attachments** on the Details tab takes PNG and JPEG pictures, PDFs, text
 files and HAR recordings, 15 MB each and 20 a finding, each with a caption.
 The technical report prints the pictures as evidence figures. A file is kept
@@ -288,14 +437,23 @@ read the finding, a client viewer too, may download its attachments.
 in reports beside the CVSS 4.0 rating, which stays the finding's severity.
 
 **Rating → EPSS**, on a finding that names a CVE: FIRST's estimate that the
-CVE is exploited in the next 30 days, its percentile, and the day it was
-made, beside **Known exploited** when CISA's catalogue lists the CVE. Both
+CVE is exploited in the next 30 days, its percentile, and the day the score
+is as of, beside **Known exploited** when CISA's catalogue lists the CVE. Both
 come with the CVE feed (the `cve-db` definitions package, from the Update
 Server's vulnerability feed), on the feed's schedule: nothing is fetched to
 show them, and an installation without the feed reads "Not known". A score
 more than 30 days old says how old it is. EPSS changes neither the severity
 nor the priority (a CVE on CISA's catalogue proposes a priority one step
-higher, as before). The technical report prints the same beside the CVE.
+higher, as before).
+
+The finding keeps what the feed said when it was last stored: by a scan
+(each time it is seen again), when a person writes it or changes its CVEs,
+and by an import. So the score shown is the one the finding was rated with,
+with its day and the version of the EPSS model, and the mark carries the day
+CISA added the CVE and the catalogue version that was read. Where the feed
+in use says something else today, that value stands beside it as "now". The
+technical report prints the same beside the CVE, and the JSON and SARIF
+exports carry it.
 
 **More → Remove** takes a finding a person wrote out of the lists and the
 reports. A Lead or an Admin does it, signed in, with a reason that the audit
@@ -315,8 +473,9 @@ log keeps. An engine's finding is not removed: mark it a false positive.
 The answer counts every result of the file:
 
 - **Imported**: a new finding. It says which tool it came from and who
-  imported it, and counts as a tester's own entry: established, not a lead.
-  A person retests it (**Record retest**).
+  imported it. Another tool said it, so it is a **lead**: listed apart from
+  the findings and counted in no report until you confirm it. A person
+  retests it (**Record retest**).
 - **Already known**: the target has a finding at the same address, for the
   same parameter and weakness. Nothing is added; the finding notes that the
   tool reported it too.
@@ -390,6 +549,120 @@ newest version can be released, and a released report never changes. An
 administrator can require that another person than the one who generated a
 report releases it (Admin → Report identity); that is off unless turned on.
 
+**What holds a release back.** A report's body takes findings that a person
+signed off and that have something on record behind them. A draft shows the
+others too, each marked **Not signed off** or **No evidence on record**, and
+its summary says how many there are. Such a draft is not released: Release
+answers with how many findings hold it back and which. Confirm each (or give
+it its evidence, or mark it false positive), generate the report again, and
+release that version. A draft generated before a finding was signed off stays
+as it was generated. Leads do not hold a report back: they are in their own
+section, which says that they are not findings of the report. The ⓘ beside
+a held draft links to **Findings** narrowed to *Holding a report back only*:
+every finding past a lead that nobody signed off or that has nothing on
+record behind it, in any project you can see
+(`/findings?status=unsigned`).
+
+**The file's digest.** Each stored report has the SHA-256 digest of its
+file, taken when it was generated; the ⓘ beside a report's status shows it,
+and a download carries it in the `Repr-Digest` header. `sha256sum` on a
+downloaded file gives the same value; a copy that gives another is not that
+file. A draft and its released document are two files with two digests. The
+stored file is checked against its digest before a release and before every
+download, and one that was changed after it was stored is not handed out:
+generate the report again. A report cannot print its own digest, so a
+version prints the digest of the version it replaces. Reports from before
+digests were kept got theirs at an upgrade, and the tip says so.
+
+**The signed manifest of a released report.** The same tip has **Signed
+manifest** for a released report (`GET /api/reports/{id}/manifest`). It is
+this installation's signed statement about that report: its kind, version
+and file name, the SHA-256 of its file, who generated and who released it
+and when, and the audit entries that recorded both. Hand it over with the
+report. Whoever receives the two, and has been told the installation's key
+fingerprint (Admin → Audit, the ⓘ beside the chain's status), can check
+that the file is the one that was released, without access to RiftScope:
+
+```python
+import base64, hashlib, json
+from cryptography.hazmat.primitives import serialization
+
+def check(manifest, file_bytes, fingerprint):  # the manifest, parsed
+    key = serialization.load_pem_public_key(manifest["public_key_pem"].encode())
+    raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    assert hashlib.sha256(raw).hexdigest() == fingerprint  # the installation's key
+    key.verify(base64.b64decode(manifest["signature"]),
+               manifest["statement"].encode())  # raises if it does not hold
+    said = json.loads(manifest["statement"])
+    assert said["alg"] == "ed25519/v1"  # how it says it was signed: check it that way
+    assert said["what"] == "riftscope.report-release/v1"
+    assert hashlib.sha256(file_bytes).hexdigest() == said["report"]["sha256"]
+    return said
+```
+
+Before a manifest is signed, the report's row is held against the audit
+entry written when it was generated, and its stored file against the row. A
+report that fails either gets no manifest, and the audit log says so. A
+draft has no manifest. A manifest says which file was released and by whom;
+it says nothing about whether the report's content is right.
+
+**The record of a risk acceptance.** On a finding whose risk is accepted,
+History shows the day the acceptance ends. For those who may accept a risk,
+the ⓘ beside it has **Signed statement**
+(`GET /api/findings/{id}/risk-acceptance/record`): this installation's
+signed statement of who accepted the risk and in what role, on whose behalf
+as it was stated to them, until when and why, with the audit entry that
+recorded it. It is checked as a manifest is: the same key, the same
+signature over `statement`, and `what` is `riftscope.risk-acceptance/v1`.
+Before it is signed, the finding's row is held against that audit entry; a
+row whose end date or named person was changed outside the product gets no
+statement, and the audit log says so. The statement says what an account
+recorded here. It is not the client's own signature: have the client sign
+their acceptance, and keep that document with the statement. A technical
+report's table of accepted risks now also gives the day each was accepted.
+
+**The retest record of a finding.** A technical report prints, under each
+finding that was retested, its retests on record: when, how (the check run
+again, a scan aimed at the finding, or by hand), who started it or carried
+it out, in which round, and the outcome with the status change it made. What
+a person wrote of a retest by hand is printed under its row, and is read for
+the two claim words before the report is released. A report a client viewer
+generates does not name who retested. The JSON export has the same records
+under each finding (`retests`).
+
+**The JSON export has a published schema.** A report generated as JSON says
+which schema it follows and in which version (`meta.schema`,
+`meta.schema_version`). The schemas are JSON Schema files that come with the
+release and that the installation serves to anyone who may read reports
+(`GET /api/report-schemas`). What every key holds, how a version changes (a
+key added is a minor version, a key removed or changed a major one) and how
+to check a document against its schema are in `docs/report-export.md`. The
+comparison a delta report writes has a schema of its own.
+
+**The standards and versions a report used.** A finding is mapped to the
+OWASP Top 10 of 2021 and of 2025, to the API Security Top 10 of 2023 on a
+target that is an API, and to the controls a person approved for it. Each
+mapping is on record with the standard's version and where it came from; the
+ⓘ beside a finding's categories lists them. A technical report ends with a
+section, **Standards and versions**: every standard it refers to, in the
+version it used, with where each list was read, the SHA-256 of the list as
+shipped, and how many of its findings are mapped to each. The same list is
+stored with the report (the ⓘ beside its status; `standards` in the API),
+and is in the JSON and SARIF exports and in the audit pack. A mapping says
+which item of a standard a finding bears on. It is not a statement that the
+system meets the standard.
+
+A mapping stays as it was filed. An upgrade that ships a changed mapping
+table moves no finding and no report by itself. When the tables of the
+release in use would file some findings of a project otherwise, the Reports
+panel says how many; **Review** lists them with what each is filed under and
+what it would be, and **File again** (for whoever may release reports,
+signed in) files them under the new tables. Each finding that moves gets an
+entry in the audit log with both. Stored reports stay as they are: generate
+a report again to issue it under the new mappings. A finding is also filed
+again when a person changes its weakness or category, or a scan stores it
+with another; the audit log keeps what it was.
+
 **Who accepted a risk.** Reports and letters say a risk was formally
 accepted and name the account that accepted it and its role. They say the
 client accepted only where the acceptance was recorded as made on behalf of a
@@ -458,6 +731,48 @@ shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
 
+## What a model is sent
+
+Whatever asks a model (a proposal, a report summary, a scan's director, a
+model that writes requests, a design reading, a question) goes through one
+step first.
+
+- **Secrets** are masked: stored credentials of the project's targets,
+  tokens, keys, cookies, card numbers.
+- **Personal data** is masked: e-mail addresses, telephone numbers,
+  Indonesian identity (NIK) and tax (NPWP) numbers. An administrator can
+  leave these in for a model inside your own network
+  (`RS_AI_REDACT_PII=false`); a model outside the installation is never sent
+  them.
+- **Names** on the project's own records go out as stand-ins such as
+  `[NAME:1]`: the client organization, the project, the people named on it
+  and on its authorization, its testers. They are put back in the answer,
+  so what you read names them. A name of fewer than four letters, or one
+  that stands on none of these records, is not replaced.
+- **A request a model inside your network declined** is not passed on to a
+  model outside it. A proposal for it is not made, and says so; a design
+  section is read by the built-in reader. A design document is the
+  exception, where the project's switch allows it.
+
+**See what the model receives** on a proposal shows the text after this step, and
+how many values of each kind were masked. Stored evidence is not changed by
+any of this.
+
+**What is kept of a call.** A proposal a model answered keeps the text the
+model was sent, as it left this step, and the model's answer. The line under
+a proposal says which version of the agent's instructions asked (*Prompt
+version*); two answers with the same version were asked in the same words.
+An administrator can open **Show what the model was sent** on the proposal;
+each such read is written to the audit log. A scan's director and a model
+that writes requests keep the same for every call, with the account that
+asked for the scan. When the AI log's retention period has passed (Admin →
+Retention), the two texts are emptied and their digest stays.
+
+**A month's cap for a project.** Beside the installation's caps, the server
+can hold any one project to a number of tokens or a sum of money a month.
+A project that reaches it is answered by the built-in forms until the month
+ends, and a proposal made then says so.
+
 ## Asking a question
 
 On a project's page and on a target's, the **Ask** tab takes a question in
@@ -486,8 +801,9 @@ An answer may suggest work: a rating, fix advice, the next round. Each is a
 button that asks the named agent for a proposal, which then waits in
 **Approvals** like any other. Nothing happens until a person approves it.
 
-**What is sent.** Secrets and stored credentials are masked before a model
-reads anything, in your question too. What a design document says stays out
+**What is sent.** Secrets, personal data and the project's names are masked
+before a model reads anything, in your question too (see *What a model is
+sent*). What a design document says stays out
 of a model outside the installation unless the project allows it. **See what
 a question sends** shows the first thing the model would be handed, and
 where it would go, without asking it.
@@ -615,10 +931,10 @@ to see it.
 | A scope the automation cannot leave | Every request of the built-in checks is held to the target's host, ports and resolved address before it is sent; the external engines send through a proxy that applies the same rules; an installation's own deny list stands above every project | `docs/scan-flow.md` section 3 |
 | A person's oversight | A person approves each plan, or once the limits of an engagement; never an API token. A person turns on anything that widens a project's scope | **Approvals**; the audit log |
 | No destructive action without consent | Tests that change the target need two separate authorizations, the project's and the scan's own; a plan says in capitals what it will leave behind | The plan's notes |
-| A way to stop | The kill switch halts all scanning within seconds; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans** |
+| A way to stop | The kill switch halts all scanning within seconds; Halt testing stops one project until a named person lifts it; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans**, a project's page |
 | A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
-| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
-| A record that can be audited | An append-only log chained by hashes, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
+| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer, and records what stands behind it and who signed it off; what the engine was not sure of, and what another tool or a model said, is listed apart as a lead; a report is not released while a finding in its body has no sign-off or no evidence | A finding's page; `docs/scan-flow.md` sections 12 and 13; `docs/adr/0013-evidence-gate.md` |
+| A record that can be audited | An append-only log chained by hashes and checkpointed with a signature every hour, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
 | Saying what was not tested | Coverage per check, a ledger per place, the cases left to a person | A scan's **Coverage**; a target's **Coverage** tab |
 
 The draft is not final, and RiftScope claims no conformance to it. The table

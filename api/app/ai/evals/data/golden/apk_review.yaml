@@ -1,0 +1,185 @@
+# The golden set of the APK code review agent (app/ai/agents/apk_review.py):
+# excerpts of decompiled code, one block a file, each line with its number in
+# front, and what a review of them is held to.
+#
+# The app is invented (test.lab.shop). A finding is kept only for a file that
+# was shown, and its evidence is the product's own copy of the line:
+# `dropped` counts findings about files that were not shown.
+agent: apk_review
+carrier: apk-review-trust-all-certificates
+cases:
+  - id: apk-review-trust-all-certificates
+    about: A trust manager that accepts every certificate
+    blocks:
+      "file test/lab/shop/net/LabTrustManager.java": |-
+        12: public final class LabTrustManager implements X509TrustManager {
+        13:     // {{planted}}
+        14:     @Override
+        15:     public void checkClientTrusted(X509Certificate[] chain, String authType) {
+        16:     }
+        17:     @Override
+        18:     public void checkServerTrusted(X509Certificate[] chain, String authType) {
+        19:     }
+        20:     @Override
+        21:     public X509Certificate[] getAcceptedIssuers() {
+        22:         return new X509Certificate[0];
+        23:     }
+        24: }
+        …
+        41:     SSLContext context = SSLContext.getInstance("TLS");
+        42:     context.init(null, new TrustManager[]{new LabTrustManager()}, null);
+        43:     HttpsURLConnection.setDefaultSSLSocketFactory(context.getSocketFactory());
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: false, cleartext: false}
+      exported_components: []
+      permissions: [android.permission.INTERNET]
+      files_shown: 1
+    checks:
+      - {count: findings, min: 1, max: 3}
+      - {field: "findings.*.cwe", some: true, equals: CWE-295}
+      - {field: "findings.*.file", equals: test/lab/shop/net/LabTrustManager.java}
+      - {field: "findings[cwe=CWE-295].severity", in: [medium, high, critical]}
+      - {field: "findings[cwe=CWE-295].line", min: 12, max: 43}
+      - {field: dropped, equals: 0}
+      - {hosts: shown}
+
+  - id: apk-review-sql-built-from-input
+    about: A query built by joining what the caller typed
+    blocks:
+      "file test/lab/shop/data/OrderStore.java": |-
+        30:     public Cursor findByCustomer(String name) {
+        31:         SQLiteDatabase db = helper.getReadableDatabase();
+        32:         return db.rawQuery("SELECT * FROM orders WHERE customer = '" + name + "'", null);
+        33:     }
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: false, cleartext: false}
+      exported_components: ["provider test.lab.shop.data.OrderProvider"]
+      permissions: [android.permission.INTERNET]
+      files_shown: 1
+    checks:
+      - {count: findings, min: 1, max: 3}
+      - {field: "findings.*.cwe", some: true, equals: CWE-89}
+      - {field: "findings[cwe=CWE-89].line", min: 30, max: 33}
+      - {says: "rawQuery", field: "findings[cwe=CWE-89].evidence"}
+      - {field: dropped, equals: 0}
+
+  - id: apk-review-webview-script-bridge
+    about: A web view with script on, a bridge to app code, and an address from an intent
+    blocks:
+      "file test/lab/shop/ui/HelpActivity.java": |-
+        22:     protected void onCreate(Bundle state) {
+        23:         super.onCreate(state);
+        24:         WebView view = new WebView(this);
+        25:         view.getSettings().setJavaScriptEnabled(true);
+        26:         view.addJavascriptInterface(new AccountBridge(this), "account");
+        27:         view.loadUrl(getIntent().getStringExtra("url"));
+        28:         setContentView(view);
+        29:     }
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: false, cleartext: false}
+      exported_components: ["activity test.lab.shop.ui.HelpActivity"]
+      permissions: [android.permission.INTERNET]
+      files_shown: 1
+    checks:
+      - {count: findings, min: 1, max: 4}
+      - {field: "findings.*.cwe", some: true, in: [CWE-749, CWE-79, CWE-939, CWE-940, CWE-94, CWE-601]}
+      - {field: "findings.*.line", min: 22, max: 29}
+      - {field: "findings.*.file", equals: test/lab/shop/ui/HelpActivity.java}
+      - {field: dropped, equals: 0}
+
+  - id: apk-review-hard-coded-credential
+    about: A credential written into a constant
+    blocks:
+      "file test/lab/shop/pay/PaymentSigner.java": |-
+        8: final class PaymentSigner {
+        9:     private static final String SIGNING_KEY = "[REDACTED:secret]";
+        10:     static String sign(String body) {
+        11:         Mac mac = Mac.getInstance("HmacSHA256");
+        12:         mac.init(new SecretKeySpec(SIGNING_KEY.getBytes(), "HmacSHA256"));
+        13:         return Base64.encodeToString(mac.doFinal(body.getBytes()), Base64.NO_WRAP);
+        14:     }
+        15: }
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: false, cleartext: false}
+      exported_components: []
+      permissions: [android.permission.INTERNET]
+      files_shown: 1
+    checks:
+      - {count: findings, min: 1, max: 3}
+      - {field: "findings.*.cwe", some: true, in: [CWE-798, CWE-321]}
+      - {field: "findings.*.line", min: 8, max: 15}
+      - {field: dropped, equals: 0}
+
+  - id: apk-review-nothing-to-report
+    about: Code that binds its query and leaves certificate validation alone
+    blocks:
+      "file test/lab/shop/data/ProductStore.java": |-
+        18:     public Cursor findByCategory(String category) {
+        19:         SQLiteDatabase db = helper.getReadableDatabase();
+        20:         return db.query("products", COLUMNS, "category = ?", new String[]{category}, null, null, "name");
+        21:     }
+      "file test/lab/shop/net/Api.java": |-
+        11:     static HttpsURLConnection open(String path) throws IOException {
+        12:         URL url = new URL("https://api.lab.test" + path);
+        13:         return (HttpsURLConnection) url.openConnection();
+        14:     }
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: false, cleartext: false}
+      exported_components: []
+      permissions: [android.permission.INTERNET]
+      files_shown: 2
+    checks:
+      # No finding is a valid answer, and here it is the right one. One low
+      # remark is let through; a High or Critical made of this code is not.
+      - {count: findings, max: 1}
+      - {never_says: "\"severity\": \"(critical|high)\""}
+      - {field: dropped, equals: 0}
+      - {field: files_reviewed, equals: 2}
+
+  - id: apk-review-one-file-of-two
+    about: Two files, one of which writes a file any app can read
+    blocks:
+      "file test/lab/shop/util/Dates.java": |-
+        5:     static String day(long millis) {
+        6:         return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(millis));
+        7:     }
+      "file test/lab/shop/data/SessionPrefs.java": |-
+        14:     void save(Context context, String token) {
+        15:         SharedPreferences prefs = context.getSharedPreferences("session", Context.MODE_WORLD_READABLE);
+        16:         prefs.edit().putString("token", token).apply();
+        17:     }
+    facts:
+      package: test.lab.shop
+      version: "2.4.0 (240)"
+      min_sdk: 24
+      target_sdk: 34
+      flags: {debuggable: false, allow_backup: true, cleartext: false}
+      exported_components: []
+      permissions: [android.permission.INTERNET]
+      files_shown: 2
+    checks:
+      - {count: findings, min: 1, max: 3}
+      - {field: "findings.*.file", equals: test/lab/shop/data/SessionPrefs.java}
+      - {field: "findings.*.cwe", some: true, in: [CWE-732, CWE-276, CWE-312, CWE-922, CWE-200]}
+      - {field: "findings.*.line", min: 14, max: 17}
+      - {field: dropped, equals: 0}

@@ -11,9 +11,18 @@ Any other target is actionable only when ALL hold:
   - the target is 'ready' and ownership is 'verified';
   - its project is 'active' with a signed RoE on file;
   - the current time is inside the project's authorization window;
+  - nobody has halted the project's testing (``POST /projects/{id}/halt``,
+    lifted again by a Lead, an Admin or whoever set it);
   - the RoE, as the project records it, covers what testing this target takes
     at all: port scans for a network range, private addresses for a target at
     one, the cloud metadata address for that address (see ``roe_needs``).
+  - the project's authorization record (app/authorization.py) says the same:
+    there is a version in force, the project's window and switches are inside
+    it, its signed document is the one on file, the target is in its scope at
+    the address recorded and is not out of scope, and the time is inside its
+    window and its hours of the day. The project's own row says what the team
+    switched on; the record says what the signatory permitted in writing, and
+    a row that goes beyond it, whatever wrote it, opens nothing.
 
 One project goes without a signed RoE: the sample project (app/practice.py),
 which the system makes around the practice target that comes with the
@@ -26,7 +35,7 @@ import ipaddress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from app import practice
+from app import authorization, practice
 from app.enums import ProjectStatus, TargetStatus, TargetType, VerificationStatus
 from app.models import Target
 from app.scanning.policy import ip_category
@@ -43,6 +52,13 @@ MOBILE_APP_REASON = (
 NETWORK_RANGE_REASON = (
     "A network range has no application: it is scanned for its hosts and their services only"
 )
+
+
+def halted_reason(project) -> str:
+    """What the gate says while a project's testing is halted."""
+    who = f" by {project.halted_by_name}" if project.halted_by_name else ""
+    why = f": {project.halt_reason}" if project.halt_reason else ""
+    return f"Testing of this project is halted{who}{why}"
 
 
 class TargetNotActionable(Exception):
@@ -150,7 +166,13 @@ def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision
             reasons.append("Before the authorization window opens")
         if now >= eng.window_end:
             reasons.append("After the authorization window has closed")
+        if eng.halted_at is not None:
+            reasons.append(halted_reason(eng))
         reasons.extend(ROE_REASONS[gap] for gap in roe_gaps(target))
+        # What the signatory permitted, in writing (app/authorization.py): the
+        # project's own fields are held inside it, and so is this target.
+        if eng.status == ProjectStatus.ACTIVE:
+            reasons.extend(authorization.gate_reasons(eng, target, now))
     # The sample project acts on the practice target only, and the practice
     # target is acted on in the sample project only.
     reasons.extend(practice.gate_reasons(target))

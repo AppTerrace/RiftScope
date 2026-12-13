@@ -407,6 +407,11 @@ def test_a_scan_in_which_a_model_writes_requests(
     hit = next(s for s in steps if s.end == "finding")
     assert hit.oracle == "sent_to" and hit.requests == 1 and hit.asked["value"] == "{elsewhere}"
     assert hit.prompt and "label=places" in hit.prompt and hit.model == "fake-model"
+    # Which version of the composer's prompt asked, and whose scan it was.
+    from app.ai import prompt_versions
+
+    assert hit.prompt_version == prompt_versions.stamp("composer")
+    assert hit.triggered_by == scan.requested_by
 
     # The run's own account of it: a stage, coverage, the ledger, a note.
     entry = scan.engines["model_requests"]

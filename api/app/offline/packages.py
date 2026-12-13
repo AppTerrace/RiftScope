@@ -45,7 +45,7 @@ from app import APP_VERSION
 from app.config import get_settings
 from app.models import DefinitionPackage, DefinitionRevocation, User
 from app.offline import bundle as bundle_mod
-from app.offline import defs, signing, trust
+from app.offline import defs, hierarchy, trust
 from app.offline import package as package_mod
 
 log = logging.getLogger("riftscope.definitions")
@@ -55,15 +55,19 @@ NUCLEI = "nuclei-templates"
 WEB_RULES = "web-rules"
 PROBE_LISTS = "probe-lists"
 APK_RULES = "apk-rules"
+TAXONOMY = "taxonomy"
 # The packages this engine reads. The Update Server also publishes
-# ``remediation-kb`` and ``taxonomy``; what they carry is still code here.
-SUPPORTED = (CVE_DB, WEB_RULES, PROBE_LISTS, APK_RULES, NUCLEI)
+# ``remediation-kb``; what it carries is still code here. Of ``taxonomy`` the
+# standard files are read (app/offline/standards_package.py); its YAML
+# definitions are not yet.
+SUPPORTED = (CVE_DB, WEB_RULES, PROBE_LISTS, APK_RULES, NUCLEI, TAXONOMY)
 TITLES = {
     CVE_DB: "CVE database",
     WEB_RULES: "Web rules",
     PROBE_LISTS: "Probe lists",
     APK_RULES: "APK rules",
     NUCLEI: "Nuclei templates",
+    TAXONOMY: "Standards",
 }
 CVE_FILE = "cve-db.jsonl"
 NUCLEI_ARCHIVE = "templates.tar.gz"
@@ -218,21 +222,35 @@ def _sha256_file(path: str) -> str:
     return digest.hexdigest()
 
 
-def _with_keys(verify, path: str) -> package_mod.Verified:
-    """``verify(path, pem)`` against each trusted vendor key in turn. The
-    signature is checked before anything is unpacked, so the next key is cheap."""
-    keys = trust.trusted()
-    last: bundle_mod.BundleError | None = None
-    for key in keys:
-        try:
-            return verify(path, key.pem)
-        except bundle_mod.BadSignature as e:
-            last = e
-    if last is None:
+def _no_trusted_key() -> None:
+    if not trust.trusted():
         from app.offline.service import NO_TRUSTED_KEY
 
         raise bundle_mod.BadSignature(NO_TRUSTED_KEY)
-    raise last
+
+
+def _verify_bundle(path: str, today: date) -> package_mod.Verified:
+    """A v2 bundle's index against what this installation trusts for bundles
+    (app/offline/hierarchy.py), and against the bundle's own expiry."""
+    _no_trusted_key()
+    return package_mod.verify_bundle(
+        path, hierarchy.checker(hierarchy.BUNDLE, at=today), today=today
+    )
+
+
+def _verify_package(path: str, today: date | None = None) -> package_mod.Verified:
+    """One package against what this installation trusts for packages. The
+    signature is checked before anything is unpacked."""
+    _no_trusted_key()
+    return package_mod.verify_package(path, hierarchy.checker(hierarchy.PACKAGE, at=today))
+
+
+def _today(db: Session) -> date:
+    """The day expiry is judged against: never earlier than a day this
+    installation has already seen (``service.observe_date``)."""
+    from app.offline import service
+
+    return service.observe_date(db)
 
 
 def _refusal(e: bundle_mod.BundleError) -> tuple[str, str]:
@@ -280,11 +298,64 @@ def _validate(package: str, content_dir: str) -> tuple[defs.Definitions | None, 
         extracted = tempfile.mkdtemp(prefix=".nuclei-", dir=os.path.dirname(content_dir))
         try:
             nuclei.extract_archive(archive, extracted)
+            # The check entries the release carries for its own templates
+            # (checks.yaml, app/offline/checks_package.py): held to the rules
+            # of the shipped registry and to the templates beside them.
+            from app.offline import checks_package
+
+            checks_package.check(content_dir, extracted)
+        except defs.DefinitionError:
+            shutil.rmtree(extracted, ignore_errors=True)
+            raise
         except ValueError as e:
             shutil.rmtree(extracted, ignore_errors=True)
             raise defs.DefinitionError(str(e)) from e
         return None, extracted
+    if package == TAXONOMY:
+        from app.offline import standards_package
+
+        # Published standards as files (riftscope-standards/1): held to their
+        # index, then read by the readers the application reads them with.
+        entries = standards_package.check(content_dir)
+        standards_package.trial(content_dir, entries)
+        if entries and not defs.has_definition_files(content_dir):
+            # Standards alone: a release need not carry YAML definitions.
+            return None, None
     return defs.parse_dir(package, content_dir), None
+
+
+def _schemas(package: str) -> tuple[str, ...]:
+    """The layouts a package of this name may say it was written in."""
+    if package == TAXONOMY:
+        from app.offline import standards_package
+
+        return (package_mod.API_VERSION, standards_package.FORMAT)
+    if package == NUCLEI:
+        from app.offline import checks_package
+
+        return (package_mod.API_VERSION, checks_package.FORMAT)
+    return (package_mod.API_VERSION,)
+
+
+def _standards_note(package: str, content_dir: str) -> str:
+    """What became of a taxonomy release's standard files, or of the check
+    entries of a release of the Nuclei templates, for the result."""
+    if package == NUCLEI:
+        from app.offline import checks_package
+
+        return checks_package.note(package, content_dir)
+    if package != TAXONOMY:
+        return ""
+    from app.offline import standards_package
+
+    entries = standards_package.check(content_dir)
+    if not entries:
+        return ""
+    read = standards_package.new_here(entries)
+    note = f"{len(read)} of {len(entries)} standard file(s) are read from this release"
+    if len(read) < len(entries):
+        note += "; the others are versions this RiftScope ships, and the shipped files stay in use"
+    return note
 
 
 def _place(verified: package_mod.Verified, extra_dir: str | None, dest: str) -> None:
@@ -497,7 +568,7 @@ def _install_one(
     if name not in SUPPORTED:
         return refused("unsupported", _unsupported(name))
     try:
-        verified = _with_keys(package_mod.verify_package, path)
+        verified = _verify_package(path, _today(db))
     except bundle_mod.BundleError as e:
         return refused(*_refusal(e))
     with verified:
@@ -515,7 +586,7 @@ def _install_one(
                 if newer
                 else f"Made for RiftScope up to {m['max_engine']}; this is {APP_VERSION}",
             )
-        unknown = [s for s in m.get("schema", []) if s != package_mod.API_VERSION]
+        unknown = [s for s in m.get("schema", []) if s not in _schemas(name)]
         if unknown:
             return refused(
                 "schema",
@@ -538,6 +609,7 @@ def _install_one(
         )
         try:
             parsed, extra = _validate(name, verified.content_dir)
+            note = _standards_note(name, verified.content_dir)
         except defs.DefinitionError as e:
             return refused(e.code, str(e))
         try:
@@ -576,6 +648,7 @@ def _install_one(
             version,
             sequence,
             "installed",
+            message=note,
             unused=[
                 defs.KIND_LABELS.get(k, k) for k in (parsed.unused_kinds(name) if parsed else [])
             ],
@@ -597,12 +670,27 @@ def import_file(db: Session, path: str, actor: User) -> Imported:
             "keeps using the definitions it has",
             "entitlement",
         )
+    from app.offline import service
+
     try:
-        verified = _with_keys(package_mod.verify_bundle, path)
+        verified = _verify_bundle(path, _today(db))
     except bundle_mod.BundleError as e:
         raise ImportRefused(str(e)) from e
     with verified:
         index = verified.document
+        # The vendor's list of revoked keys and withdrawn licenses comes first:
+        # it may withdraw the very license this bundle was built for.
+        try:
+            taken = service.take_revocations(db, index, verified.signed_by, actor, "bundle")
+        except service.OfflineError as e:
+            raise ImportRefused(str(e)) from e
+        if taken is not None and taken.changed:
+            ent = entitlements.current(db)
+            if not ent.has(entitlements.Feature.CONTENT_UPDATES):
+                raise ImportRefused(
+                    f"{ent.message} The revocation list this bundle carried was taken; "
+                    "nothing else in it was installed"
+                )
         if index["license_id"] != ent.license_id:
             mine = (
                 f"this install's license is {ent.license_id}"
@@ -627,7 +715,9 @@ def withdraw(db: Session, revocations: list[dict]) -> list[Withdrawn]:
     """Apply a signed revocation list on its own, before anything is fetched:
     which release is the newest left decides what is worth downloading."""
     db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
-    return _withdraw(db, revocations)
+    withdrawn = _withdraw(db, revocations)
+    _sync_standards(db)
+    return withdrawn
 
 
 def apply(
@@ -648,13 +738,25 @@ def apply(
     results = [
         _install_one(db, actor, entry, path, updates_until, revoked) for entry, path in items
     ]
+    _sync_standards(db)
     return results, withdrawn
 
 
+def _sync_standards(db: Session) -> None:
+    """This process reads the standards of the taxonomy release now in use
+    (other processes follow: standards_package.keep_in_step)."""
+    from app.offline import checks_package, standards_package
+
+    db.flush()
+    standards_package.sync(db)
+    # …and the check entries of the release of the Nuclei templates in use.
+    checks_package.sync(db)
+
+
 def manifest_signed(body: bytes, signature: bytes) -> bool:
-    """Whether a trusted vendor key signed this manifest: asked of a delta's
-    manifest before the delta is applied."""
-    return any(signing.verify(key.pem, body, signature) for key in trust.trusted())
+    """Whether a key trusted for packages signed this manifest: asked of a
+    delta's manifest before the delta is applied."""
+    return hierarchy.accepts(hierarchy.PACKAGE, body, signature)
 
 
 def preverify(path: str) -> None:
@@ -663,7 +765,7 @@ def preverify(path: str) -> None:
     bundle_mod.BundleError. The update check runs this on what a delta built,
     so a delta that went wrong falls back to the full download before the
     install step."""
-    with _with_keys(package_mod.verify_package, path):
+    with _verify_package(path):
         pass
 
 

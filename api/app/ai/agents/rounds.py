@@ -160,7 +160,7 @@ class RoundDesignerAgent(Agent):
         "findings, and the test cases still open. A person reviews your proposal and then "
         "the plan made from it before anything is sent.\n\n"
         "Choose which FAMILIES of tests the next round runs. Choose ONLY from the list "
-        "'families' in the facts, by its 'key'; each says what it does to the target and how "
+        "'families' in the facts, by its 'family'; each says what it does to the target and how "
         "far earlier rounds took it ('tries', 'done', 'last'). Leave out a family that was "
         "taken to its end and found nothing new to follow up. Run again a family that was "
         "cut short only if the reason given could be different this time. Prefer what the "
@@ -360,7 +360,10 @@ class RoundDesignerAgent(Agent):
             **({"design_rules": context_rules} if context_rules else {}),
             "families": [
                 {
-                    "key": f.key,
+                    # Not "key": the boundary reads a long value under that
+                    # name as a secret and masks it (app/redaction.py), and a
+                    # model cannot propose a family whose name it never saw.
+                    "family": f.key,
                     "title": f.title,
                     "does": f.does,
                     "both_keys": f.both_keys,
@@ -371,7 +374,7 @@ class RoundDesignerAgent(Agent):
                 }
                 for f in candidates.values()
             ],
-            "not_available": [{"key": key, "why": why} for key, why in not_available.items()],
+            "not_available": [{"family": key, "why": why} for key, why in not_available.items()],
             "pages_found": len(known_pages),
             "pages_shown": len(pages),
             "forms_found": len(found_forms),

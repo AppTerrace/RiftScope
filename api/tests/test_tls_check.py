@@ -476,7 +476,9 @@ def test_check_end_to_end_against_a_bad_server(tmp_path, direct) -> None:
     legacy = [r for r in client.records if r.method.startswith("TLSv1")]
     if all(r.got_answer for r in legacy):  # this host can offer the old versions
         assert params[3:] == ["tls1.0", "tls1.1"]
-    assert client.request_count == 4  # verify, re-read unverified, two legacy
+    # verify, re-read unverified, the two questions about its key-exchange
+    # group, two legacy
+    assert client.request_count == 6
     assert all(r.url == f"https://shop.test:{port}/" for r in client.records)
 
 
@@ -487,7 +489,9 @@ def test_check_end_to_end_against_a_good_server(tmp_path, direct, monkeypatch) -
     with https_server(write_pem(tmp_path, cert, key)) as port:
         client = _local_client(port)
         assert run_check(TestClass.TLS_CERTIFICATE, client, f"https://shop.test:{port}/") == []
-    assert client.request_count == 3  # no second read: the first handshake verified
+    # No second read: the first handshake verified. Then the two questions
+    # about its key-exchange group, and the two legacy versions.
+    assert client.request_count == 5
 
 
 # ── Through the API: scan, request log, retest ───────────────────────────────
@@ -533,7 +537,14 @@ def test_scan_reports_the_certificate_it_was_told_to_accept(
 
         reqs = client.get(f"/api/scans/{scan['id']}/requests").json()
         probes = [r for r in reqs if r["check"] == "tls_certificate"]
-        assert [r["method"] for r in probes] == ["TLS", "TLS", "TLSv1.0", "TLSv1.1"]
+        assert [r["method"] for r in probes] == [
+            "TLS",
+            "TLS",
+            "TLS-GROUPS",
+            "TLS-GROUPS",
+            "TLSv1.0",
+            "TLSv1.1",
+        ]
         assert all(r["allowed"] and r["url"] == f"https://localhost:{port}/" for r in probes)
         assert scan["engines"]["tls_certificate"]["requests"] == len(probes) <= MAX_PROBES
         assert scan["engines"]["tls_certificate"]["complete"] is True
@@ -789,7 +800,9 @@ def test_a_local_inability_is_told_from_a_servers_answer(tmp_path, direct, monke
         found = list(iter_check(TestClass.TLS_CERTIFICATE, client, url, ctx))
         assert [f.param for f in found] == ["untrusted-chain"]
         assert len(ctx.gaps) == 1 and "TLS 1.0 and TLS 1.1 could not be asked for" in ctx.gaps[0]
-        assert [r.got_answer for r in client.records] == [True, True, False, False]
+        # The two handshakes and the two group questions were answered; the
+        # two legacy versions were never sent.
+        assert [r.got_answer for r in client.records] == [True, True, True, True, False, False]
 
 
 # ── What verification says, and which certificate it is about ────────────────
@@ -1157,7 +1170,15 @@ def test_two_addresses_with_different_certificates_on_real_sockets(
         "untrusted-chain",
     ]
     assert all("at 127.0.0.2" in f.evidence for f in found) and ctx.gaps == []
-    assert [r.method for r in client.records] == ["TLS", "TLS", "TLS", "TLSv1.0", "TLSv1.1"]
+    assert [r.method for r in client.records] == [
+        "TLS",
+        "TLS",
+        "TLS",
+        "TLS-GROUPS",
+        "TLS-GROUPS",
+        "TLSv1.0",
+        "TLSv1.1",
+    ]
     assert first.address == "127.0.0.1"
 
 

@@ -40,17 +40,18 @@ from fastapi import Request, Response
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import crypto, totp
+from app import crypto, keys, totp
 from app.config import get_settings
 from app.models import RecoveryCode, User
 
+# Set as ``__Host-rs_second_step`` with ``Path=/`` over https (app/config.py,
+# ``cookie_name``).
 PENDING_COOKIE = "rs_second_step"
 PENDING_MINUTES = 5
 # Only the sign-in routes need the note.
 PENDING_PATH = "/api/auth"
-# A note signed for this purpose alone: a session token has no audience and
-# this one has, so neither is ever taken for the other (app/security.py).
-_PENDING_AUDIENCE = "riftscope:second-step"
+# The note is of a kind of its own (app/keys.py, ``SECOND_STEP_NOTE``): its
+# type and its audience say so, and it is never taken for a session.
 
 RECOVERY_CODE_COUNT = 10
 # Letters and digits that cannot be read as one another (no 0/o, 1/l/i).
@@ -74,10 +75,36 @@ def enrolled(user: User) -> bool:
     return user.totp_enabled_at is not None and user.totp_secret_enc is not None
 
 
+# The roles a new installation requires a second factor of (roadmap decision
+# 4): the people who run scans, approve them and manage the installation.
+STAFF_ROLES = ("Admin", "Lead", "Tester")
+
+
+def required_of(user: User) -> bool:
+    """The installation requires a second factor of this account: of every
+    account (``RS_REQUIRE_SECOND_FACTOR``), or of its role
+    (``RS_SECOND_FACTOR_ROLES``)."""
+    settings = get_settings()
+    return settings.require_second_factor or user.role.value in settings.second_factor_role_names
+
+
 def must_enrol(user: User) -> bool:
-    """The installation requires a second factor and this account, which has
-    a password, has not set one up yet."""
-    return get_settings().require_second_factor and is_local(user) and not enrolled(user)
+    """The installation requires a second factor of this account, which has
+    a password, and it has not set one up yet."""
+    return required_of(user) and is_local(user) and not enrolled(user)
+
+
+def suggested(user: User) -> bool:
+    """Not required, and worth setting up all the same: an Admin, Lead or
+    Tester with a password and no factor, on an installation that does not
+    require one of them. The web app says so once per session; nothing is
+    refused."""
+    return (
+        user.role.value in STAFF_ROLES
+        and is_local(user)
+        and not enrolled(user)
+        and not required_of(user)
+    )
 
 
 def encrypt_secret(secret: str) -> bytes:
@@ -90,7 +117,7 @@ def _decrypt(token: bytes | None) -> str | None:
     try:
         return crypto.decrypt_bytes(bytes(token)).decode("ascii")
     except (crypto.SecretDecryptError, UnicodeDecodeError):
-        # RS_SECRET_KEY changed since: the factor cannot be read, so no code
+        # The data key changed since: the factor cannot be read, so no code
         # matches it. A recovery code still does, or an administrator resets it.
         return None
 
@@ -239,38 +266,31 @@ def issue_pending(
         # the note as it ends sessions.
         "ver": user.session_version,
         "method": method,
-        "aud": _PENDING_AUDIENCE,
         "iat": now,
         "exp": now + timedelta(minutes=PENDING_MINUTES),
     }
     if link is not None:
         claims["link"] = link
-    token = jwt.encode(claims, settings.secret_key, algorithm="HS256")
+    token = keys.sign_note(keys.SECOND_STEP_NOTE, claims)
     response.set_cookie(
-        PENDING_COOKIE,
+        settings.cookie_name(PENDING_COOKIE),
         token,
         max_age=PENDING_MINUTES * 60,
         httponly=True,
         secure=settings.secure_cookies,
         samesite="lax",
-        path=PENDING_PATH,
+        path=settings.cookie_path(PENDING_PATH),
     )
 
 
 def read_pending(request: Request) -> Pending | None:
     from app.federation import valid_note
 
-    token = request.cookies.get(PENDING_COOKIE)
+    token = request.cookies.get(get_settings().cookie_name(PENDING_COOKIE))
     if not token or len(token) > 4000:
         return None
     try:
-        payload = jwt.decode(
-            token,
-            get_settings().secret_key,
-            algorithms=["HS256"],
-            audience=_PENDING_AUDIENCE,
-            options={"require": ["exp", "sub", "aud"]},
-        )
+        payload = keys.read_note(keys.SECOND_STEP_NOTE, token, require=("sub", "ver", "method"))
         method = str(payload["method"])
         if method not in METHODS:
             return None
@@ -285,7 +305,14 @@ def read_pending(request: Request) -> Pending | None:
 
 
 def clear_pending(response: Response) -> None:
-    response.delete_cookie(PENDING_COOKIE, path=PENDING_PATH)
+    settings = get_settings()
+    response.delete_cookie(
+        settings.cookie_name(PENDING_COOKIE),
+        path=settings.cookie_path(PENDING_PATH),
+        secure=settings.secure_cookies,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 # ── From the server's shell ─────────────────────────────────────────────────
@@ -327,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             action="user.second_factor_reset",
             entity_type="user",
             entity_id=user.id,
-            details={"email": user.email, "via": "command_line"},
+            details={"via": "command_line"},
         )
         db.commit()
     print(f"The second factor of {address} is reset: sign in with the password, set up a new one")

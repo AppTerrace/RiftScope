@@ -148,6 +148,7 @@ def check_client(renderer: Renderer, page_url: str) -> Iterator[RawFinding]:
             ),
             remediation=REMEDIATION_PAGE,
             test_class=TestClass.INPUT_REFLECTION.value,
+            check="input_reflection.client_prototype_pollution",
         )
         finding.screenshot = getattr(renderer, "last_shot", None)
         yield finding
@@ -274,6 +275,7 @@ def _finding(place: Place, called: str, sure: bool, said: str, proof: list) -> R
         evidence=f"{where} — {said}",
         remediation=REMEDIATION_SERVER,
         proof=proof,
+        check="injection_probes.server_prototype_pollution",
     )
 
 

@@ -47,12 +47,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai import levels, prompts, routing
-from app.ai.providers import MODEL_MODES, AiConfigError, ProviderError, current_mode, model_provider
+from app.ai import boundary, levels, prompt_versions, prompts, routing
+from app.ai.providers import (
+    MODEL_MODES,
+    AiConfigError,
+    ProviderError,
+    current_mode,
+    masks_pii,
+    model_provider,
+)
 from app.ai.providers.base import AiMode
 
 log = logging.getLogger("riftscope.ai.director")
@@ -123,6 +129,7 @@ class Decision:
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    prompt_version: str = ""  # app/ai/prompt_versions.py
 
     def document(self) -> dict[str, Any]:
         return {
@@ -141,6 +148,7 @@ class Decision:
             "prompt": self.prompt,
             "prompt_sha256": self.prompt_sha256,
             "answer": self.answer,
+            "prompt_version": self.prompt_version,
         }
 
 
@@ -157,10 +165,13 @@ class Director:
         licensed: bool = False,
         cap_reached: bool = False,
         masked: Any = None,
+        names: tuple[str, ...] = (),
     ) -> None:
         self._settings = settings
         self.level = level
         self._masked = masked or (lambda text: text)
+        # The names the project's own records hold (app/ai/boundary.py).
+        self._names = names
         self.decisions: list[Decision] = []
         self._asked = 0
         self._why_not = ""
@@ -228,7 +239,7 @@ class Director:
         facts: list[dict[str, str]],
         budget_left: int | None,
     ) -> None:
-        nonce = secrets.token_hex(6)
+        nonce = prompts.fresh_nonce()
         shown = shapes[:MAX_CANDIDATES]
         moves = [
             {
@@ -258,19 +269,24 @@ class Director:
                 "Requests left in the run's budget: "
                 + (str(budget_left) if budget_left is not None else "not limited"),
                 "The moves:\n" + json.dumps(moves, separators=(",", ":")),
-                f"<<<DATA:{nonce} label=places>>>\n{named or '(none)'}\n<<<END:{nonce}>>>",
-                f"<<<DATA:{nonce} label=facts>>>\n{learned or '(none)'}\n<<<END:{nonce}>>>",
+                prompts.fence(nonce, "places", named or "(none)"),
+                prompts.fence(nonce, "facts", learned or "(none)"),
                 f"Return JSON of exactly this shape:\n{SCHEMA}",
             ]
         )[:MAX_PROMPT]
         # The rules first and the same in every call (a provider may keep
         # them); the delimiter of this call after them.
         system, fixed = prompts.split_system(PREAMBLE, nonce)
-        decision.prompt = user
-        decision.prompt_sha256 = hashlib.sha256((system + "\n" + user).encode()).hexdigest()
         decision.mode = self._mode.value
         at = routing.route(self._settings, routing.DIRECTOR)
         decision.model, decision.seat = at.model, at.seat.value
+        # On record is what the model is sent: the prompt after the step
+        # every call goes through (app/ai/boundary.py), and its digest.
+        bound = boundary.with_mask(self._masked, boundary.Boundary(names=self._names))
+        sent = boundary.Pass(bound, pii=masks_pii(at.settings)).call(system, user, fixed)
+        decision.prompt = sent[1]
+        decision.prompt_version = prompt_versions.stamp(routing.DIRECTOR)
+        decision.prompt_sha256 = hashlib.sha256((sent[0] + "\n" + sent[1]).encode()).hexdigest()
         try:
             asked = routing.ask(
                 self._settings,
@@ -278,6 +294,7 @@ class Director:
                 lambda to: model_provider(to),  # this module's, as a test may replace it
                 system,
                 user,
+                boundary=bound,
                 max_tokens=600,
                 schema=ANSWER_SCHEMA,
                 fixed=fixed,
@@ -330,10 +347,17 @@ def for_run(db: Any, project_id: Any, masked: Any = None) -> Director:
         settings = service.settings_for(db)
         level = service.level_for(db, settings, project_id)
         licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
-        cap = service.month_spend(db, settings)["reached"]
+        cap = service.month_spend(db, settings, project_id)["reached"]
     except Exception:  # the AI layer's trouble is never a scan's
         log.exception("the director could not be set up: the engine's own order stands")
         return Director()
     if not getattr(settings, "ai_enabled", True):
         return Director()
-    return Director(settings, level=level, licensed=licensed, cap_reached=cap, masked=masked)
+    try:
+        names = boundary.names_of(db, project_id)
+    except Exception:
+        log.exception("the project's names could not be read for the director")
+        names = ()
+    return Director(
+        settings, level=level, licensed=licensed, cap_reached=cap, masked=masked, names=names
+    )

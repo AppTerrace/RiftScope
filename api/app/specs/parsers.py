@@ -791,6 +791,12 @@ def _openapi_role(op: dict, doc: dict) -> str:
         return "public"
     if not isinstance(security, list):
         return ""
+    if any(isinstance(req, dict) and not req for req in security):
+        # OpenAPI 3.0.3, Operation Object, ``security``: "To make security
+        # optional, an empty security requirement (``{}``) can be included in
+        # the array." A function that may be called with no credentials is
+        # one anybody may call, whatever else the list offers.
+        return "public"
     scopes: list[str] = []
     for req in security:
         if isinstance(req, dict):

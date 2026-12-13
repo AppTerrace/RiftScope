@@ -1,0 +1,2108 @@
+{
+ "id": "riftscope_weakness_classes",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Weakness classes and the controls each bears on (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-11",
+ "note": "Ours, not any standard's own table. A finding names a weakness (its CWE, its Top 10 category); this says which class that is and which controls of each framework the class bears on. It is an aid to a person's judgement, not an assessor's opinion: a mapping reaches a finding through a proposal a person approves. Each mapping was checked against the framework as its own file says (for ASVS and MASVS, against the CWEs the standard or OWASP's MASWE cites for the section; for PCI DSS, against the requirement's scope, with the web weaknesses of v3.2.1's 6.5.x following them into 6.2.4). The regulators' rules are coarser than the standards, because the rules are: a flaw in how the application was written bears on the duty to code securely, whatever the flaw.",
+ "written_for": {
+  "pci_dss": "4.0.1",
+  "iso_27001": "2022",
+  "owasp_asvs": "4.0.3",
+  "owasp_asvs_5": "5.0.0",
+  "owasp_masvs": "2.1",
+  "ojk_bank": "POJK 11/2022, SEOJK 29/2022, POJK 21/2023",
+  "bi_payment": "PBI 2/2024, PADG 24/2024, PBI 23/6/2021, PBI 23/7/2021, PADG 32/2025, SNAP 1.0.2",
+  "uu_pdp": "UU 27/2022",
+  "bssn_spbe": "Peraturan BSSN 4/2021"
+ },
+ "frameworks_in_order": [
+  "pci_dss",
+  "iso_27001",
+  "owasp_asvs",
+  "owasp_asvs_5",
+  "owasp_masvs",
+  "ojk_bank",
+  "bi_payment",
+  "uu_pdp",
+  "bssn_spbe"
+ ],
+ "held_to": {
+  "a_project_that_chose_nothing": [
+   "pci_dss",
+   "iso_27001",
+   "owasp_asvs",
+   "owasp_masvs"
+  ],
+  "a_new_project": [
+   "pci_dss",
+   "iso_27001",
+   "owasp_asvs_5",
+   "owasp_masvs"
+  ],
+  "why": "A project that chose nothing keeps the four standards the catalogue has always carried. A new project starts with the same, with the current version of ASVS in the place of 4.0.3."
+ },
+ "max_controls": 16,
+ "every_vulnerability": {
+  "why": "every identified vulnerability has to be ranked and treated",
+  "controls": [
+   [
+    "pci_dss",
+    "6.3.1"
+   ],
+   [
+    "iso_27001",
+    "A.8.8"
+   ],
+   [
+    "ojk_bank",
+    "POJK 11/2022 Ps. 21"
+   ],
+   [
+    "bi_payment",
+    "PBI 2/2024 Ps. 30"
+   ],
+   [
+    "bssn_spbe",
+    "Ps. 25(4)"
+   ]
+  ]
+ },
+ "by_top10_2021": {
+  "why": "Where the CWE is not one a class names, the OWASP Top 10:2021 category still says what kind of weakness it is. Only the 2021 list: the numbers mean other things in other years.",
+  "classes": {
+   "A01": "access_control",
+   "A02": "weak_cryptography",
+   "A03": "injection",
+   "A04": "business_logic",
+   "A05": "misconfiguration",
+   "A06": "components",
+   "A07": "authentication",
+   "A08": "code_integrity",
+   "A09": "logging",
+   "A10": "ssrf"
+  }
+ },
+ "known_vulnerability_class": "components",
+ "for_a_person_to_choose": [
+  {
+   "framework": "ojk_bank",
+   "control": "POJK 21/2023 Ps. 9(1)",
+   "why": "Two factors for a financial transaction: depends on whether the application carries one."
+  },
+  {
+   "framework": "bi_payment",
+   "control": "SNAP 1.0.2 §2.1.10",
+   "why": "Binds a payment API alone."
+  },
+  {
+   "framework": "bi_payment",
+   "control": "SNAP 1.0.2 §2.1.5",
+   "why": "Binds a payment API alone."
+  },
+  {
+   "framework": "bi_payment",
+   "control": "SNAP 1.0.2 §2.1.6",
+   "why": "Binds a payment API alone."
+  },
+  {
+   "framework": "uu_pdp",
+   "control": "Ps. 38",
+   "why": "About processing, not access."
+  },
+  {
+   "framework": "bssn_spbe",
+   "control": "Ps. 26(l)",
+   "why": "For an API or a web service."
+  }
+ ],
+ "classes": [
+  {
+   "key": "injection",
+   "why": "untrusted input reaching an interpreter",
+   "cwes": [
+    74,
+    77,
+    78,
+    88,
+    89,
+    90,
+    91,
+    564,
+    643,
+    917,
+    943
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.3"
+    ],
+    "owasp_asvs_5": [
+     "V1.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)h database injection; (4)e untrusted data filtered"
+   }
+  },
+  {
+   "key": "code_injection",
+   "why": "untrusted input being run as code or as a template",
+   "cwes": [
+    94,
+    95,
+    96,
+    1336
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.2",
+     "V5.3"
+    ],
+    "owasp_asvs_5": [
+     "V1.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)c the runtime; (4)e"
+   }
+  },
+  {
+   "key": "xss",
+   "why": "untrusted input written into a page without encoding",
+   "cwes": [
+    79,
+    80,
+    83,
+    87,
+    116
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.3"
+    ],
+    "owasp_asvs_5": [
+     "V1.2",
+     "V3.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)g script content"
+   }
+  },
+  {
+   "key": "input_validation",
+   "why": "input that is accepted without validation",
+   "cwes": [
+    20,
+    1321
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.1"
+    ],
+    "owasp_asvs_5": [
+     "V2.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)a on the server; (4)d positive validation"
+   }
+  },
+  {
+   "key": "open_redirect",
+   "why": "a redirect to a destination the caller chooses",
+   "cwes": [
+    601
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.1"
+    ],
+    "owasp_asvs_5": [
+     "V3.7"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)d"
+   }
+  },
+  {
+   "key": "memory_safety",
+   "why": "memory being read or written out of bounds",
+   "cwes": [
+    119,
+    120,
+    125,
+    190,
+    416,
+    787
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.4"
+    ],
+    "owasp_asvs_5": [
+     "V1.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)c"
+   }
+  },
+  {
+   "key": "deserialization",
+   "why": "untrusted serialized data or XML being parsed unsafely",
+   "cwes": [
+    502,
+    611,
+    776
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V5.5"
+    ],
+    "owasp_asvs_5": [
+     "V1.5"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)e"
+   }
+  },
+  {
+   "key": "ssrf",
+   "why": "the server being made to send requests of an attacker's choosing",
+   "cwes": [
+    918
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V12.6"
+    ],
+    "owasp_asvs_5": [
+     "V1.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)e"
+   }
+  },
+  {
+   "key": "path_traversal",
+   "why": "a file path built from untrusted input",
+   "cwes": [
+    22,
+    23,
+    35,
+    36,
+    73,
+    98
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V12.3"
+    ],
+    "owasp_asvs_5": [
+     "V5.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(d)",
+     "Ps. 26(k)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (4)e; (11)c the metadata of input and of files"
+   }
+  },
+  {
+   "key": "file_upload",
+   "why": "files of a dangerous type being accepted",
+   "cwes": [
+    434
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V12.2",
+     "V12.5"
+    ],
+    "owasp_asvs_5": [
+     "V5.2",
+     "V5.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(k)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (11)b the content type expected"
+   }
+  },
+  {
+   "key": "resource_exhaustion",
+   "why": "a request that can exhaust the server's resources",
+   "cwes": [
+    407,
+    770,
+    1333
+   ],
+   "note": "Algorithmic complexity and missing limits: the input is valid, there is just too much work in it.",
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V11.1"
+    ],
+    "owasp_asvs_5": [
+     "V2.4",
+     "V15.2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(j)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (10)b limits; (10)d anti-automation"
+   }
+  },
+  {
+   "key": "csrf",
+   "why": "a state-changing request that another site can forge",
+   "cwes": [
+    352
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.26",
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V4.2"
+    ],
+    "owasp_asvs_5": [
+     "V3.5"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(b)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (2)g the user's approval"
+   }
+  },
+  {
+   "key": "access_control",
+   "why": "access that is not restricted to those entitled to it",
+   "cwes": [
+    266,
+    269,
+    284,
+    285,
+    425,
+    639,
+    862,
+    863
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4",
+     "7.3.1"
+    ],
+    "iso_27001": [
+     "A.5.15",
+     "A.8.3"
+    ],
+    "owasp_asvs": [
+     "V4.1",
+     "V4.2"
+    ],
+    "owasp_asvs_5": [
+     "V8.2",
+     "V8.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-AUTH-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(a)",
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(c)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (3)a users authorized"
+   }
+  },
+  {
+   "key": "authentication",
+   "why": "a function reachable without proving identity",
+   "cwes": [
+    287,
+    288,
+    290,
+    294,
+    304,
+    306
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4",
+     "8.3.1"
+    ],
+    "iso_27001": [
+     "A.8.5"
+    ],
+    "owasp_asvs": [
+     "V2"
+    ],
+    "owasp_asvs_5": [
+     "V6"
+    ],
+    "owasp_masvs": [
+     "MASVS-AUTH-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)a, (1)b"
+   }
+  },
+  {
+   "key": "brute_force",
+   "why": "authentication attempts that are not limited",
+   "cwes": [
+    307
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.3.4"
+    ],
+    "iso_27001": [
+     "A.8.5"
+    ],
+    "owasp_asvs": [
+     "V2.2"
+    ],
+    "owasp_asvs_5": [
+     "V6.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-AUTH-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)d a maximum of wrong passwords"
+   }
+  },
+  {
+   "key": "password_policy",
+   "why": "weak passwords being accepted",
+   "cwes": [
+    521
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.3.6"
+    ],
+    "iso_27001": [
+     "A.5.17"
+    ],
+    "owasp_asvs": [
+     "V2.1"
+    ],
+    "owasp_asvs_5": [
+     "V6.2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)c length, composition, age"
+   }
+  },
+  {
+   "key": "default_credentials",
+   "why": "an account that still has its default credentials",
+   "cwes": [
+    1392,
+    1393
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.2"
+    ],
+    "iso_27001": [
+     "A.5.17"
+    ],
+    "owasp_asvs": [
+     "V2"
+    ],
+    "owasp_asvs_5": [
+     "V6.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)a passwords managed"
+   }
+  },
+  {
+   "key": "hardcoded_credentials",
+   "why": "a password or secret written into code or configuration",
+   "cwes": [
+    259,
+    798
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.6.2"
+    ],
+    "iso_27001": [
+     "A.5.17",
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V2.10",
+     "V6.4"
+    ],
+    "owasp_asvs_5": [
+     "V13.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.e",
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)",
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)f stored passwords kept secret"
+   }
+  },
+  {
+   "key": "hardcoded_key",
+   "why": "a cryptographic key written into code or configuration",
+   "cwes": [
+    321
+   ],
+   "note": "Not PCI 8.6.2, which is about account passwords: a key in the code is a misuse of cryptography.",
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24",
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V6.4"
+    ],
+    "owasp_asvs_5": [
+     "V13.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-1",
+     "MASVS-CRYPTO-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.e",
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)",
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(e)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (5)c keys managed"
+   }
+  },
+  {
+   "key": "credential_storage",
+   "why": "credentials that are stored without protection",
+   "cwes": [
+    256,
+    257,
+    522,
+    916
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.3.2"
+    ],
+    "iso_27001": [
+     "A.5.17",
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V2.4"
+    ],
+    "owasp_asvs_5": [
+     "V11.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 16",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)f"
+   }
+  },
+  {
+   "key": "credential_transport",
+   "why": "credentials that are sent without protection",
+   "cwes": [
+    523
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.3.2"
+    ],
+    "iso_27001": [
+     "A.5.17",
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V9.1"
+    ],
+    "owasp_asvs_5": [
+     "V12.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-NETWORK-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 16",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(a)",
+     "Ps. 26(h)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (1)g a secured channel; (8)a"
+   }
+  },
+  {
+   "key": "session_fixation",
+   "why": "a session identifier that survives authentication",
+   "cwes": [
+    384
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.5"
+    ],
+    "owasp_asvs": [
+     "V3.2"
+    ],
+    "owasp_asvs_5": [
+     "V7.2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(b)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (2)c tokens generated; (2)e the session id validated"
+   }
+  },
+  {
+   "key": "session_expiry",
+   "why": "a session that does not end when it should",
+   "cwes": [
+    613
+   ],
+   "controls": {
+    "pci_dss": [
+     "8.2.8"
+    ],
+    "iso_27001": [
+     "A.8.5"
+    ],
+    "owasp_asvs": [
+     "V3.3"
+    ],
+    "owasp_asvs_5": [
+     "V7.3",
+     "V7.4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(b)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (2)d when a session ends"
+   }
+  },
+  {
+   "key": "cookie_attributes",
+   "why": "a session cookie without its protective attributes",
+   "cwes": [
+    614,
+    1004,
+    1275
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V3.4"
+    ],
+    "owasp_asvs_5": [
+     "V3.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(b)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (2)f where a token is kept and how it is sent"
+   }
+  },
+  {
+   "key": "cleartext_transport",
+   "why": "data sent without encryption",
+   "cwes": [
+    319
+   ],
+   "controls": {
+    "pci_dss": [
+     "4.2.1"
+    ],
+    "iso_27001": [
+     "A.8.20",
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V9.1"
+    ],
+    "owasp_asvs_5": [
+     "V12.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-NETWORK-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 17",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(h)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (8)a encrypted communication"
+   }
+  },
+  {
+   "key": "certificate_validation",
+   "why": "a TLS certificate that is not valid, or not validated",
+   "cwes": [
+    295,
+    296,
+    297,
+    298,
+    299,
+    324
+   ],
+   "note": "CWE-324 is a key past its expiry date in general; the TLS check reports an expired certificate under it, which is what 4.2.1 asks to be valid.",
+   "controls": {
+    "pci_dss": [
+     "4.2.1"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V9.1",
+     "V9.2"
+    ],
+    "owasp_asvs_5": [
+     "V12.2",
+     "V12.3"
+    ],
+    "owasp_masvs": [
+     "MASVS-NETWORK-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 17",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(h)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (8)d electronic certificates"
+   }
+  },
+  {
+   "key": "weak_cryptography",
+   "why": "a cryptographic algorithm, key size or protocol that is too weak",
+   "cwes": [
+    310,
+    326,
+    327,
+    757
+   ],
+   "controls": {
+    "pci_dss": [
+     "4.2.1",
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V6.2",
+     "V9.1"
+    ],
+    "owasp_asvs_5": [
+     "V11.3",
+     "V12.1"
+    ],
+    "owasp_masvs": [
+     "MASVS-CRYPTO-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 17",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(e)",
+     "Ps. 26(h)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (5)a algorithms and protocols; (8)c"
+   }
+  },
+  {
+   "key": "weak_hash",
+   "why": "a hash function that is too weak for what it protects",
+   "cwes": [
+    328
+   ],
+   "note": "A weak hash is not a matter of protecting data in transit (4.2.1).",
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V6.2"
+    ],
+    "owasp_asvs_5": [
+     "V11.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-CRYPTO-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(e)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (5)a"
+   }
+  },
+  {
+   "key": "weak_randomness",
+   "why": "values that must be unpredictable and are not",
+   "cwes": [
+    330,
+    331,
+    338
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V6.3"
+    ],
+    "owasp_asvs_5": [
+     "V11.5"
+    ],
+    "owasp_masvs": [
+     "MASVS-CRYPTO-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(e)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (5)d a cryptographic generator"
+   }
+  },
+  {
+   "key": "signature_verification",
+   "why": "a signature or token whose authenticity is not properly verified",
+   "cwes": [
+    345,
+    347
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V3.5"
+    ],
+    "owasp_asvs_5": [
+     "V9.1"
+    ],
+    "owasp_masvs": [
+     "MASVS-CRYPTO-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(c)",
+     "Ps. 26(e)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (3)d a token verified; (5)b"
+   }
+  },
+  {
+   "key": "code_integrity",
+   "why": "code or updates taken in without checking their integrity",
+   "cwes": [
+    494
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V10.3"
+    ],
+    "owasp_asvs_5": [
+     "V15.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(i)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (9)d integrity; (9)e the update mechanism"
+   }
+  },
+  {
+   "key": "script_integrity",
+   "why": "scripts loaded from elsewhere without an integrity check",
+   "cwes": [
+    353,
+    829,
+    830
+   ],
+   "note": "6.4.3 is about scripts on payment pages; its title says so.",
+   "controls": {
+    "pci_dss": [
+     "6.4.3"
+    ],
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V10.3",
+     "V14.2"
+    ],
+    "owasp_asvs_5": [
+     "V3.6"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)d the integrity of assets reached from outside"
+   }
+  },
+  {
+   "key": "security_headers",
+   "why": "a browser protection the server does not switch on",
+   "cwes": [
+    693,
+    1021
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.9",
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V14.4"
+    ],
+    "owasp_asvs_5": [
+     "V3.4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)e secure responses and content"
+   }
+  },
+  {
+   "key": "app_hardening",
+   "why": "a protection the app's binaries are built without",
+   "cwes": [],
+   "mobile_cwes": [
+    693
+   ],
+   "note": "On a mobile app CWE-693 is what the app's analyses file a missing build protection under: native libraries or an executable without NX, PIE, stack canaries, full RELRO or FORTIFY_SOURCE, unstripped or unsigned (app/apk/mobsf.py, app/ipa/analyzer.py). The exploit mitigations are there for memory corruption, so the controls are memory safety's; the MASTG tests of them are filed under MASVS-CODE-4, as app/ipa/analyzer.py does.",
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.28"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ]
+   }
+  },
+  {
+   "key": "request_handling",
+   "why": "request headers, origins or methods that are trusted too far",
+   "cwes": [
+    346,
+    644,
+    650,
+    942
+   ],
+   "note": "CWE-644 is header neutralization in general; the scanner reports a trusted Host header under it.",
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.9",
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V14.5"
+    ],
+    "owasp_asvs_5": [
+     "V3.4",
+     "V4.1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)a the server as recommended; (13)e"
+   }
+  },
+  {
+   "key": "misconfiguration",
+   "why": "a component left in an insecure configuration",
+   "cwes": [
+    2,
+    16,
+    1188
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.9"
+    ],
+    "owasp_asvs": [
+     "V14.1"
+    ],
+    "owasp_asvs_5": [
+     "V15.2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)a"
+   }
+  },
+  {
+   "key": "debug_features",
+   "why": "debugging or other unneeded functionality left enabled",
+   "cwes": [
+    11,
+    215,
+    489
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.4"
+    ],
+    "iso_27001": [
+     "A.8.9"
+    ],
+    "owasp_asvs": [
+     "V14.3"
+    ],
+    "owasp_asvs_5": [
+     "V13.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-RESILIENCE-4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)c unneeded features removed"
+   }
+  },
+  {
+   "key": "error_disclosure",
+   "why": "error messages that describe the system's internals",
+   "cwes": [
+    209,
+    210,
+    211,
+    537,
+    550
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.9",
+     "A.8.28"
+    ],
+    "owasp_asvs": [
+     "V7.4"
+    ],
+    "owasp_asvs_5": [
+     "V16.5"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(f)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (6)a what an error message shows"
+   }
+  },
+  {
+   "key": "information_disclosure",
+   "why": "information shown to someone who should not see it",
+   "cwes": [
+    200,
+    201,
+    497,
+    668
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V14.3"
+    ],
+    "owasp_asvs_5": [
+     "V13.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 16",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)c; (13)e"
+   }
+  },
+  {
+   "key": "directory_listing",
+   "why": "directory contents that can be browsed",
+   "cwes": [
+    548
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.9"
+    ],
+    "owasp_asvs": [
+     "V4.3"
+    ],
+    "owasp_asvs_5": [
+     "V13.4"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)a"
+   }
+  },
+  {
+   "key": "exposed_files",
+   "why": "files that should not be served, and are",
+   "cwes": [
+    219,
+    530,
+    538,
+    552
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.9"
+    ],
+    "owasp_asvs": [
+     "V12.5"
+    ],
+    "owasp_asvs_5": [
+     "V13.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(k)",
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (11)e downloads by extension; (13)c"
+   }
+  },
+  {
+   "key": "source_exposure",
+   "why": "source code or repository data that can be downloaded",
+   "cwes": [
+    527,
+    540,
+    541,
+    615
+   ],
+   "controls": {
+    "pci_dss": [
+     "2.2.6"
+    ],
+    "iso_27001": [
+     "A.8.4",
+     "A.8.9"
+    ],
+    "owasp_asvs": [
+     "V4.3",
+     "V12.5",
+     "V14.3"
+    ],
+    "owasp_asvs_5": [
+     "V13.4"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.f"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(b)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)c"
+   }
+  },
+  {
+   "key": "sensitive_data",
+   "why": "sensitive data kept or carried where it can be read",
+   "cwes": [
+    311,
+    312,
+    313,
+    315,
+    598
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.8.12",
+     "A.8.24"
+    ],
+    "owasp_asvs": [
+     "V8.3"
+    ],
+    "owasp_asvs_5": [
+     "V14.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-1"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 16",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(g)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (7)b, (7)e stored securely"
+   }
+  },
+  {
+   "key": "personal_data",
+   "why": "personal data exposed to someone not entitled to it",
+   "cwes": [
+    359
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.5.34",
+     "A.8.12"
+    ],
+    "owasp_asvs": [
+     "V8.3"
+    ],
+    "owasp_asvs_5": [
+     "V14.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 44",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "uu_pdp": [
+     "Ps. 35",
+     "Ps. 36",
+     "Ps. 39"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(g)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (7)b"
+   }
+  },
+  {
+   "key": "caching",
+   "why": "sensitive responses that a cache may keep",
+   "cwes": [
+    524,
+    525
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V8.1",
+     "V8.2"
+    ],
+    "owasp_asvs_5": [
+     "V14.2",
+     "V14.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(g)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (7)b what the application keeps for a while"
+   }
+  },
+  {
+   "key": "log_content",
+   "why": "sensitive data written to logs",
+   "cwes": [
+    532
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.8.15"
+    ],
+    "owasp_asvs": [
+     "V7.1"
+    ],
+    "owasp_asvs_5": [
+     "V16.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 16",
+     "SEOJK 29/2022 IV.3.e"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 24"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(f)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (6)c nothing that is not public in the logs"
+   }
+  },
+  {
+   "key": "logging",
+   "why": "security events that are not logged",
+   "cwes": [
+    223,
+    778
+   ],
+   "controls": {
+    "pci_dss": [
+     "10.2.1"
+    ],
+    "iso_27001": [
+     "A.8.15"
+    ],
+    "owasp_asvs": [
+     "V7.1",
+     "V7.2"
+    ],
+    "owasp_asvs_5": [
+     "V16.3"
+    ],
+    "ojk_bank": [
+     "POJK 11/2022 Ps. 54(2)"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 27(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(f)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (6)d what is logged"
+   }
+  },
+  {
+   "key": "components",
+   "why": "a software component with known vulnerabilities",
+   "cwes": [
+    937,
+    1035,
+    1104,
+    1395
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.3.2",
+     "6.3.3"
+    ],
+    "iso_27001": [
+     "A.8.8"
+    ],
+    "owasp_asvs": [
+     "V14.2"
+    ],
+    "owasp_asvs_5": [
+     "V15.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-CODE-3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.j"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(d)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)b the configuration and all dependencies on record"
+   }
+  },
+  {
+   "key": "business_logic",
+   "why": "a function that can be used outside its intended sequence or limits",
+   "cwes": [
+    799,
+    837,
+    840,
+    841
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V11.1"
+    ],
+    "owasp_asvs_5": [
+     "V2.3"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(j)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (10)a steps in order; (10)b"
+   }
+  },
+  {
+   "key": "ipc",
+   "why": "app components that other apps can reach",
+   "cwes": [
+    925,
+    926,
+    927,
+    939
+   ],
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_masvs": [
+     "MASVS-PLATFORM-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ]
+   }
+  },
+  {
+   "key": "exposed_function",
+   "why": "a dangerous method or function left open to callers",
+   "cwes": [
+    749
+   ],
+   "note": "On the web this is a method the server should not accept; in an app it is most often an interface a WebView exposes to the pages it shows.",
+   "controls": {
+    "pci_dss": [
+     "6.2.4"
+    ],
+    "iso_27001": [
+     "A.8.26"
+    ],
+    "owasp_asvs": [
+     "V14.5"
+    ],
+    "owasp_asvs_5": [
+     "V4.1"
+    ],
+    "owasp_masvs": [
+     "MASVS-PLATFORM-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.i"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 23(c)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(m)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (13)c"
+   }
+  },
+  {
+   "key": "excess_privilege",
+   "why": "more privileges or permissions than the function needs",
+   "cwes": [
+    250
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.5.15"
+    ],
+    "owasp_asvs": [
+     "V4.1"
+    ],
+    "owasp_asvs_5": [
+     "V8.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-PRIVACY-1"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(a)",
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(c)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (3)a"
+   }
+  },
+  {
+   "key": "file_permissions",
+   "why": "files or resources created with permissions that are too open",
+   "cwes": [
+    276,
+    732
+   ],
+   "controls": {
+    "iso_27001": [
+     "A.8.3"
+    ],
+    "owasp_asvs": [
+     "V4.1"
+    ],
+    "owasp_asvs_5": [
+     "V8.2"
+    ],
+    "owasp_masvs": [
+     "MASVS-STORAGE-2"
+    ],
+    "ojk_bank": [
+     "SEOJK 29/2022 IV.3.g"
+    ],
+    "bi_payment": [
+     "PADG 24/2024 Ps. 22(a)",
+     "PADG 24/2024 Ps. 23(e)"
+    ],
+    "bssn_spbe": [
+     "Ps. 26(c)"
+    ]
+   },
+   "basis": {
+    "bssn_spbe": "Placed by Pasal 27 (3)a"
+   }
+  }
+ ]
+}

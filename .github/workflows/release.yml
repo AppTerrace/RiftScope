@@ -11,23 +11,65 @@ name: Release
 # carries a software bill of materials and a provenance attestation
 # (docker buildx), which `docker buildx imagetools inspect` shows.
 #
+# The API image is built with RS_RELEASE=1 as well: it is closed. It carries
+# the vendor's public key, taken from the repository variable
+# RS_VENDOR_PUBLIC_KEYS (public keys in PEM; no secret), and it leaves out the
+# tools that sign licenses and bundles. With the variable empty the job
+# stops: a release without its trust anchor is not released. Both images are
+# scanned before either is pushed (deploy/image-scan.sh).
+#
+# The same images, saved for installations without a network, are kept as an
+# artifact of the run with a checksum file. They are signed here if the
+# secret RS_RELEASE_SIGNING_KEY holds the vendor's Ed25519 private key;
+# without it the artifact's name says it is unsigned, and it is signed where
+# the key is kept before it is handed to anyone
+# (deploy/save-images.sh --sign-only; docs/adr/0020).
+#
+# What the release is made of is written down in CycloneDX 1.7 before
+# anything is pushed: the API's and the web app's packages from their lock
+# files (tools/sbom.py), and what each image holds, read from the image
+# (deploy/image-scan.sh --sbom). Those files and a RELEASE file that names
+# each image by the digest it was pushed under are checksummed and signed as
+# one set with the same key (deploy/sign-release.sh), and attached to the
+# tag as a GitHub release: that is the archive of the release, and
+# deploy/verify-release.sh is how anyone holding the vendor's public key
+# checks it. Without the signing key the set's name says it is unsigned and
+# the GitHub release stays a draft (docs/adr/0023).
+#
 # The tag must be the version the code names (api/app/__init__.py), so that
 # About says what the registry says.
+#
+# Nothing is published unless the CI workflow and the short benchmark pass on
+# the tagged commit: a tag alone does not make a release.
 
 on:
   push:
     tags: ["v*.*.*"]
 
+# The token reads the repository. The one job that publishes is given, for
+# itself, what publishing needs (tools/static_checks.py names both writes).
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  ci:
+    name: The checks every change passes
+    uses: ./.github/workflows/ci.yml
+  benchmark:
+    name: Detection has not regressed
+    uses: ./.github/workflows/benchmark.yml
+    with:
+      quick: true
   images:
     name: Build and publish the images
+    needs: [ci, benchmark]
     runs-on: ubuntu-latest
+    permissions:
+      # write: the release's files are attached to the tag (the last step).
+      contents: write
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: The tag is the version the code names
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -38,19 +80,134 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: The vendor's public key goes into the build
+        env:
+          VENDOR_PUBLIC_KEYS: ${{ vars.RS_VENDOR_PUBLIC_KEYS }}
+        run: |
+          if [ -z "$VENDOR_PUBLIC_KEYS" ]; then
+            echo "The repository variable RS_VENDOR_PUBLIC_KEYS is empty."
+            echo "Set it to the vendor's Ed25519 public key (PEM), then tag again."
+            exit 1
+          fi
+          # The signing tools (api/tools) are kept out of every image by
+          # .dockerignore; the build below checks both, and so does the step
+          # after it, on the image as built.
+          printf '%s\n' "$VENDOR_PUBLIC_KEYS" > api/vendor-keys/vendor.pem
       - name: Sign in to the registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: A builder that can attach attestations
         run: docker buildx create --use --driver docker-container
-      - name: API image (every engine required)
+      - name: Build both images where they can be looked at
         run: |
           docker buildx build -f deploy/Dockerfile.api . \
             --build-arg RS_REQUIRE_ENGINES=1 \
+            --build-arg RS_RELEASE=1 \
+            --build-arg "RS_BUILD=${VERSION} (${GITHUB_SHA::12})" \
+            -t riftscope/api:offline --load
+          docker buildx build -f deploy/Dockerfile.web . \
+            -t riftscope/web:offline --load
+      - name: The API image trusts the vendor's key and carries no signing tools
+        run: |
+          docker run --rm --entrypoint /app/.venv/bin/python riftscope/api:offline \
+            -m app.offline.trust release-check
+      - name: No known high or critical vulnerability with a fix
+        run: deploy/image-scan.sh riftscope/api:offline riftscope/web:offline
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+      - name: What the release is made of, in CycloneDX 1.7
+        run: |
+          # Before anything is pushed: a release whose contents cannot be
+          # listed is not published. The two lock files, then the two images
+          # as they were just scanned; every file is held to the standard's
+          # schema, and a list the scanner wrote in an earlier 1.x version is
+          # given 1.7 only if it passes as 1.7.
+          files="riftscope-$VERSION-release"
+          mkdir -p "$files"
+          (cd api && uv run python ../tools/sbom.py api --version "$VERSION" --out "../$files/riftscope-api.cdx.json")
+          (cd api && uv run python ../tools/sbom.py web --version "$VERSION" --out "../$files/riftscope-web.cdx.json")
+          deploy/image-scan.sh --sbom "$files" riftscope/api:offline riftscope/web:offline
+          (cd api && uv run python ../tools/sbom.py check --restamp --schema tests/fixtures/cyclonedx-1.7 "../$files"/*.cdx.json)
+          echo "RELEASE_FILES=$files" >> "$GITHUB_ENV"
+      - name: API image (every engine required, closed to the vendor's key)
+        run: |
+          docker buildx build -f deploy/Dockerfile.api . \
+            --build-arg RS_REQUIRE_ENGINES=1 \
+            --build-arg RS_RELEASE=1 \
             --build-arg "RS_BUILD=${VERSION} (${GITHUB_SHA::12})" \
             --sbom=true --provenance=mode=max \
+            --metadata-file "$RUNNER_TEMP/pushed-api.json" \
             -t "$IMAGE/riftscope-api:$VERSION" --push
       - name: Web image
         run: |
           docker buildx build -f deploy/Dockerfile.web . \
             --sbom=true --provenance=mode=max \
+            --metadata-file "$RUNNER_TEMP/pushed-web.json" \
             -t "$IMAGE/riftscope-web:$VERSION" --push
+      - name: The image file for installations without a network
+        env:
+          SIGNING_KEY: ${{ secrets.RS_RELEASE_SIGNING_KEY }}
+        run: |
+          set="riftscope-$VERSION-images"
+          if [ -n "$SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            printf '%s\n' "$SIGNING_KEY" > "$key"
+            RS_RELEASE_SIGNING_KEY="$key" deploy/save-images.sh --require-signature "$set"
+            rm -f "$key"
+            echo "IMAGE_SET=$set" >> "$GITHUB_ENV"
+          else
+            deploy/save-images.sh "$set"
+            echo "IMAGE_SET=$set-UNSIGNED" >> "$GITHUB_ENV"
+          fi
+          echo "IMAGE_SET_DIR=$set" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ${{ env.IMAGE_SET }}
+          path: ${{ env.IMAGE_SET_DIR }}
+          if-no-files-found: error
+
+      - name: The release's files, signed as one set
+        env:
+          SIGNING_KEY: ${{ secrets.RS_RELEASE_SIGNING_KEY }}
+        run: |
+          # Each image by the digest the registry took it under: the digest
+          # names the image with the build record and package list attached
+          # to it, and a pull by digest cannot be answered with anything else.
+          {
+            echo "riftscope $VERSION"
+            echo "commit $GITHUB_SHA"
+            echo "image $IMAGE/riftscope-api:$VERSION $(jq -er '."containerimage.digest"' "$RUNNER_TEMP/pushed-api.json")"
+            echo "image $IMAGE/riftscope-web:$VERSION $(jq -er '."containerimage.digest"' "$RUNNER_TEMP/pushed-web.json")"
+          } > "$RELEASE_FILES/RELEASE"
+          if [ -n "$SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            printf '%s\n' "$SIGNING_KEY" > "$key"
+            RS_RELEASE_SIGNING_KEY="$key" deploy/sign-release.sh --require-signature "$RELEASE_FILES"
+            rm -f "$key"
+            echo "RELEASE_SET=$RELEASE_FILES" >> "$GITHUB_ENV"
+            echo "RELEASE_DRAFT=" >> "$GITHUB_ENV"
+          else
+            deploy/sign-release.sh "$RELEASE_FILES"
+            echo "RELEASE_SET=$RELEASE_FILES-UNSIGNED" >> "$GITHUB_ENV"
+            echo "RELEASE_DRAFT=--draft" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ${{ env.RELEASE_SET }}
+          path: ${{ env.RELEASE_FILES }}
+          if-no-files-found: error
+      - name: The release is archived with its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The files stay attached to the tag for as long as the repository
+          # keeps the release; an artifact of a run is deleted after its
+          # retention time. Unsigned, the release is a draft: it is published
+          # by hand once the set is signed where the key is kept
+          # (deploy/sign-release.sh --sign-only) and SHA256SUMS.sig is added
+          # to it (gh release upload).
+          # shellcheck disable=SC2086  # RELEASE_DRAFT is one word or none
+          gh release create "v$VERSION" --verify-tag $RELEASE_DRAFT \
+            --title "RiftScope $VERSION" \
+            --notes "What changed: CHANGELOG.md at this tag. To check these files: deploy/verify-release.sh <directory> <vendor-public-key.pem>." \
+            "$RELEASE_FILES"/*

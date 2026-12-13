@@ -153,7 +153,7 @@ export const SCAN_STATUS: Record<ScanStatus, { label: string; tone: "accent" | "
 };
 
 export const SCAN_PROFILE: Record<import("./types").ScanProfile, { label: string; hint: string }> = {
-  quick: { label: "Quick", hint: "Report High/Critical findings only" },
+  quick: { label: "Quick", hint: "Report High/Critical findings only (CVSS 7.0 and above)" },
   full: { label: "Full", hint: "Report findings at every severity" },
   focus: { label: "Focus", hint: "Scope to approved spec functions" },
 };
@@ -247,6 +247,7 @@ export const REPORT_KIND: Record<ReportKind, { label: string; hint: string }> = 
 
 export const REPORT_FORMAT: Record<ReportFormat, string> = {
   pdf: "PDF",
+  html: "HTML (one file)",
   docx: "Word (DOCX)",
   sarif: "SARIF",
   json: "JSON",
@@ -263,11 +264,11 @@ export const REPORT_LANG: Record<ReportLang, string> = {
 
 // Mirrors the backend REPORT_FORMATS matrix.
 export const REPORT_FORMATS: Record<ReportKind, ReportFormat[]> = {
-  executive: ["pdf", "docx", "json"],
-  technical: ["pdf", "docx", "sarif", "json", "sysreptor"],
+  executive: ["pdf", "html", "docx", "json"],
+  technical: ["pdf", "html", "docx", "sarif", "json", "sysreptor"],
   tracker: ["csv", "xlsx", "jira", "json"],
-  delta: ["pdf", "docx", "json"],
-  closure: ["pdf", "docx"],
+  delta: ["pdf", "html", "docx", "json"],
+  closure: ["pdf", "html", "docx"],
 };
 
 export const ENGINE_LABEL: Record<ScanEngine, string> = {

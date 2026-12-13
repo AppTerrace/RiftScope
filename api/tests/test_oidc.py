@@ -66,10 +66,11 @@ def test_auto_provisioned_user_can_be_given_a_session_at_once(db: Session, monke
     assert user.id is not None and user.session_version == 0
 
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
-    assert decode_session_token(cookie) == (user.id, 0)
+    claims = decode_session_token(cookie)
+    assert claims is not None and (claims.user_id, claims.version) == (user.id, 0)
 
 
 def test_first_sso_login_is_signed_in(db: Session, monkeypatch, client) -> None:
@@ -83,7 +84,7 @@ def test_first_sso_login_is_signed_in(db: Session, monkeypatch, client) -> None:
         db, ISS, {"sub": "y", "email": "m@example.test", "email_verified": True}
     )
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     client.cookies.set("rs_session", cookie)
@@ -124,8 +125,73 @@ def test_auto_provisioning_is_audited(db: Session, monkeypatch) -> None:
     db.commit()
     (entry,) = db.query(AuditLog).filter(AuditLog.action == "user.create").all()
     assert entry.entity_id == str(user.id) and entry.ip == "203.0.113.9"
-    assert entry.details == {
-        "email": "n@example.test",
-        "role": "Developer",
-        "via": "sso_auto_provision",
+    # The account is the entry's subject, by id: the address is not written.
+    assert entry.details == {"role": "Developer", "via": "sso_auto_provision"}
+
+
+# ── Whom the ID token is from and for (ASVS 5.0.0 V10.5.4, V9.2.3) ───────────
+
+
+CLIENT = "riftscope-client"
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """OpenID Connect switched on, and a provider whose answer the test
+    writes: what the library hands on once it has checked the signature."""
+    from app.routers import oidc
+
+    s = get_settings()
+    monkeypatch.setattr(s, "oidc_issuer", ISS)
+    monkeypatch.setattr(s, "oidc_client_id", CLIENT)
+    monkeypatch.setattr(s, "oidc_client_secret", "not-used-by-the-test")
+    answer: dict = {}
+
+    class _Client:
+        async def authorize_access_token(self, request):
+            return {"access_token": "at", "userinfo": dict(answer)}
+
+    class _OAuth:
+        oidc = _Client()
+
+    monkeypatch.setattr(oidc, "_oauth", lambda: _OAuth())
+    return answer
+
+
+def _callback(client, provider, **claims) -> str:
+    provider.clear()
+    provider.update({"sub": "s9", "email": "nobody@example.test", "email_verified": True, **claims})
+    r = client.get("/api/auth/oidc/callback", follow_redirects=False)
+    assert r.status_code == 303, r.text
+    return r.headers["location"].split("error=", 1)[-1]
+
+
+def test_an_id_token_for_someone_else_signs_nobody_in(client, provider, make_user, db) -> None:
+    user = make_user(email="known@example.test")
+    ours = {"iss": ISS, "aud": CLIENT, "email": user.email}
+    refused = {
+        "another client's": {"aud": "another-client"},
+        "no audience": {"aud": None},
+        "several audiences, ours not among them": {"aud": ["a", "b"]},
+        "several audiences and no authorized party": {"aud": [CLIENT, "b"]},
+        "several audiences, another party authorized": {"aud": [CLIENT, "b"], "azp": "b"},
+        "another issuer": {"iss": "https://elsewhere.example.test"},
+        "no issuer": {"iss": None},
+        "an issuer that only begins like ours": {"iss": ISS + ".evil.example"},
     }
+    for why, changed in refused.items():
+        assert _callback(client, provider, **{**ours, **changed}) == "sso_invalid_token", why
+        assert "rs_session" not in client.cookies, why
+    db.refresh(user)
+    assert user.last_login_at is None
+
+    # For this client, from the configured provider: signed in.
+    r_ok = _callback(client, provider, **ours)
+    assert "error" not in r_ok and client.get("/api/auth/me").json()["email"] == user.email
+
+
+def test_the_audience_may_be_a_list_with_this_client_authorized(client, provider, make_user):
+    user = make_user(email="known@example.test")
+    claims = {"iss": ISS + "/", "aud": [CLIENT, "api"], "azp": CLIENT, "email": user.email}
+    assert "error" not in _callback(client, provider, **claims)
+    assert client.get("/api/auth/me").status_code == 200

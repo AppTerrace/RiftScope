@@ -7,9 +7,10 @@ layer spent is said in money, from a price for each model.
 
 A price is four numbers, US dollars a million tokens: what goes in, what
 comes out, what is read from the provider's cache and what is written to it.
-The ones below are the hosted models' list prices as they stood when this was
-written. They are a starting point, not a bill: an administrator can set
-their own for any model (Admin → AI settings; ``RS_AI_PRICES``), and a model
+The built-in ones are the hosted models' list prices in the model catalog
+(app/ai/catalog.yaml), which is data: a changed price is a change there.
+They are a starting point, not a bill: an administrator can set their own
+for any model (Admin → AI settings; ``RS_AI_PRICES``), and a model
 that is not listed costs nothing here until somebody says what it costs — the
 screen says "no price" beside it, so a zero is never mistaken for free.
 
@@ -23,6 +24,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+
+from app.ai import catalog
 
 # What a stored usage block may hold (app/ai/providers): tokens in that were
 # not read from a cache, tokens out, and the two cache counts.
@@ -54,18 +57,11 @@ class Price:
 
 NO_PRICE = Price(0.0, 0.0, 0.0, 0.0, known=False)
 
-# List prices, US dollars a million tokens: in, out, a cache read, a cache
-# write (the five-minute kind, 1.25 times the input price).
-BUILT_IN: dict[str, Price] = {
-    "claude-fable-5-2": Price(8.0, 40.0, 0.20, 10.0),
-    "claude-mythos-5-2": Price(8.0, 40.0, 0.20, 10.0),
-    "claude-opus-5-5": Price(4.0, 20.0, 0.20, 5.0),
-    "claude-opus-5": Price(5.0, 25.0, 0.50, 6.25),
-    "claude-opus-4-8": Price(5.0, 25.0, 0.50, 6.25),
-    "claude-sonnet-5-5": Price(2.0, 10.0, 0.10, 2.5),
-    "claude-sonnet-5": Price(2.0, 10.0, 0.20, 2.5),
-    "claude-haiku-5-5": Price(0.10, 0.50, 0.01, 0.125),
-}
+
+def built_in() -> dict[str, Price]:
+    """List prices from the model catalog (app/ai/catalog.yaml), US dollars
+    a million tokens: in, out, a cache read, a cache write."""
+    return {name: Price(*four) for name, four in catalog.current().prices.items()}
 
 
 class BadPrice(ValueError):
@@ -132,7 +128,7 @@ def price_of(settings: Any, model: str) -> Price:
             return Price(
                 cleaned["input"], cleaned["output"], cleaned["cache_read"], cleaned["cache_write"]
             )
-    return BUILT_IN.get(model, NO_PRICE)
+    return built_in().get(model, NO_PRICE)
 
 
 def tokens(usage: object) -> int:
@@ -161,7 +157,7 @@ def table(settings: Any, models: list[str]) -> list[dict[str, Any]]:
     comes from."""
     own = _own(settings)
     names: list[str] = []
-    for name in [*models, *own, *BUILT_IN]:
+    for name in [*models, *own, *built_in()]:
         if name and name not in names:
             names.append(name)
     rows = []

@@ -25,9 +25,10 @@ export interface PlanChange {
 }
 
 export interface PlanFacts {
-  /** It sends TCP connections and nothing else: a network range's plan (host
-   *  discovery, then the ports of each host found), or a port scan alone. Its
-   *  estimate counts connection attempts, which no request budget holds. */
+  /** It asks network services and sends no HTTP request: a network range's
+   *  plan (host discovery, then the ports of each host found), or a port scan
+   *  alone. Its estimate counts connection attempts, which no request budget
+   *  holds. */
   range: boolean;
   /** The HTTP methods it may send, or the kind of traffic. */
   methods: string;
@@ -105,7 +106,8 @@ export function limitDuration(seconds: number): string {
   return seconds < 120 ? `${Math.ceil(seconds)} s` : `${Math.ceil(seconds / 60).toLocaleString()} min`;
 }
 
-/** The checks that only open TCP connections (api/app/scanning/netscan.py). */
+/** The checks of a port scan: connections, greetings and queries to network
+ *  services, no HTTP request (api/app/scanning/netscan.py). */
 const NETWORK = new Set(["host_discovery", "network_services"]);
 
 export function planFacts(plan: PlanLike, destructive: boolean): PlanFacts {
@@ -169,9 +171,19 @@ export function planFacts(plan: PlanLike, destructive: boolean): PlanFacts {
     if (zap) limits.push(`ZAP ${limitDuration(zap.seconds)}`);
   }
 
+  // A plan says itself whether its port scan asks a silent service what it is
+  // (planner.py: service_probes, udp_ports, icmp_discovery). One made before
+  // it did opens connections and sends nothing.
+  const asks = !!plan.service_probes || (plan.udp_ports?.length ?? 0) > 0;
+  const wire = !asks
+    ? "TCP connections"
+    : plan.icmp_discovery
+      ? "TCP connections, service greetings, UDP queries and ICMP echo"
+      : "TCP connections, service greetings and UDP queries";
+  const logins = plan.network_logins ? "; default credentials at network services" : "";
   const methods = range
-    ? "TCP connections only"
-    : `${destructive ? "GET, POST and other methods" : "GET, HEAD and OPTIONS"}${portScan ? ", and TCP connections" : destructive ? "" : " only"}`;
+    ? `${asks ? wire : "TCP connections only"}${logins}`
+    : `${destructive ? "GET, POST and other methods" : "GET, HEAD and OPTIONS"}${portScan ? `, and ${wire}${logins}` : destructive ? "" : " only"}`;
   return {
     range,
     methods,

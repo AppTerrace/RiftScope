@@ -1,7 +1,8 @@
 """Content bundle: pack vendor-side, verify & import air-gapped.
 
 A bundle carries the offline feeds — NVD CVE data, Nuclei templates, CWE/OWASP
-mappings — in a dated, versioned, Ed25519-signed tar.gz. Import verifies the
+mappings — in a dated, versioned, signed tar.gz (Ed25519, and whichever other
+schemes the vendor signs with: app/offline/signing.py). Import verifies the
 signature over the manifest before anything is extracted, then extracts only the
 files the manifest lists (checking each one's size and hash), and checks the
 schema version and that the bundle is not a downgrade, all with no network access.
@@ -31,7 +32,25 @@ INSTALLED_MANIFEST = "_manifest.json"
 
 # Read before the signature is known to be good, so kept small.
 MAX_MANIFEST_BYTES = 1024 * 1024
-MAX_SIGNATURE_BYTES = 4096
+# What a ``.sig`` file may hold (app/offline/signing.py). It was 4,096 while
+# the largest thing in it was one Ed25519 signature with its role key's
+# certificate (616 bytes as measured). A ``riftsig/2`` envelope may hold one
+# signature for each scheme this build knows, each with a certificate:
+#
+#   ML-DSA-65 (FIPS 204, Table 2: signature 3,309 bytes, public key 1,952)
+#     signature in base64                                    4,412
+#     its certificate, at the cap a certificate is held to
+#     (hierarchy.MAX_CERT_FILE_BYTES; 7,513 as measured)     8,192
+#   Ed25519
+#     signature in base64                                       88
+#     its certificate (476 as measured), allowed              1,024
+#   field names and punctuation of two entries and the envelope 200
+#                                                            ------
+#                                                            13,916
+#
+# 14 KiB (14,336) holds that and nothing much larger. A third scheme will
+# need this sum made again.
+MAX_SIGNATURE_BYTES = 14 * 1024
 MAX_CONTENT_ENTRIES = 10_000
 _HEAD_CAPS = {"manifest.json": MAX_MANIFEST_BYTES, "manifest.sig": MAX_SIGNATURE_BYTES}
 # Allowance for tar framing: headers, block padding, the stream reader's
@@ -63,6 +82,15 @@ class ContentTampered(BundleError):
 
 class DowngradeError(BundleError):
     pass
+
+
+class RevokedOrMisused(BadSignature):
+    """The signature is a real one, made with a key the vendor has revoked or
+    with a key that was not endorsed to sign this kind of document."""
+
+
+class BundleExpired(BundleError):
+    """The bundle's signed last day of use has passed."""
 
 
 class SchemaIncompatible(BundleError):
@@ -98,15 +126,71 @@ def _count(kind: str, data: bytes) -> int:
     return 1
 
 
+# The manifest fields this module added after the first release. A build from
+# before them reads past both, so a bundle that carries them still installs there.
+NOT_AFTER = "not_after"  # the last day the bundle may be imported (ISO date)
+REVOCATIONS = "trust_revocations"  # the vendor's signed revocation list
+
+
+def signed_by(
+    key: bytes | signing.Check, body: bytes, signature: bytes, what: str = "Bundle"
+) -> str:
+    """The id of the key that signed ``body``, or BadSignature. ``key`` is one
+    public key (PEM): then the signature must be that key's own, bare or as
+    the signature of the key's scheme in an envelope. Or it is a check that
+    knows every key the installation trusts, the role keys a root endorsed,
+    what the vendor has revoked and which schemes the installation requires
+    (app/offline/hierarchy.py)."""
+    if isinstance(key, bytes):
+        if not signing.verify_sealed(key, body, signature):
+            raise BadSignature(f"{what} signature does not verify against the trusted key")
+        return signing.key_id(key)
+    try:
+        return key(body, signature)
+    except signing.SignatureRefused as e:
+        if e.code == "signature":
+            raise BadSignature(f"{what} {e.reason}") from e
+        raise RevokedOrMisused(f"{what} {e.reason}") from e
+
+
+def check_expiry(document: dict, made: date, today: date | None, what: str = "Bundle") -> None:
+    """Hold a signed document to its ``not_after``, when it has one."""
+    raw = document.get(NOT_AFTER)
+    if raw is None:
+        return
+    try:
+        if not isinstance(raw, str) or len(raw) != 10:
+            raise ValueError
+        last = date.fromisoformat(raw)
+    except ValueError as e:
+        raise InvalidBundle(f"{what} has no valid not_after date") from e
+    if last < made:
+        raise InvalidBundle(f"{what} would have expired before it was made")
+    if (today or date.today()) > last:
+        raise BundleExpired(
+            f"{what} expired on {last.isoformat()}: the vendor made it to be imported no "
+            "later than that day. Ask for a current one"
+        )
+
+
 def pack(
     inputs: dict[str, str],
     bundle_version: str,
     signer: signing.Signer,
     out_path: str,
     created_at: str | None = None,
+    *,
+    not_after: str | None = None,
+    revocations: dict | None = None,
 ) -> dict:
-    """Pack `{kind: source_file}` into a signed bundle at out_path. Returns the manifest."""
+    """Pack `{kind: source_file}` into a signed bundle at out_path. Returns the manifest.
+
+    ``not_after`` is the last day (ISO date) the bundle may be imported;
+    ``revocations`` is the vendor's current signed revocation list
+    (``hierarchy.issue_revocations``, parsed), carried to the installation."""
     created = created_at or date.today().isoformat()
+    if not_after is not None and date.fromisoformat(not_after) < date.fromisoformat(created):
+        raise InvalidBundle("The bundle would expire before it is made")
     if not _BUNDLE_VERSION_RE.match(bundle_version):
         raise InvalidBundle(
             "Bundle version must be 1-64 letters, digits, dots, dashes or underscores"
@@ -151,8 +235,12 @@ def pack(
             "contents": sorted(contents, key=lambda c: str(c["path"])),
             "counts": counts,
         }
+        if not_after is not None:
+            manifest[NOT_AFTER] = not_after
+        if revocations is not None:
+            manifest[REVOCATIONS] = revocations
         manifest_bytes = _canon(manifest)
-        signature = signer.sign(manifest_bytes)
+        signature = signer.seal(manifest_bytes)
         with open(os.path.join(d, "manifest.json"), "wb") as fh:
             fh.write(manifest_bytes)
         with open(os.path.join(d, "manifest.sig"), "wb") as fh:
@@ -172,6 +260,7 @@ class VerifiedBundle:
     manifest: dict
     content_dir: str
     _root: str
+    signed_by: str = ""  # the id of the key whose signature verified
 
     @property
     def bundle_version(self) -> str:
@@ -275,6 +364,8 @@ def check_manifest(manifest: object) -> dict[str, dict]:
         raise InvalidBundle("Bundle manifest has no valid key_id")
     if not isinstance(manifest.get("counts", {}), dict):
         raise InvalidBundle("Bundle manifest counts are not an object")
+    if not isinstance(manifest.get(REVOCATIONS, {}), dict):
+        raise InvalidBundle("Bundle manifest carries a revocation list that cannot be read")
     contents = manifest.get("contents")
     if not isinstance(contents, list) or len(contents) > MAX_CONTENT_ENTRIES:
         raise InvalidBundle("Bundle manifest has no valid contents list")
@@ -350,10 +441,18 @@ def _extract_listed(
 
 
 def verify(
-    bundle_path: str, public_key_pem: bytes, installed_version: str | None = None
+    bundle_path: str,
+    public_key_pem: bytes | signing.Check,
+    installed_version: str | None = None,
+    today: date | None = None,
 ) -> VerifiedBundle:
-    """Verify a bundle's signature, hashes, schema and version. Raises BundleError
-    on any failure; otherwise returns the extracted, verified content.
+    """Verify a bundle's signature, hashes, schema, expiry and version. Raises
+    BundleError on any failure; otherwise returns the extracted, verified content.
+
+    ``public_key_pem`` is one public key, or a check that knows all the
+    installation trusts (``signed_by``). ``today`` is the day a bundle's
+    ``not_after`` is judged against; the running service passes the later of
+    the clock and the latest day it has seen, as it does for a license.
 
     The order matters: only the manifest and its signature are read (each with a
     small size cap) before the signature is checked, and nothing reaches disk
@@ -379,13 +478,13 @@ def verify(
                         )
                     head[name] = _read_small(tar, member, _HEAD_CAPS[name], name)
 
-                if not signing.verify(public_key_pem, head["manifest.json"], head["manifest.sig"]):
-                    raise BadSignature("Bundle signature does not verify against the trusted key")
+                signer_id = signed_by(public_key_pem, head["manifest.json"], head["manifest.sig"])
                 try:
                     manifest = json.loads(head["manifest.json"])
                 except (json.JSONDecodeError, ValueError) as e:
                     raise InvalidBundle("Bundle manifest is not valid JSON") from e
                 entries = check_manifest(manifest)
+                check_expiry(manifest, date.fromisoformat(manifest["created_at"]), today)
                 if installed_version and _ver_key(manifest["bundle_version"]) <= _ver_key(
                     installed_version
                 ):
@@ -407,4 +506,6 @@ def verify(
         shutil.rmtree(root, ignore_errors=True)
         raise
 
-    return VerifiedBundle(manifest=manifest, content_dir=content_dir, _root=root)
+    return VerifiedBundle(
+        manifest=manifest, content_dir=content_dir, _root=root, signed_by=signer_id
+    )

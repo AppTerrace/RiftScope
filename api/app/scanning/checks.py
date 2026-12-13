@@ -21,22 +21,29 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
-from app import secret_patterns
+from app import crypto_inventory, secret_patterns
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    api_versions,
     content_discovery,
     exchanges,
     graphql_check,
+    impact,
     input_tests,
     jslibs,
     markup,
+    netcreds,
+    netprobe,
     netscan,
     reflection,
     serialized,
     session_checks,
+    ssh_algorithms,
     storage_names,
+    web_messaging,
+    websockets,
 )
 from app.scanning import products as products_mod
 from app.scanning.actions import action_word, sends_a_message
@@ -47,6 +54,7 @@ from app.scanning.normalize import RawFinding, cvss_base_score
 from app.scanning.policy import normalize_host
 from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import (
+    ICMP_ANSWERED,
     MAX_BODY_BYTES,
     MAX_LARGE_BODY_BYTES,
     EgressDenied,
@@ -183,6 +191,18 @@ class CheckContext:
     # services check reads as "nobody looked", not as "nobody there".
     ports: tuple[int, ...] = ()
     network: str = ""
+    # What the plan says of a port scan beyond the connection attempts
+    # (netprobe.py, netcreds.py): the UDP ports sent one query each; whether
+    # an open TCP port that did not name itself is asked what it is; whether
+    # a range's hosts are also looked for by ICMP echo; and whether the
+    # built-in default credentials are tried at the services found, which
+    # also takes both keys of the destructive authorization. A plan made
+    # before plans said these has none of them, and a run of it sends what
+    # it always sent.
+    udp_ports: tuple[int, ...] = ()
+    service_probes: bool = False
+    icmp_discovery: bool = False
+    network_logins: bool = False
     discovered: dict[str, list[str]] = dc_field(default_factory=dict, compare=False)
     # The parameter names this page is known to take, beyond those it shows
     # itself: what a crawl saw (a link, a form, a request the rendered page
@@ -235,6 +255,12 @@ class CheckContext:
     # (app/scanning/storage_names.py): by address, the service and where it
     # was named. Kept as facts of the run.
     storage: dict = dc_field(default_factory=dict, compare=False)
+    # The public-key algorithms the checks of this run saw the target use,
+    # by the check that saw them (app/crypto_inventory.py): kept with the
+    # scan for the report's cryptographic inventory. Never a finding.
+    crypto: crypto_inventory.Notebook = dc_field(
+        default_factory=crypto_inventory.Notebook, compare=False
+    )
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -963,6 +989,7 @@ def check_security_headers(
                     # A distinct fingerprint from the "missing" finding for this header.
                     param=f"{rule.header} (weak value)",
                     evidence=f"{rule.header}: {headers[rule.header][:300]}{via}",
+                    check="security_headers.weak_value",
                 )
             continue
         if rule.header == "content-security-policy" and meta_csp:
@@ -985,6 +1012,7 @@ def check_security_headers(
                     param=f"{rule.header} (weak value)",
                     evidence=f'<meta http-equiv="Content-Security-Policy" content="'
                     f'{meta_csp[:300]}">{via}',
+                    check="security_headers.weak_value",
                 )
             continue
         if rule.header not in headers and _site_fact_is_new(
@@ -1004,6 +1032,7 @@ def check_security_headers(
                     f"Response headers present: {', '.join(sorted(headers)) or '(none)'}"
                     + (f" — on {landed}{via}" if landed else "")
                 ),
+                check="security_headers.missing",
             )
 
 
@@ -1049,6 +1078,7 @@ def check_banner_disclosure(
                 endpoint=endpoint,
                 param=header,
                 evidence=f"{header}: {value}",
+                check="banner_disclosure.version_in_header",
             )
     yield from _catalogue_versions(resp, base_url, endpoint, ctx, reported)
 
@@ -1131,6 +1161,7 @@ def banner_finding(
             else ""
         ),
         cve=", ".join(cves),
+        check="banner_disclosure.known_vulnerable_version",
     )
 
 
@@ -1192,6 +1223,7 @@ def _catalogue_versions(
             + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
             + (f"\n… and {len(hits) - 8} more" if len(hits) > 8 else ""),
             cve=", ".join(cves),
+            check="banner_disclosure.known_vulnerable_version",
         )
 
 
@@ -1244,6 +1276,7 @@ def check_verbose_errors(
         endpoint="(non-existent path)",
         param="",
         evidence=f"GET {probe_path} -> HTTP {resp.status}; matched {sig!r}\n{snippet}",
+        check="verbose_errors.internals_exposed",
     )
 
 
@@ -1303,6 +1336,7 @@ def check_directory_listing(
                 endpoint=d,
                 param="",
                 evidence=f"HTTP 200 with a directory index at {d}",
+                check="directory_listing.enabled",
             )
     # …and, where the plan says so, one level beneath those that answered.
     yield from content_discovery.directories_below(client, base_url, ctx, answered)
@@ -1375,6 +1409,7 @@ def _reflection_finding(base_url: str, field: str, sent: str, hit: reflection.Re
         endpoint=urlsplit(base_url).path or "/",
         param=field,
         evidence=f"Sent {field}={sent!r}; the marker came back {hit.describe()}.",
+        check="input_reflection.unescaped_reflection",
     )
 
 
@@ -1383,7 +1418,7 @@ def _action_link(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
     asked for (/cart/add?item=5), on a scan that may not change anything. A
     parameter probe keeps the page's own parameters, so each of its requests
     would repeat that change: the page is left alone, and the check says so."""
-    if getattr(getattr(client, "ctx", None), "allow_destructive", False):
+    if impact.may_write(client):
         return False
     word = action_word(base_url, getattr(client, "action_words", ()))
     if word is None:
@@ -1576,6 +1611,7 @@ def check_input_reflection(
                             else exchanges.proof(resp, "the quote", around=line[:60])
                             + exchanges.compared(plain, "the page as it is")
                         ),
+                        check="input_reflection.sql_error",
                     )
                     continue  # the error is the finding; the status adds nothing
             failed = resp.status >= 500
@@ -1630,6 +1666,7 @@ def check_input_reflection(
                     evidence=(
                         f"Sent {field}={probe!r} -> HTTP {resp.status}; matched {sig!r}\n{snippet}"
                     ),
+                    check="input_reflection.verbose_error",
                 )
                 continue
             yield RawFinding(
@@ -1646,6 +1683,7 @@ def check_input_reflection(
                 endpoint=endpoint,
                 param=field,
                 evidence=f"Sent {field}={probe!r}; server returned HTTP {resp.status}.",
+                check="input_reflection.server_error",
             )
     finally:
         _say_cut(ctx, cut)
@@ -1696,6 +1734,7 @@ def _any_parameter_error(
             f"HTTP {control.status}"
             + (f"; matched {shown[0]!r}\n{shown[1]}" if shown is not None else "")
         ),
+        check="input_reflection.any_parameter_error",
     )
 
 
@@ -1842,6 +1881,7 @@ def check_insecure_cookies(
         param="set-cookie",
         # Names and gaps only; a cookie's value is a credential and stays out.
         evidence="\n".join(_cookie_line(name, ms) + where for name, ms, where in gaps[:20]),
+        check="insecure_cookies.missing_flags",
     )
 
 
@@ -1985,6 +2025,7 @@ def check_sensitive_files(
                 f"; {_body_facts(body)}{matched}. The contents are not kept here: "
                 "fetch the file to see what it exposes."
             ),
+            check="sensitive_files.served",
         )
     # …and, where the plan says so, the copies left beside the files this run read.
     yield from content_discovery.backup_copies(client, base_url, ctx)
@@ -2111,6 +2152,7 @@ def check_open_redirect(
             endpoint=endpoint,
             param=field,
             evidence=f"GET ?{field}={sent} -> {evidence}",
+            check="open_redirect.via_parameter",
         )
 
     if _action_link(client, base_url, ctx):
@@ -2220,6 +2262,7 @@ def _cors_finding(
         endpoint=urlsplit(base_url).path or "/",
         param=param,
         evidence=evidence,
+        check="cors_misconfig.origin_trusted",
     )
 
 
@@ -2438,6 +2481,7 @@ def check_http_methods(
             endpoint=endpoint,
             param="TRACE",
             evidence=f"OPTIONS {endpoint} -> HTTP {resp.status}; Allow: {allow[:200]}",
+            check="http_methods.trace_enabled",
         )
     risky = sorted(advertised.intersection(_RISKY_METHODS))
     if risky:
@@ -2458,6 +2502,7 @@ def check_http_methods(
             endpoint=endpoint,
             param="Allow",
             evidence=f"OPTIONS {endpoint} -> HTTP {resp.status}; Allow: {allow[:200]}",
+            check="http_methods.state_changing_advertised",
         )
 
 
@@ -2511,6 +2556,7 @@ def check_transport_security(
             param="scheme",
             evidence=f"Target base URL: {parts.scheme}://{parts.netloc}; HTTPS on the same host: "
             + (f"HTTP {tls.status}" if tls is not None else "no answer"),
+            check="transport_security.cleartext_http",
         )
         return
     # Same host, default HTTP port; the egress policy scopes by host.
@@ -2568,6 +2614,7 @@ def check_transport_security(
         param="http-redirect",
         evidence=f"{via}GET {plain[:200]} -> HTTP {resp.status}"
         + (f"; Location: {location[:200]}" if location else "; no redirect"),
+        check="transport_security.no_redirect_to_https",
     )
 
 
@@ -2712,6 +2759,7 @@ def _cross_domain_policies(client: ScopedHttpClient, origin: str) -> Iterator[Ra
             endpoint=path,
             param="cross-domain-policy",
             evidence=f"GET {path} -> HTTP 200\n{found.group(0)[:200]}",
+            check="well_known_files.cross_domain_policy",
         )
 
 
@@ -2752,6 +2800,7 @@ def check_well_known_files(
                     endpoint=path,
                     param="security.txt-expires",
                     evidence=f"GET {path} -> HTTP 200; Expires: {expiry.isoformat()}",
+                    check="well_known_files.security_txt_expired",
                 )
             break
     # No answer at all is not "missing": the target was not reachable.
@@ -2772,6 +2821,7 @@ def check_well_known_files(
             param="security.txt",
             evidence="Neither /.well-known/security.txt nor /security.txt serves a file with a "
             "Contact field.",
+            check="well_known_files.security_txt_missing",
         )
 
     robots = _page(client, origin + "/robots.txt", ctx)
@@ -2799,6 +2849,7 @@ def check_well_known_files(
             param="disallow",
             evidence="\n".join(rules[:15])
             + (f"\n… and {len(rules) - 15} more" if len(rules) > 15 else ""),
+            check="well_known_files.robots_sensitive_paths",
         )
 
 
@@ -2932,6 +2983,7 @@ def check_page_content(
                     endpoint=endpoint,
                     param="mixed-content",
                     evidence="\n".join(f"<{tag}> {url[:200]}" for tag, url in insecure[:10]),
+                    check="page_content.mixed_content",
                 )
 
         host_port = _host_port
@@ -2971,6 +3023,7 @@ def check_page_content(
                 param="subresource-integrity",
                 evidence="\n".join(unpinned[:10])
                 + (f"\n… and {len(unpinned) - 10} more" if len(unpinned) > 10 else ""),
+                check="page_content.no_subresource_integrity",
             )
 
         unprotected: list[str] = []
@@ -3015,6 +3068,7 @@ def check_page_content(
                 param="anti-csrf-token",
                 evidence="\n".join(unprotected[:8])
                 + (f"\n… and {len(unprotected) - 8} more" if len(unprotected) > 8 else ""),
+                check="page_content.form_without_csrf_token",
             )
 
     # Only an authenticated run can say the page was served to a signed-in user.
@@ -3039,6 +3093,7 @@ def check_page_content(
                 endpoint=endpoint,
                 param="cache-control",
                 evidence=f"Cache-Control: {cache_control[:200] or '(not set)'}",
+                check="page_content.cacheable_signed_in_page",
             )
 
 
@@ -3150,6 +3205,7 @@ def check_api_exposure(
             endpoint=path,
             param="api-docs",
             evidence=f"GET {path} -> HTTP 200; matched {matched!r}; body starts: {body[:120]!r}",
+            check="api_exposure.documentation",
         )
 
     query = urlencode({"query": _INTROSPECTION_QUERY})
@@ -3190,8 +3246,16 @@ def check_api_exposure(
             param="introspection",
             evidence=f"GET {path}?query={_INTROSPECTION_QUERY} -> HTTP 200; "
             f"body starts: {body[:160]!r}",
+            check="api_exposure.graphql_introspection",
         )
-        return  # one endpoint answering is the finding; the rest need not be asked
+        break  # one endpoint answering is the finding; the rest need not be asked
+
+    # The WebSocket endpoints the run's pages and scripts name: whether each
+    # checks the origin of a handshake (scanning/websockets.py).
+    yield from websockets.check_origin(client, base_url, ctx)
+    # The versioned addresses the run knows, asked one version down
+    # (scanning/api_versions.py).
+    yield from api_versions.check(client, base_url, ctx)
 
 
 # ── Client scripts: outdated libraries, credentials, source maps ─────────────
@@ -3373,6 +3437,24 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
     return facts
 
 
+def _messaging_and_sockets(
+    page_url: str, endpoint: str, body: str, scripts: list[tuple[str, str, str]], ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """What a page's inline scripts (``body``) and the target's own script
+    files it loads (``scripts``: where a finding of the file is filed, the
+    file as served, its text) say of web messaging, and the cleartext
+    WebSocket addresses they name."""
+    yield from web_messaging.check(endpoint, body, scripts, ctx)
+    sockets = [
+        n
+        for inline in web_messaging.inline_scripts(body)
+        for n in websockets.named(inline, page_url, endpoint)
+    ]
+    for where, _served, text in scripts:
+        sockets += websockets.named(text, page_url, where)
+    yield from websockets.cleartext(page_url, sockets, ctx)
+
+
 def _vulnerabilities(lib: jslibs.Library, feed: CveFeed | None) -> list[CveHit]:
     """Known CVEs of one library version: the built-in list, then the imported
     feed (a CVE both name is reported once), worst first."""
@@ -3474,8 +3556,14 @@ def check_client_scripts(
         # Only a file that is there: the name of one that is gone says nothing
         # (and a retest of its finding must be able to come back clean).
         named = jslibs.from_url(base_url, ctx.products.libraries)
-        if read_script(base_url) is True and named is not None:
+        was_read = read_script(base_url) is True
+        if was_read and named is not None:
             libraries.setdefault((named.name, _stable_path(endpoint)), (named, endpoint))
+        if was_read and (held := ctx.scripts.get(base_url)) is not None:
+            # A finding of the script's own text is retested by reading it.
+            yield from _messaging_and_sockets(
+                base_url, endpoint, "", [(_stable_path(endpoint), endpoint, held.text or "")], ctx
+            )
     else:
         # The page a visitor gets: a base URL that redirects to /login on
         # this site is read through its login page.
@@ -3531,6 +3619,16 @@ def check_client_scripts(
                 ctx.once.add(f"storage-read:{address}")
                 read_here.append((urlsplit(address).path or "/", script.text or ""))
         yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
+        # What the page's scripts say of web messaging and of WebSockets
+        # (scanning/web_messaging.py, websockets.py): read from the same
+        # text, nothing sent. A file is filed under its name without the
+        # build's hash, and read through once a run.
+        own_scripts = [
+            (_stable_path(urlsplit(a).path or "/"), urlsplit(a).path or "/", held.text or "")
+            for a in visited
+            if (held := ctx.scripts.get(a)) is not None
+        ]
+        yield from _messaging_and_sockets(landing.url, endpoint, body, own_scripts, ctx)
 
     def known_vulnerable(
         found: dict[tuple[str, str], tuple[jslibs.Library, str]], read_from: str = ""
@@ -3565,7 +3663,10 @@ def check_client_scripts(
                     "present, not that it is reachable — a human must confirm."
                 ),
                 severity=top.severity,
-                confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
+                # A version read from a file is a match against a list of
+                # CVEs, whichever way it was read: a lead until a person
+                # signs it off (app/triage.py).
+                confidence=Confidence.MEDIUM,
                 cwe="CWE-1395",
                 owasp_category="A06:2021",
                 cvss_vector=top.cvss,
@@ -3587,6 +3688,7 @@ def check_client_scripts(
                     + ", or remove it if nothing uses it any more. Load the new file with a "
                     "Subresource Integrity attribute when it comes from a CDN."
                 ),
+                check="client_scripts.known_vulnerable_library",
             )
 
     yield from known_vulnerable(libraries)
@@ -3662,6 +3764,7 @@ def check_client_scripts(
                     "your own network. If they are uploaded to an error-reporting service, that "
                     "is enough: the browser does not need them."
                 ),
+                check="client_scripts.source_map",
             )
         )
 
@@ -3700,6 +3803,7 @@ def check_client_scripts(
                 "the server. A key that is meant to be public (a maps or analytics key) "
                 "should be restricted to this site and to the one API it is for."
             ),
+            check="client_scripts.secret",
         )
 
     yield from map_findings
@@ -3826,6 +3930,7 @@ def check_host_header(
             f"X-Forwarded-Server and Forwarded naming {_REDIRECT_MARKER} -> "
             f"HTTP {resp.status}; {seen}"
         ),
+        check="host_header.forwarded_host_trusted",
     )
 
 
@@ -3847,23 +3952,44 @@ def check_host_discovery(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     """Which addresses of a network range have a host behind them: each is
-    asked on a few ports most hosts answer one way or the other, and is there
-    if any of them is accepted or actively refused."""
+    asked on a few TCP ports most hosts answer one way or the other, and is
+    there if any of them is accepted or actively refused. Where the plan
+    says so, each is also sent an ICMP echo and one query on a few UDP ports:
+    an echo reply, a UDP answer or the host's own "port unreachable" shows a
+    host as well."""
     if not ctx.network:
         return  # a target with an address of its own: there is nothing to find
     network = netscan.parse_network(ctx.network)
     hosts = netscan.range_hosts(network)
+    rate_key = f"net:{ctx.network}"
     seen = netscan.Sweep(open={}, answered=set())
+    echoed: set[str] = set()
+    by_udp = netprobe.UdpSweep(found={}, answered=set(), silent={})
+    ways = ["a TCP connection on ports " + ", ".join(map(str, netscan.DISCOVERY_PORTS))]
     halt: ScanHalted | None = None
     try:
-        netscan.sweep(
-            client, hosts, netscan.DISCOVERY_PORTS, rate_key=f"net:{ctx.network}", into=seen
-        )
+        netscan.sweep(client, hosts, netscan.DISCOVERY_PORTS, rate_key=rate_key, into=seen)
+        if ctx.icmp_discovery:
+            answers, why_not = client.icmp_sweep(hosts, rate_key=rate_key)
+            if why_not:
+                ctx.limits.append(
+                    "ICMP echo was not used to find hosts: this process may not open an "
+                    f"ICMP socket ({why_not[:80]}). ARP is not used at all"
+                )
+            else:
+                echoed = {h for h, state in answers.items() if state == ICMP_ANSWERED}
+                ways.append("an ICMP echo")
+        udp_asked = tuple(p for p in netprobe.UDP_DISCOVERY_PORTS if p in ctx.udp_ports)
+        if udp_asked:
+            netprobe.udp_sweep(client, hosts, udp_asked, rate_key, into=by_udp)
+            ways.append("a UDP query on ports " + ", ".join(map(str, udp_asked)))
     except ScanHalted as e:
         halt = e  # what was found so far is still filed, then the halt goes on
-    live = sorted(seen.answered, key=_address_order)
+    live = sorted(seen.answered | echoed | by_udp.answered, key=_address_order)
     ctx.discovered["live"] = live
-    if seen.refused:
+    if seen.refused or by_udp.refused:
+        seen.refused += by_udp.refused
+        seen.why_refused = seen.why_refused or by_udp.why_refused
         ctx.gaps.append(_refused_note(seen))
     if not live:
         if halt is not None:
@@ -3872,21 +3998,20 @@ def check_host_discovery(
     lines = []
     for host in live:
         accepted = sorted(p.port for p in seen.open.get(host, []))
-        lines.append(
-            f"{host}  "
-            + (
-                f"accepts {', '.join(map(str, accepted))}"
-                if accepted
-                else "refuses, and so is there"
-            )
-        )
-    asked = ", ".join(map(str, netscan.DISCOVERY_PORTS))
+        how = [f"accepts {', '.join(map(str, accepted))}"] if accepted else []
+        if not accepted and host in seen.answered:
+            how.append("refuses, and so is there")
+        if host in echoed:
+            how.append("answers an ICMP echo")
+        if host in by_udp.answered:
+            how.append("answers on UDP")
+        lines.append(f"{host}  " + "; ".join(how))
     yield RawFinding(
         title=f"{len(live)} host(s) answer in {ctx.network}",
         description=(
-            f"Each of the {len(hosts)} address(es) of {ctx.network} was asked for a TCP "
-            f"connection on ports {asked}. These answered on at least one of them — by "
-            "accepting it or by refusing it. A host that drops every one of these is not "
+            f"Each of the {len(hosts)} address(es) of {ctx.network} was asked by "
+            f"{', by '.join(ways)}. These answered at least one of them — by accepting, "
+            "by refusing, or by replying. A host that drops every one of these is not "
             "on this list, so the list is a lower bound."
         ),
         severity=Severity.INFO,
@@ -3902,6 +4027,7 @@ def check_host_discovery(
             "Compare the list with the inventory of this network: a host nobody "
             "knows of is the first thing to look into."
         ),
+        check="host_discovery.hosts_answer",
     )
     if halt is not None:
         raise halt
@@ -3923,10 +4049,18 @@ def _service_cves(ctx: CheckContext) -> Callable[[str], list[CveHit]]:
 def check_network_services(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    """Which of the plan's TCP ports accept a connection — on the target's
-    host or, for a network range, on each host discovery found — and what
-    answers there. A connection is opened, listened to and closed: nothing
-    is sent."""
+    """Which of the plan's ports answer — on the target's host or, for a
+    network range, on each host discovery found — and what answers there
+    (app/scanning/netscan.py has the order): a TCP connection to each listed
+    port, opened, listened to and closed; then, as far as the plan says, a
+    greeting to each open port that did not name itself, one query to each
+    listed UDP port, and — in a scan that holds both keys of the destructive
+    authorization — the built-in default credentials at the services found.
+    A service that announces itself as SSH gets one more connection, on
+    which the algorithm lists it sends unasked are read
+    (app/scanning/ssh_algorithms.py); the scanner's SSH identification line
+    is sent on it only where the installation is set to
+    (``RS_SCAN_SSH_IDENTIFICATION``)."""
     if not ctx.ports:
         ctx.gaps.append("the plan lists no ports to ask")
         return
@@ -3941,21 +4075,92 @@ def check_network_services(
     if not hosts:
         return
     seen = netscan.Sweep(open={}, answered=set())
+    by_udp = netprobe.UdpSweep(found={}, answered=set(), silent={})
+    tried: list[RawFinding] = []
     halt: ScanHalted | None = None
     try:
         netscan.sweep(client, hosts, ctx.ports, rate_key=rate_key, into=seen)
+        if ctx.service_probes:
+            ctx.limits.extend(netscan.ask(client, seen, ctx.ports, rate_key))
+        # Not a finding: the algorithm lists of each SSH service found, for
+        # the report's cryptographic inventory.
+        ssh_algorithms.list_offers(client, seen.open, ctx.ports, rate_key, ctx.crypto)
+        if ctx.udp_ports:
+            netprobe.udp_sweep(client, hosts, ctx.udp_ports, rate_key, into=by_udp)
+        if ctx.network_logins:
+            _network_logins(client, ctx, hosts, seen, rate_key, tried)
     except ScanHalted as e:
         # A run that is cut short keeps what it found: the ports seen open by
         # then are filed (as "of the ports asked", which was fewer), and the
         # halt goes on from here.
         halt = e
-    if seen.refused:
+    if seen.refused or by_udp.refused:
+        seen.refused += by_udp.refused
+        seen.why_refused = seen.why_refused or by_udp.why_refused
         ctx.gaps.append(_refused_note(seen))
     matcher = _service_cves(ctx)
-    for host in sorted(seen.open, key=_address_order):
-        yield from netscan.findings_for(host, seen.open[host], len(ctx.ports), matcher)
+    for host in sorted({*seen.open, *by_udp.found}, key=_address_order):
+        yield from netscan.findings_for(host, seen.open.get(host, []), len(ctx.ports), matcher)
+        yield from netscan.udp_findings_for(
+            host, by_udp.found.get(host, []), len(ctx.udp_ports), matcher
+        )
+    yield from tried
     if halt is not None:
         raise halt
+
+
+def _network_logins(
+    client: ScopedHttpClient,
+    ctx: CheckContext,
+    hosts: list[str],
+    seen: netscan.Sweep,
+    rate_key: str,
+    into: list[RawFinding],
+) -> None:
+    """The built-in default credentials at the services a sweep found
+    (app/scanning/netcreds.py), where the scan may send them: findings are
+    added to ``into`` as they are made, so a halt keeps what was found."""
+    if not impact.may_write(client):
+        ctx.limits.append(
+            "default credentials were not tried at the network services: that takes both "
+            "keys of the destructive authorization, and this scan does not hold them"
+        )
+        return
+    tally = netcreds.Tally()
+    leave_alone = frozenset(
+        str(name).lower() for name in getattr(client, "account_names", lambda: set())()
+    )
+    udp_listed = frozenset(ctx.udp_ports)
+    for host in hosts:
+        services = netcreds.candidates(
+            [(p.port, p.service) for p in sorted(seen.open.get(host, []), key=lambda p: p.port)],
+            ctx.udp_ports,
+        )
+        for port, name, service in services:
+            if tally.services >= netcreds.MAX_SERVICES_PER_RUN:
+                tally.note(
+                    f"default credentials were tried at {netcreds.MAX_SERVICES_PER_RUN} "
+                    "services, the most one run tries; the rest were not tried"
+                )
+                break
+            tally.services += 1
+            into.extend(
+                netcreds.try_service(
+                    client,
+                    host,
+                    port,
+                    name,
+                    service,
+                    ports=udp_listed if service == "snmp" else frozenset(ctx.ports),
+                    rate_key=rate_key,
+                    tally=tally,
+                    leave_alone=leave_alone,
+                )
+            )
+    ctx.limits.extend(tally.notes)
+    ctx.limits.append(netcreds.NOT_TRIED)
+    if tally.refused:
+        ctx.gaps.append(f"{tally.refused} sign-in(s) at network services were not sent")
 
 
 def check_input_validation(
@@ -3997,7 +4202,9 @@ def check_input_validation(
     if oob.unanswered_of(_INPUT_TESTS_OWN):
         oob.wait()
     for planted, hits in oob.heard(_INPUT_TESTS_OWN, settled=True, target_ips=ctx.target_ips):
-        rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
+        rf = active_probes._oob_finding(
+            planted, hits, ctx.target_ips, stage=TestClass.INPUT_VALIDATION.value
+        )
         rf.test_class = TestClass.INPUT_VALIDATION.value
         yield rf
 
@@ -4073,6 +4280,7 @@ def check_session_management(
         gaps=ctx.gaps,
         limits=ctx.limits,
         ran=ctx.ran_parts.setdefault(TestClass.SESSION_MANAGEMENT.value, set()),
+        crypto=ctx.crypto,
     )
 
 

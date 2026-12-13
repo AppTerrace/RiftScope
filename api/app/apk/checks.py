@@ -223,6 +223,7 @@ def _rule_finding(
         cve=cve,
         remediation=remediation,
         references=references or [],
+        check="apk.rule",
     )
 
 

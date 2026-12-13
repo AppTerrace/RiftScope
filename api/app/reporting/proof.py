@@ -7,7 +7,11 @@ it is only laid out: a request and its answer as the text a person reads, and
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
+
+from app import evidence_integrity
+from app.reporting.i18n import t
 
 # How much of a kept request and of its answer a printed report shows; the
 # JSON export and the application show all that was kept.
@@ -55,4 +59,34 @@ def exchange_dict(row: Any) -> dict:
         "request": request,
         "answer": answer,
         "at": row.created_at.isoformat() if row.created_at else None,
+        # When it was sent (None: not recorded), the digest taken when it
+        # was stored, and whether the row still matches it (None: it has no
+        # digest to be held to).
+        "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+        "digest": row.digest,
+        "digest_alg": row.digest_alg,
+        "digest_origin": row.digest_origin,
+        "intact": evidence_integrity.exchange_intact(row),
     }
+
+
+def integrity_line(kept: dict, lang: str) -> str:
+    """What a printed report says under a kept request about the record
+    itself: when it was sent, its digest, and — where the stored record no
+    longer matches that digest — that it does not. "" where there is
+    nothing to say (a report built from data of before digests)."""
+    parts = []
+    if kept.get("sent_at"):
+        try:
+            when = datetime.fromisoformat(kept["sent_at"]).astimezone(UTC)
+            parts.append(t(lang, "proof.sent", when=when.strftime("%Y-%m-%d %H:%M:%S UTC")))
+        except ValueError:
+            pass
+    if kept.get("digest"):
+        key = (
+            "proof.digest_migrated" if kept.get("digest_origin") == "migration" else "proof.digest"
+        )
+        parts.append(t(lang, key, digest=kept["digest"]))
+    if kept.get("intact") is False:
+        parts.append(t(lang, "proof.changed"))
+    return " · ".join(parts)

@@ -25,9 +25,11 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship, validates
 
+from app import cvss_version
 from app.ai.types import AgentKind, ProposalStatus
+from app.atrest import EncryptedBytes, EncryptedJSON, EncryptedText
 from app.db import Base, TimestampMixin
 from app.enums import (
     CatalogFunctionStatus,
@@ -119,9 +121,21 @@ class User(TimestampMixin, Base):
     totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
+    # The password was made for this account by someone else (the first
+    # administrator's, generated; one an administrator typed or had generated).
+    # Until its owner changes it, a session can do that and nothing else
+    # (app/deps.py; ASVS 5.0.0 V6.4.1).
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped on password change / deactivation to revoke outstanding sessions.
     session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # When this account's personal data was erased (app/privacy.py). The row
+    # stays, because work records refer to it by id; its address and name are
+    # placeholders, and it cannot sign in or be enabled again.
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RecoveryCode(Base):
@@ -191,10 +205,106 @@ class Document(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Authorization(Base):
+    """One version of what a project's signatory authorized (app/authorization.py).
+
+    The ceiling the gate holds a project to: its window and the hours of the
+    day, the hosts in scope and the ones not to be touched, the techniques
+    permitted, and the signed document with its hash. A row is never changed
+    or removed (the database refuses both): a change is the next version, with
+    its own document and the person who recorded it. ``project_id`` and the
+    names are kept by value, so the record is still there when the project
+    has been deleted.
+    """
+
+    __tablename__ = "authorizations"
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_authorization_project_version"),
+        CheckConstraint("version >= 1", name="ck_authorization_version"),
+        CheckConstraint("window_end > window_start", name="ck_authorization_window_order"),
+        CheckConstraint(
+            "origin IN ('activation', 'amendment', 'migration')", name="ck_authorization_origin"
+        ),
+        CheckConstraint(
+            "rate_ceiling IS NULL OR rate_ceiling >= 1", name="ck_authorization_rate_ceiling"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # "activation": the first version, made when the project was activated.
+    # "amendment": a later one. "migration": made from a project's own fields
+    # when records were introduced; nobody was asked again.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    project_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    organization_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # Who gave the permission, on the client's side.
+    approver_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_organization: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_contact: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    # The hours of the day testing is allowed in, in ``timezone``:
+    # {"from": "22:00", "to": "05:00", "days": [1, …, 7]} (ISO weekdays of the
+    # hour a period starts in). None: any hour inside the window.
+    daily_hours: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The targets in scope, by value: [{target_id, type, hostname, base_url}].
+    scope: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False, default=list)
+    # Hosts, addresses and networks nothing may be sent to, whatever else says.
+    out_of_scope: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    sign_in_hosts: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # {technique: bool}, the keys of ``app.authorization.TECHNIQUES``.
+    techniques: Mapped[dict[str, bool]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Requests a second to one host, at most. None: the installation's cap.
+    rate_ceiling: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    emergency_contact: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    data_handling: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="RESTRICT"), nullable=True
+    )
+    # The document's hash when this version was recorded, kept beside the
+    # document's own: the gate compares the two, and the stored bytes.
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    document_filename: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    document: Mapped[Document | None] = relationship(lazy="joined")
+
+
+class ProjectMember(Base):
+    """Someone who may open a restricted project (app/scoping.py). The rows
+    of a project that is not restricted are kept and mean nothing until it
+    is."""
+
+    __tablename__ = "project_members"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    added_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
 
@@ -250,6 +360,13 @@ class Project(TimestampMixin, Base):
     # target, never by a request's body. See app/practice.py for what it may
     # and may not do.
     is_sample: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+    # Restricted: only the people named in ``project_members`` and
+    # administrators can open it; to everyone else it does not exist
+    # (app/scoping.py). False unless someone restricts it.
+    restricted: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
 
@@ -319,6 +436,12 @@ class Project(TimestampMixin, Base):
     )
     roe_signed_by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     roe_signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The version of its authorization in force (app/authorization.py): made
+    # at activation, replaced by each amendment. Empty on a draft, and on the
+    # sample project, which has no client to authorize anything.
+    authorization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("authorizations.id", ondelete="RESTRICT"), nullable=True
+    )
 
     # Second authorization: destructive testing. Off by default; granted only when
     # the RoE explicitly authorizes it (see ck_project_destructive_requires_roe),
@@ -331,12 +454,22 @@ class Project(TimestampMixin, Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Testing of this project halted (app/gate.py refuses while it is set):
+    # by whom, when and why. Lifted by clearing it; the audit log keeps both.
+    halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    halted_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_projects_halted_by_users"), nullable=True
+    )
+    halted_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     organization: Mapped[Organization] = relationship(lazy="joined")
     roe_document: Mapped[Document | None] = relationship(lazy="joined")
+    authorization: Mapped[Authorization | None] = relationship(lazy="joined")
 
 
 class Target(TimestampMixin, Base):
@@ -471,7 +604,15 @@ class AuditLog(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, index=True
     )
+    # Entries written before migration 0088 name their actor by address here
+    # and keep it: an entry is never rewritten. Newer ones leave it empty and
+    # carry ``actor_pseudonym``, a keyed pseudonym of the address
+    # (app/audit.py ``pseudonym``): with ``actor_id`` it says who acted
+    # without the log holding the address.
     actor_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    actor_pseudonym: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -940,6 +1081,13 @@ class Finding(TimestampMixin, Base):
     )
     cvss_vector: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     cvss_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    # The CVSS version ``cvss_vector`` is written in, as the vector declares
+    # it: "3.1", "3.0", and "2.0" or "4.0" where a source gave such a vector;
+    # "" with no vector. Written with the vector, never apart from it
+    # (``_version_of_vector`` below, app/cvss_version.py).
+    cvss_version: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="", server_default=""
+    )
     owasp_category: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     # CVE ids ("CVE-2021-41773, …") from Nuclei templates or version-banner matches.
@@ -1013,6 +1161,26 @@ class Finding(TimestampMixin, Base):
     known_exploited: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Beside the flag, where the feed carries CISA's catalogue itself: the day
+    # CISA added the CVE (the earliest, of several), and the version and
+    # release day of the catalogue that was read (app/exploitation.py). Empty
+    # where the finding is not flagged, and where the mark came from a feed
+    # without the catalogue.
+    kev_added_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    kev_catalog_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    kev_catalog_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # EPSS as it stood when the finding was last stored with its CVEs: the
+    # score and percentile (0 to 1; the highest score, of several CVEs), the
+    # model version that made them ("v2026.06.15") and the day of the scores.
+    # Null where no feed scored its CVEs: "not known", never zero.
+    epss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    epss_percentile: Mapped[float | None] = mapped_column(Float, nullable=True)
+    epss_model_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    epss_scored_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Set when no run saw this finding: a newer CVE feed was held against a
     # version RiftScope already had on record (a library of an app's newest
     # build, a banner the newest scan noted), with no request to the target
@@ -1025,7 +1193,34 @@ class Finding(TimestampMixin, Base):
     fix_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Which check produced this finding — retest re-runs only this one.
     test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    # The registered check that filed it (app/scanning/check_registry.yaml),
+    # that check's version, and the version of the registry file it was filed
+    # under: what the newest run that reported it says. A finding from before
+    # the registry carries its stage and "before registry"; one a person
+    # wrote carries none.
+    check_id: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default="", index=True
+    )
+    check_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    definitions_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # What stands behind it, and the person who vouched for it (app/signoff.py,
+    # ADR 0013). ``evidence_state``: "recorded" (a kept request and answer, a
+    # screenshot, or a file a person attached), "described" (text only) or
+    # "none". ``signed_off_origin``: "person" for a sign-off given in the
+    # product, "migration" for one read from the audit log by migration 0084.
+    evidence_state: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="none", server_default="none"
+    )
+    signed_off_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    signed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    signed_off_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
     last_retest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retest_reproduced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # What the last retest saw, where it keeps that: for a Nuclei finding the
@@ -1107,10 +1302,28 @@ class Finding(TimestampMixin, Base):
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
 
+    @validates("cvss_vector")
+    def _version_of_vector(self, _key: str, vector: str) -> str:
+        """Whoever writes the vector, its version is written with it."""
+        self.cvss_version = cvss_version.declared(vector)[: cvss_version.MAX]
+        return vector
+
     @property
     def shown_title(self) -> str:
         """The title a reader is shown: a person's, where they gave one."""
         return self.title_override or self.title
+
+    @property
+    def cvss3_shown_vector(self) -> str:
+        """The vector beside ``cvss3_shown_score``."""
+        return self.person_cvss3_vector or self.cvss_vector
+
+    @property
+    def cvss3_shown_version(self) -> str:
+        """The CVSS version of that rating: 3.1 for a person's (the only one a
+        person can give, app/cvss31.py), else what the engine's vector
+        declares."""
+        return "3.1" if self.person_cvss3_vector else self.cvss_version
 
     @property
     def cvss3_shown_score(self) -> float:
@@ -1118,12 +1331,46 @@ class Finding(TimestampMixin, Base):
         return self.person_cvss3_score if self.person_cvss3_vector else self.cvss_score
 
 
+class FindingMapping(Base):
+    """One mapping a finding was issued under: an item of one version of a
+    standard, and where it came from (app/mappings.py). Written when the
+    finding is filed and when its own weakness or category changes; a change
+    to a mapping table does not move it."""
+
+    __tablename__ = "finding_mappings"
+    __table_args__ = (
+        UniqueConstraint("finding_id", "standard", "version", "item", name="uq_finding_mapping"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # ``owasp_top10``, ``owasp_api_top10``, or a framework of app/compliance.py.
+    standard: Mapped[str] = mapped_column(String(32), nullable=False)
+    # ``2021``, ``4.0.1``; a regulator's instruments by number and year.
+    version: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    # ``A03:2021``, ``API5:2023``, a control's identifier.
+    item: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Where it came from: how it was arrived at, and from what.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    basis: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class FindingAttachment(Base):
-    """A file a person attached to a finding as evidence: a screenshot, a
-    document, a recording of traffic. Stored as the project's documents are
-    (bytes and their SHA-256), never changed once written."""
+    """A file a person attached to a finding: as evidence (a screenshot, a
+    document, a recording of traffic), or the client's signed acceptance of
+    its risk. Stored as the project's documents are (bytes and their
+    SHA-256), never changed once written."""
 
     __tablename__ = "finding_attachments"
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('evidence', 'acceptance')", name="ck_finding_attachment_kind"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
@@ -1134,7 +1381,7 @@ class FindingAttachment(Base):
     size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     caption: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -1142,6 +1389,12 @@ class FindingAttachment(Base):
     # (``finding_retests``); null: the finding's own evidence.
     retest_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # What the file is (app/attachments.py): ``evidence`` of the finding, or
+    # ``acceptance``, a document in which the client accepts its risk. An
+    # acceptance is kept on file and is not evidence that the finding exists.
+    kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="evidence", server_default="evidence"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -1270,10 +1523,18 @@ class FindingExchange(Base):
     """A request a scan sent and the answer it got, kept as proof of a finding
     (app/scanning/exchanges.py): masked before it is written, and cut to size.
 
-    The newest scan that reported the finding replaces what an earlier one
-    kept; a retest keeps its own (role ``retest``) beside them."""
+    The newest scan that reported the finding supersedes what an earlier one
+    kept (``superseded_at``; nothing is deleted); a retest keeps its own
+    (role ``retest``) beside them, and a newer retest supersedes that."""
 
     __tablename__ = "finding_exchanges"
+    __table_args__ = (
+        Index(
+            "ix_finding_exchanges_current",
+            "finding_id",
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
@@ -1290,42 +1551,83 @@ class FindingExchange(Base):
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     url: Mapped[str] = mapped_column(Text, nullable=False)
     # Headers as [name, value] pairs, in the order they were sent.
-    request_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
-    request_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    request_headers: Mapped[list[list[str]]] = mapped_column(
+        EncryptedJSON, nullable=False, default=list
+    )
+    request_body: Mapped[str] = mapped_column(EncryptedText, nullable=False, default="")
     request_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     request_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[int] = mapped_column(Integer, nullable=False)
-    response_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
-    response_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    response_headers: Mapped[list[list[str]]] = mapped_column(
+        EncryptedJSON, nullable=False, default=list
+    )
+    response_body: Mapped[str] = mapped_column(EncryptedText, nullable=False, default="")
     # How long the answer was, before it was cut to what is kept.
     response_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     response_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     elapsed_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # When the row was stored — which is when the finding was, not when the
+    # request was sent: that is ``sent_at``.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # When the request was sent, by this installation's clock. None where
+    # nobody recorded it: a row from before it was kept, an engine's own
+    # request, an imported finding.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # SHA-256 of the row as stored, in a canonical form, the name of that
+    # form, and where it was taken: "capture", or "migration" for a row that
+    # was here before digests were (app/evidence_integrity.py).
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    digest_alg: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
+    # Set when a newer scan (or, for a retest's, a newer retest) stored proof
+    # of the same finding: the row is kept, and is no longer the current one.
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FindingScreenshot(Base):
-    """What the scan's browser showed when it witnessed a finding: one picture
-    a finding, kept only where the project keeps screenshots."""
+    """What the scan's browser showed when it witnessed a finding: one current
+    picture a finding, kept only where the project keeps screenshots. A newer
+    scan's picture supersedes it; the older one is kept."""
 
     __tablename__ = "finding_screenshots"
+    __table_args__ = (
+        Index(
+            "uq_finding_screenshot_current",
+            "finding_id",
+            unique=True,
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, unique=True
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False
     )
     scan_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
     )
     content_type: Mapped[str] = mapped_column(String(40), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # SHA-256 of ``data``, and the rest as for a kept exchange.
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    digest_alg: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ResolutionGuide(TimestampMixin, Base):
@@ -1372,7 +1674,7 @@ class SpecDocument(TimestampMixin, Base):
     )
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -1410,7 +1712,7 @@ class DesignDocument(TimestampMixin, Base):
     source_format: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The document this one is a newer version of, where it is one.
     replaces_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -1637,6 +1939,13 @@ class AiDecision(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The version of the role's prompt that asked (app/ai/prompt_versions.py:
+    # "<version>@<first characters of its digest>"; "" before versions were
+    # recorded), and the account that asked for the scan it was asked in.
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1682,6 +1991,13 @@ class AiStep(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The version of the role's prompt that asked (app/ai/prompt_versions.py:
+    # "<version>@<first characters of its digest>"; "" before versions were
+    # recorded), and the account that asked for the scan it was asked in.
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1758,9 +2074,13 @@ class Report(TimestampMixin, Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     # {finding_id: {status, severity, priority, title}} at generation time.
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The standards manifest: every standard and version the report was
+    # issued under, with where each list was read (app/mappings.py). Null on
+    # a report generated before that was recorded.
+    standards: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The targets the report was narrowed to, as [{id, hostname}] at generation
     # time (kept by value: a target can be renamed or deleted later). Empty means
@@ -1786,10 +2106,46 @@ class Report(TimestampMixin, Base):
     # The same document with "Draft" across every page: what a download gets
     # until the report is released. Empty for a data export, which is never
     # marked, and dropped at release.
-    draft_data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    draft_data: Mapped[bytes | None] = deferred(mapped_column(EncryptedBytes, nullable=True))
+    # SHA-256 of ``data`` (the document as released) and of ``draft_data``
+    # ("" where there is none), taken when the report was generated — or, for
+    # a report older than digests, by the migration ("migration").
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    draft_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
 
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
     releaser: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[released_by])
+
+
+class RetentionSettingsRow(Base):
+    """Single-row store for how long each class of data is kept after its
+    project was closed (AI logs: after they were written), in days
+    (app/retention.py). 0 keeps a class for good, which is where every
+    installation starts: nothing is removed until an administrator sets a
+    period."""
+
+    __tablename__ = "retention_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # Requests and answers that prove a finding, screenshots, attached files.
+    proof_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Stored reports and their drafts.
+    report_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Findings, with everything that hangs from them.
+    finding_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # What the AI layer was asked and answered, by age.
+    ai_log_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReportSettingsRow(Base):
@@ -1933,6 +2289,33 @@ class DefinitionPackage(TimestampMixin, Base):
     # The administrator who imported the bundle or pressed Check for updates.
     # Empty: the release arrived with an automatic check (app/offline/agent.py).
     installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class AuditCheckpoint(Base):
+    """Where the audit chain stood at a moment, signed with a key that is not
+    in the database (app/audit_checkpoints.py). Append-only, like the log:
+    UPDATE, DELETE and TRUNCATE are rejected by triggers (migration 0083).
+
+    ``statement`` is the exact text that was signed (compact JSON with sorted
+    keys); the other columns repeat parts of it for queries and are checked
+    against it. ``signature`` is base64 of an Ed25519 signature;
+    ``public_key`` the PEM of the key it was made with, and
+    ``key_fingerprint`` the SHA-256 of that key's raw bytes."""
+
+    __tablename__ = "audit_checkpoints"
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # The newest audit entry the checkpoint covers.
+    through_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # "full": the whole chain was walked; "since_last": from the entry the
+    # checkpoint before this one signed.
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    chain_ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    signature: Mapped[str] = mapped_column(Text, nullable=False)
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    key_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class AuditForwardState(Base):
@@ -2094,6 +2477,25 @@ class AiProposal(TimestampMixin, Base):
     # Which seat's model answered (app/ai/routing.py): planning, run or
     # reading. "" where the built-in form did, or before there were seats.
     seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    # What the model was sent, after the step that masks secrets and personal
+    # data (app/ai/boundary.py), what it answered, the digest of the whole
+    # prompt, and the version of the agent's prompt that asked
+    # (app/ai/prompt_versions.py). All "" where the built-in form answered or
+    # the proposal was stored before these were. The two texts are not
+    # loaded with the row: they are read where someone asks for them, and
+    # emptied when the AI log's retention period has passed (app/retention.py).
+    prompt: Mapped[str] = deferred(
+        mapped_column(Text, nullable=False, default="", server_default="")
+    )
+    answer: Mapped[str] = deferred(
+        mapped_column(Text, nullable=False, default="", server_default="")
+    )
+    prompt_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -2519,6 +2921,38 @@ class ApiToken(Base):
     )
 
     user: Mapped[User] = relationship(lazy="joined")
+
+
+class UserSession(Base):
+    """One session of an account: a row for each one that is issued, named by
+    the ``sid`` claim of its token (app/sessions.py; migration 0095). A token
+    whose row is gone, ended or unused for too long is refused, so a session
+    can be listed, ended by itself, and ends for want of use."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The account's session version when this began: raising the account's
+    # ends every session at once, as before.
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # How its holder proved who they are: password, sso, saml, then
+    # "confirmed" for one issued by a confirmation or a change of password
+    # or second factor.
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    user_agent: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class ScanConfigVersion(Base):

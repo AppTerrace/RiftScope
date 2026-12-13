@@ -27,21 +27,35 @@ import re
 from datetime import date, datetime
 from html import escape as _e
 
-from app.reporting import firm_text, theme
+from app.reporting import crypto_text, firm_text, theme
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
 from app.reporting.i18n import (
+    attack_text,
     closure_summary,
     confirmed_count,
+    coverage_text,
+    cvss3_label,
     epss_text,
+    evidence_state_text,
+    held_count,
+    held_tag,
     method_text,
+    retest_rows,
     round_line,
     sev_label,
+    signed_off_text,
     status_label,
     t,
+    top10_tested,
 )
-from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
+from app.reporting.proof import (
+    PRINTED_ANSWER_LINES,
+    PRINTED_REQUEST_LINES,
+    integrity_line,
+    printed,
+)
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -461,6 +475,8 @@ def _narrative(dataset: dict, lang: str) -> list[str]:
         parts.append(t(lang, "exec.leads", n=s["leads"]))
         if s.get("leads_high"):
             parts.append(t(lang, "exec.leads_high", n=s["leads_high"]))
+    if held_count(s):
+        parts.append(t(lang, "exec.held", n=held_count(s)))
     return parts
 
 
@@ -900,17 +916,25 @@ def _definitions(lang: str, num: str) -> str:
     )
 
 
+def _top10_tested(row: dict, lang: str) -> str:
+    state, counted = top10_tested(row, lang)
+    small = f'<br><span class="small">{_e(counted)}</span>' if counted else ""
+    return f"<td>{_e(state)}{small}</td>"
+
+
 def _top10(dataset: dict, lang: str) -> str:
     """The findings by category of the OWASP Top 10, in the edition the
-    project counts by: every category, also one with nothing under it.
-    Absent from a report that has no finding to count."""
+    project counts by: every category, also one with nothing under it, and
+    for each how far it was tested. Absent from a report that has no finding
+    to count and no target the method applies to."""
     table = dataset.get("owasp_top10") or {}
-    if not table.get("filed") and not table.get("unfiled"):
+    tested = bool(table.get("tested"))
+    if not table.get("filed") and not table.get("unfiled") and not tested:
         return ""
-    head = "".join(
-        f"<th>{_e(t(lang, key))}</th>"
-        for key in ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
-    )
+    keys = ["top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs"]
+    if tested:
+        keys.append("top10.tested")
+    head = "".join(f"<th>{_e(t(lang, key))}</th>" for key in keys)
     body = ""
     for row in table["rows"]:
         edge = SEV_COLOR[row["worst"]] if row["worst"] else "transparent"
@@ -919,7 +943,8 @@ def _top10(dataset: dict, lang: str) -> str:
             f'<span class="ref">{_e(row["code"])}</span> {_e(row["name"])}</td>'
             f"<td>{row['total']}</td><td>{row['open']}</td>"
             f"<td>{_chip(lang, row['worst']) if row['worst'] else '—'}</td>"
-            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td></tr>'
+            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td>'
+            f"{_top10_tested(row, lang) if tested else ''}</tr>"
         )
     unfiled = (
         f'<p class="small">{_e(_plural(lang, table["unfiled"], "top10.unfiled"))}</p>'
@@ -930,7 +955,8 @@ def _top10(dataset: dict, lang: str) -> str:
         f'<div class="card cmp"><div class="card-h">'
         f"<h3>{_e(t(lang, 'top10.title', list=table['label']))}</h3></div>"
         f'<p class="note">{_e(t(lang, "top10.text"))}</p>'
-        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        + (f'<p class="note">{_e(t(lang, "top10.tested_text"))}</p>' if tested else "")
+        + f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>{unfiled}</div>"
     )
 
@@ -940,7 +966,7 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
     when no finding in the report has a mapping."""
     rows = dataset["compliance_summary"]
     duties = dataset.get("testing_duties") or []
-    if not rows and not duties:
+    if not rows and not duties and not dataset.get("engagement_provisions"):
         return ""
     head = (
         f"<th>{_e(t(lang, 'compliance.control'))}</th>"
@@ -967,6 +993,7 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.compliance"), _plural(lang, len(rows), "n.control"))
         + _testing_duties(dataset, lang)
+        + _engagement_provisions(dataset, lang)
         + (f'<p class="note">{_e(t(lang, "compliance.text"))}</p>' if rows else "")
         + tables
     )
@@ -999,6 +1026,48 @@ def _testing_duties(dataset: dict, lang: str) -> str:
             else ""
         )
         + "</div>"
+    )
+
+
+def _engagement_provisions(dataset: dict, lang: str) -> str:
+    """The provisions about the test itself, of the frameworks the project
+    is held to, and what the engagement's records show of each
+    (app/provisions.py). Absent where the project is held to none that has
+    such a provision."""
+    tables = firm_text.provisions_tables(dataset, lang)
+    if not tables:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in (
+            "provisions.col.provision",
+            "methods.col.state",
+            "methods.col.records",
+            "methods.col.limit",
+        )
+    )
+    cards = ""
+    for table in tables:
+        body = ""
+        for row in table["rows"]:
+            colour = _PHASE_COLOUR[row["state_key"]]
+            body += (
+                f'<tr><td class="edge" style="border-left-color:{colour}">'
+                f'<div class="ref">{_e(row["provision"])}</div>'
+                f'<div class="loc">{_e(row["subject"])}</div></td>'
+                f'<td style="white-space:nowrap"><span class="st">'
+                f'<i style="background:{colour}"></i>{_e(row["state"])}</span></td>'
+                f'<td class="loc">{_e(row["records"])}</td>'
+                f'<td class="loc">{_e(row["limit"])}</td></tr>'
+            )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(table["title"])}</h3></div>'
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div></div>"
+        )
+    return (
+        f'<div class="card cmp"><div class="card-h"><h3>{_e(t(lang, "sec.provisions"))}</h3></div>'
+        f'<p class="note">{_e(t(lang, "provisions.text"))}</p></div>' + cards
     )
 
 
@@ -1118,7 +1187,7 @@ def _methodology(dataset: dict, lang: str, num: str) -> str:
     return (
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.test_coverage"), _plural(lang, cases, "n.case"))
-        + f'<p class="note">{_e(t(lang, "mth.text"))}</p>'
+        + f'<p class="note">{_e(coverage_text(lang))}</p>'
         + cards
     )
 
@@ -1212,6 +1281,52 @@ def _totality(dataset: dict, lang: str) -> str:
     )
 
 
+# How a phase of a method stands, in the colours the coverage matrix uses.
+_PHASE_COLOUR = {
+    "on_record": theme.METHOD_STATUS["tested"],
+    "in_part": theme.METHOD_STATUS["partly"],
+    "no_record": theme.METHOD_STATUS["not_tested"],
+    "not_done": theme.METHOD_STATUS["not_applicable"],
+    "person": theme.METHOD_STATUS["person"],
+}
+
+
+def _methods(dataset: dict, lang: str) -> str:
+    """The methods the report names and which of their phases the records
+    of the engagement show (app/methods.py). Absent where no method is
+    installed."""
+    tables = firm_text.methods_tables(dataset, lang)
+    if not tables:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, 'methods.col.' + key))}</th>"
+        for key in ("phase", "state", "records", "limit")
+    )
+    cards = ""
+    for table in tables:
+        body = ""
+        for row in table["rows"]:
+            colour = _PHASE_COLOUR[row["state_key"]]
+            body += (
+                f'<tr><td class="edge t" style="border-left-color:{colour}">{_e(row["phase"])}</td>'
+                f'<td style="white-space:nowrap"><span class="st">'
+                f'<i style="background:{colour}"></i>{_e(row["state"])}</span></td>'
+                f'<td class="loc">{_e(row["records"])}</td>'
+                f'<td class="loc">{_e(row["limit"])}</td></tr>'
+            )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(table["title"])}</h3></div>'
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div></div>"
+        )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.methods"), _plural(lang, len(tables), "n.method"))
+        + f'<p class="note">{_e(t(lang, "methods.text"))}</p>'
+        + cards
+    )
+
+
 def _untested(dataset: dict, lang: str) -> str:
     """The places no test got through at, which the method counts: how many
     by reason, then the places themselves — as many as the dataset lists,
@@ -1263,7 +1378,7 @@ def _acceptances(dataset: dict, lang: str) -> str:
     head = (
         f"<th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.finding'))}</th>"
         f"<th>{_e(t(lang, 'accept.col.by'))}</th><th>{_e(t(lang, 'accept.col.behalf'))}</th>"
-        f"<th>{_e(t(lang, 'accept.col.until'))}</th>"
+        f"<th>{_e(t(lang, 'accept.col.when'))}</th><th>{_e(t(lang, 'accept.col.until'))}</th>"
     )
     body = ""
     for row in rows:
@@ -1274,14 +1389,32 @@ def _acceptances(dataset: dict, lang: str) -> str:
             f'{_e(row["ref"])}</td><td class="t">{_e(row["title"])}</td>'
             f"<td>{_e(who)}" + (f'<div class="loc">{_e(role)}</div>' if role else "") + "</td>"
             f"<td>{_e(row['on_behalf_of'] or '—')}</td>"
+            f'<td style="white-space:nowrap">{_e(_fmt_dt(row.get("accepted_at")))}</td>'
             f'<td style="white-space:nowrap">{_e(_fmt_dt(row["until"]))}</td></tr>'
+        )
+    docs = ""
+    for row in rows:
+        for file in row.get("documents") or []:
+            docs += (
+                f'<tr><td class="ref">{_e(row["ref"])}</td><td class="t">{_e(file["filename"])}</td>'
+                f'<td class="mono">{_e(file["sha256"])}</td>'
+                f'<td style="white-space:nowrap">{_e(_fmt_dt(file.get("on_file_since")))}</td></tr>'
+            )
+    if docs:
+        docs = (
+            f'<p class="note"><b>{_e(t(lang, "accept.docs.head"))}.</b> '
+            f"{_e(t(lang, 'accept.docs.text'))}</p>"
+            f'<div class="tw"><table class="tbl"><thead><tr><th>{_e(t(lang, "fld.ref"))}</th>'
+            f"<th>{_e(t(lang, 'accept.docs.col.file'))}</th><th>SHA-256</th>"
+            f"<th>{_e(t(lang, 'accept.docs.col.since'))}</th></tr></thead>"
+            f"<tbody>{docs}</tbody></table></div>"
         )
     return (
         '<div class="sec-gap"></div>'
         + _sec("", t(lang, "sec.acceptances"), _plural(lang, len(rows), "n.finding"))
         + f'<p class="note">{_e(t(lang, "accept.text"))}</p>'
         f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div>"
+        f"<tbody>{body}</tbody></table></div>" + docs
     )
 
 
@@ -1335,6 +1468,96 @@ def _timeline(dataset: dict, lang: str, num: str) -> str:
         + f'<p class="note">{_e(t(lang, "tl.text"))}</p>{left_out}'
         f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _standards(dataset: dict, lang: str, num: str) -> str:
+    """Every standard and version the report used (app/mappings.py). Absent
+    from a report that used none."""
+    rows = firm_text.standards_rows(dataset, lang)
+    if not rows:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in ("std.col.standard", "std.col.version", "std.col.findings", "std.col.source")
+    )
+    body = "".join(
+        f'<tr><td class="t">{_e(row["title"])}'
+        + (f'<div class="loc">{_e(row["about"])}</div>' if row["about"] else "")
+        + f'</td><td class="ref">{_e(row["version"])}</td><td>{_e(row["findings"])}</td>'
+        f'<td class="loc">{_e(row["source"])}'
+        + (f"<div>{_e(row['digest'])}</div>" if row["digest"] else "")
+        + "</td></tr>"
+        for row in rows
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.standards"), _plural(lang, len(rows), "n.standard"))
+        + f'<p class="note">{_e(t(lang, "std.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _crypto_inventory(dataset: dict, lang: str, num: str) -> str:
+    """The public-key algorithms the scans and app analyses saw, per target,
+    with what NIST IR 8547 says of each (app/crypto_inventory.py). For
+    migration planning: not a rating. Absent where nothing was read."""
+    said = crypto_text.section(dataset, lang)
+    if said is None:
+        return ""
+    head = "".join(f"<th>{_e(text)}</th>" for text in said["head"])
+    cards = ""
+    for target in said["targets"]:
+        body = ""
+        for row in target["rows"]:
+            colour = theme.CRYPTO_STATUS.get(row["status"], theme.MUTED)
+            size = f'<div class="loc">{_e(row["size"])}</div>' if row["size"] else ""
+            seen = "".join(
+                f'<div class="loc">{_e(line)}</div>'
+                for line in (row["seen"], row["detail"])
+                if line
+            )
+            body += (
+                f'<tr><td class="edge t" style="border-left-color:{colour}">{_e(row["use"])}</td>'
+                f'<td class="t mono" style="font-size:9.6px">{_e(row["algorithm"])}{size}</td>'
+                f'<td class="loc">{_e(row["where"])}{seen}</td>'
+                f'<td><span class="st"><i style="background:{colour}"></i>'
+                f'{_e(row["status_text"])}</span><div class="loc">{_e(row["says"])}</div></td></tr>'
+            )
+        missed = ""
+        if target["not_read"]:
+            lines = "".join(
+                f'<tr><td class="loc">{_e(note["where"])}</td><td>{_e(note["what"])}</td></tr>'
+                for note in target["not_read"]
+            )
+            missed = (
+                f'<p class="note" style="margin-top:10px">{_e(t(lang, "crypto.not_read"))}</p>'
+                f'<div class="tw"><table class="tbl"><thead><tr>'
+                f"<th>{_e(t(lang, 'crypto.not_read.col.where'))}</th>"
+                f"<th>{_e(t(lang, 'crypto.not_read.col.what'))}</th></tr></thead>"
+                f"<tbody>{lines}</tbody></table></div>"
+            )
+        table = (
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div>"
+            if body
+            else ""
+        )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(target["hostname"])}</h3>'
+            f'<span class="small">{_e(_plural(lang, len(target["rows"]), "n.crypto_entry"))}'
+            f"</span></div>{table}{missed}"
+            + (f'<p class="small">{_e(target["read_by"])}</p>' if target["read_by"] else "")
+            + "</div>"
+        )
+    intro = "".join(f'<p class="note">{_e(line)}</p>' for line in said["intro"])
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.crypto"), _plural(lang, said["total"], "n.crypto_entry"))
+        + intro
+        + cards
+        + f'<p class="note">{_e(said["not_looked_at"])}</p>'
     )
 
 
@@ -1534,6 +1757,39 @@ def _person_files(f: dict, lang: str, block) -> str:
     return out
 
 
+def _retests(f: dict, lang: str, block) -> str:
+    """The finding's retests on record: when, how, by whom, in which round
+    and with what outcome; under a row, what the retester wrote or why there
+    was no verdict. Absent for a finding nobody retested."""
+    rows = retest_rows(lang, f.get("retests") or [], _fmt_dt)
+    if not rows:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in (
+            "retest.col.when",
+            "retest.col.how",
+            "retest.col.by",
+            "retest.col.round",
+            "retest.col.outcome",
+        )
+    )
+    body = ""
+    for row in rows:
+        note = f'<div class="loc">{_e(row["note"])}</div>' if row["note"] else ""
+        body += (
+            f'<tr><td style="white-space:nowrap">{_e(row["when"])}</td><td>{_e(row["how"])}</td>'
+            f"<td>{_e(row['by'])}</td><td>{_e(row['round'])}</td>"
+            f'<td class="t">{_e(row["outcome"])}{note}</td></tr>'
+        )
+    return block(
+        t(lang, "fld.retests"),
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+        f'<p class="note">{_e(t(lang, "retest.note"))}</p>',
+    )
+
+
 def _finding_detail(f: dict, lang: str) -> str:
     sev = f["severity"]
     cwe = f["cwe"] + (f" · {f['cwe_name']}" if f["cwe_name"] else "")
@@ -1546,6 +1802,7 @@ def _finding_detail(f: dict, lang: str) -> str:
         (t(lang, "fld.location"), location, True),
         ("CWE", cwe or "—", False),
         ("OWASP", f["owasp_label"] or "—", False),
+        *([(t(lang, "fld.owasp_note"), f["owasp_note"], False)] if f.get("owasp_note") else []),
         (t(lang, "fld.confidence"), t(lang, f"conf.{f['confidence']}"), False),
         (
             t(lang, "fld.seen"),
@@ -1559,6 +1816,10 @@ def _finding_detail(f: dict, lang: str) -> str:
         (t(lang, "fld.engine"), _found_by(f, lang), False),
         (t(lang, "fld.assignee"), f["assignee"] or "—", False),
     ]
+    if "evidence_state" in f and not f.get("unconfirmed"):
+        # What stands behind it and who vouched for it (app/signoff.py).
+        facts.append((t(lang, "fld.evidence_state"), evidence_state_text(f, lang), False))
+        facts.append((t(lang, "fld.signed_off"), signed_off_text(f, lang, _fmt_dt), False))
     if f["cve"]:
         facts.insert(4, ("CVE", f["cve"], True))
         if "epss" in f:
@@ -1569,6 +1830,9 @@ def _finding_detail(f: dict, lang: str) -> str:
         facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
     if f["compliance_text"]:
         facts.append((t(lang, "fld.compliance"), f["compliance_text"], True))
+    if f.get("attack"):
+        # What an adversary could do with it (app/attack.py), not what was done.
+        facts.append((t(lang, "fld.attack"), attack_text(f["attack"]), False))
     facts_html = "".join(
         f'<div><div class="eb">{_e(k)}</div><div class="v{" mono" if mono else ""}">{_e(v)}</div></div>'
         for k, v, mono in facts
@@ -1580,6 +1844,10 @@ def _finding_detail(f: dict, lang: str) -> str:
         else ""
     )
     vector = f'<div class="tic-vec">{_e(f["cvss4_vector"])}</div>' if f["cvss4_vector"] else ""
+    if f.get("cvss3_score") and f.get("cvss3_vector"):
+        # The other rating's vector beside the 4.0 one, for a reader who still
+        # counts in it: the score below is never printed without it.
+        vector += f'<div class="tic-vec">{_e(f["cvss3_vector"])}</div>'
     confirmed = (
         f'<div class="tic-conf">{_CHECK}{_e(t(lang, "tk.confirmed"))}</div>'
         if f["severity_confirmed"]
@@ -1591,7 +1859,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         for i in range(10)
     )
     cvss3 = (
-        f'<div class="tic-s2"><span>CVSS {"3.1" if f.get("cvss3_by_person") else "3.x"}</span>'
+        # Named by the version its vector declares (i18n.cvss3_label).
+        f'<div class="tic-s2"><span>{_e(cvss3_label(f, lang))}</span>'
         f"<b>{f['cvss3_score']:.1f}</b></div>"
         if f["cvss3_score"]
         else ""
@@ -1602,6 +1871,14 @@ def _finding_detail(f: dict, lang: str) -> str:
         f'<span class="st dk"><i style="background:{theme.STATUS_COLOR["open"]}"></i>'
         f"{_e(t(lang, 'tag.unconfirmed'))}</span>"
         if f.get("unconfirmed")
+        else ""
+    )
+    # A finding nobody signed off, or with nothing behind it, says so beside
+    # its status: it is what holds the report back from release.
+    held = (
+        f'<span class="st dk"><i style="background:{theme.STATUS_COLOR["open"]}"></i>'
+        f"{_e(held_tag(f, lang))}</span>"
+        if held_tag(f, lang)
         else ""
     )
 
@@ -1624,6 +1901,8 @@ def _finding_detail(f: dict, lang: str) -> str:
             said += f" · {t(lang, 'proof.as')} {kept['who']}"
         if kept.get("note"):
             said += f" · {kept['note']}"
+        if record := integrity_line(kept, lang):
+            said += f" · {record}"
         body += block(
             t(lang, "fld.proof_request"),
             _term(_listing(printed(kept["request"], PRINTED_REQUEST_LINES), f["param"]), said),
@@ -1667,11 +1946,12 @@ def _finding_detail(f: dict, lang: str) -> str:
     body += _fix(f, lang)
     if f["fix_note"]:
         body += block(t(lang, "fld.fix_note"), f'<p class="desc">{_e(f["fix_note"])}</p>')
+    body += _retests(f, lang, block)
 
     return f"""<article class="tic">
   <header class="tic-h" style="border-left-color:{SEV_COLOR[sev]}">
     <div class="tic-hl">
-      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{unconfirmed or _status_tag(lang, f["status"], "dk")}</div>
+      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{unconfirmed or _status_tag(lang, f["status"], "dk")}{held}</div>
       <h3>{_e(f["title"])}</h3>
       {vector}{confirmed}
     </div>
@@ -1812,7 +2092,11 @@ def _technical(dataset: dict, lang: str) -> str:
             )
         )
     toc.append(("B", t(lang, "sec.definitions"), ""))
-    if dataset["compliance_summary"] or dataset.get("testing_duties"):
+    if (
+        dataset["compliance_summary"]
+        or dataset.get("testing_duties")
+        or dataset.get("engagement_provisions")
+    ):
         toc.append(
             (
                 "C",
@@ -1837,6 +2121,13 @@ def _technical(dataset: dict, lang: str) -> str:
     events = (dataset.get("timeline") or {}).get("entries") or []
     if events:
         toc.append(("F", t(lang, "sec.timeline"), _plural(lang, len(events), "n.entry")))
+    if dataset.get("standards"):
+        toc.append(
+            ("G", t(lang, "sec.standards"), _plural(lang, len(dataset["standards"]), "n.standard"))
+        )
+    held = dataset.get("crypto_inventory")
+    if isinstance(held, dict) and held.get("targets"):
+        toc.append(("H", t(lang, "sec.crypto"), _plural(lang, held["total"], "n.crypto_entry")))
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1849,6 +2140,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + '<section class="sec">'
         + _sec("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
+        + _methods(dataset, lang)
         + _totality(dataset, lang)
         + _untested(dataset, lang)
         + '<div class="sec-gap"></div>'
@@ -1871,6 +2163,8 @@ def _technical(dataset: dict, lang: str) -> str:
         + _methodology(dataset, lang, "D")
         + _ojk_annex(dataset, lang, "E")
         + _timeline(dataset, lang, "F")
+        + _standards(dataset, lang, "G")
+        + _crypto_inventory(dataset, lang, "H")
         + "</section></main>"
     )
 

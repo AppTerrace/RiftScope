@@ -776,6 +776,7 @@ def finding(oracle: Oracle, claim: Claim, a: Asked, shown: Shown) -> RawFinding:
         param=a.place.name if a.place.kind == "query" else place_probes.param_of(a.place),
         evidence=f"{a.place.where()} — {shown.said}",
         proof=list(shown.proof),
+        check="model_requests.claim",
     )
 
 

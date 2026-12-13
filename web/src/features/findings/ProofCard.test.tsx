@@ -86,4 +86,63 @@ describe("ProofCard", () => {
     await waitFor(() => expect(calls).toEqual(["GET /findings/f1/proof"]));
     expect(screen.queryByRole("region", { name: "Proof" })).not.toBeInTheDocument();
   });
+  it("shows what a record says of itself: when it was sent and its digest", async () => {
+    serve({
+      exchanges: [
+        exchange({
+          sent_at: "2026-11-21T09:59:58.120000Z",
+          digest: "ab".repeat(32),
+          digest_alg: "sha-256/v1",
+          digest_origin: "capture",
+          intact: true,
+        }),
+      ],
+      screenshot: null,
+    });
+    renderApp(<ProofCard finding={{ id: "f1" }} />);
+    const row = within((await screen.findAllByRole("listitem"))[0]!);
+    await userEvent.click(row.getByRole("tab", { name: "Record" }));
+    const record = row.getByText(/^Sent: 2026-11-21 09:59:58 UTC/);
+    expect(record).toHaveTextContent("Stored: 2026-11-21 10:00:00 UTC");
+    expect(record).toHaveTextContent(`Digest (sha-256/v1): ${"ab".repeat(32)}`);
+    expect(record).toHaveTextContent("Digest taken: when the record was stored");
+    expect(record).toHaveTextContent("Stored record: matches the digest");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(row.queryByText(/Changed after it was stored/)).not.toBeInTheDocument();
+  });
+
+  it("says when a record no longer matches its digest, and keeps earlier proof apart", async () => {
+    serve({
+      exchanges: [exchange({ digest: "cd".repeat(32), digest_alg: "sha-256/v1", intact: false })],
+      screenshot: null,
+      earlier: [
+        exchange({
+          id: "x0",
+          url: "https://app.test/orders/6",
+          superseded_at: "2026-11-22T08:00:00Z",
+          digest: "ef".repeat(32),
+          digest_alg: "sha-256/v1",
+          digest_origin: "migration",
+          intact: true,
+        }),
+      ],
+      changed: 1,
+    });
+    renderApp(<ProofCard finding={{ id: "f1" }} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("1 record no longer matches its digest");
+    const current = within(screen.getByRole("list", { name: "Requests kept" }));
+    expect(current.getAllByRole("listitem")).toHaveLength(1);
+    expect(current.getByText(/Showed the finding/)).toHaveTextContent("Changed after it was stored");
+    await userEvent.click(current.getByRole("tab", { name: "Record" }));
+    expect(current.getByText(/^Sent: not recorded/)).toHaveTextContent("Stored record: DOES NOT MATCH the digest");
+    // What a newer scan superseded is kept, under its own heading.
+    await userEvent.click(screen.getByText(/Earlier proof \(1\)/));
+    const before = within(screen.getByRole("list", { name: "Earlier proof" }));
+    expect(before.getByText(/GET https:\/\/app.test\/orders\/6/)).toBeInTheDocument();
+    await userEvent.click(before.getByRole("tab", { name: "Record" }));
+    expect(before.getByText(/^Sent: not recorded/)).toHaveTextContent("Superseded: 2026-11-22 08:00:00 UTC");
+    expect(before.getByText(/^Sent: not recorded/)).toHaveTextContent(
+      "Digest taken: at an upgrade, after the record was stored",
+    );
+  });
 });

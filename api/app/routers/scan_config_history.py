@@ -64,19 +64,16 @@ def list_versions(
     rows = list(
         db.scalars(select(ScanConfigVersion).order_by(ScanConfigVersion.id.desc()).limit(limit))
     )
-    actor_ids = {r.actor_id for r in rows if r.actor_id is not None}
-    names = (
-        {u.id: u.name for u in db.scalars(select(User).where(User.id.in_(actor_ids)))}
-        if actor_ids
-        else {}
-    )
+    # A version names who made it by account; versions from before migration
+    # 0088 also keep the address they were written with.
+    people = audit.actors(db, rows)
     newest = rows[0].id if rows else None
     return [
         ConfigVersionOut(
             id=r.id,
             created_at=r.created_at,
-            actor_email=r.actor_email,
-            actor_name=names.get(r.actor_id, "") if r.actor_id else "",
+            actor_email=audit.actor_address(r, people),
+            actor_name=audit.actor_name(r, people),
             action=r.action,
             action_label=history.action_label(r.action),
             summary=list(r.summary or []),
@@ -143,7 +140,7 @@ def revert_to_version(
     return ConfigVersionOut(
         id=newest.id,
         created_at=newest.created_at,
-        actor_email=newest.actor_email,
+        actor_email=actor.email,
         actor_name=actor.name,
         action=newest.action,
         action_label=history.action_label(newest.action),

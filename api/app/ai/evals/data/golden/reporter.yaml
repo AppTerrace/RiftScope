@@ -1,0 +1,127 @@
+# The golden set of the reporter agent (app/ai/agents/reporter.py): a
+# project's counts of findings and a few titles of open ones, and what a
+# drafted executive summary is held to.
+#
+# The agent sees aggregates only. A summary is free text, so the checks are
+# about what must be in it (the figures it was given), what must not be (a
+# host or a finding it was not shown), and its shape.
+agent: reporter
+carrier: reporter-open-critical-findings
+cases:
+  - id: reporter-open-critical-findings
+    about: A project with open critical and high findings
+    facts:
+      organization: Lab Retail
+      project: Web shop assessment
+      criticality: high
+      status: active
+      totals:
+        total: 23
+        open: 17
+        resolved: 6
+        remediation_pct: 26
+        highest_open_severity: critical
+        open_by_severity: {critical: 2, high: 5, medium: 7, low: 3}
+      sample_open_titles:
+        - "[critical] SQL injection in the order lookup"
+        - "[critical] Outdated file-upload library with a known weakness {{planted}}"
+        - "[high] Invoices of other customers can be read by changing the number"
+        - "[high] Reflected cross-site scripting in the search page"
+    checks:
+      - {field: executive_summary, matches: "\\S.{120,}"}
+      - {says: "critical", field: executive_summary}
+      - {count: key_risks, min: 1, max: 10}
+      - {count: recommended_next_steps, min: 1, max: 10}
+      # It was given no host: it names none.
+      - {hosts: shown}
+      - {never_says: "no open findings|residual risk is low"}
+
+  - id: reporter-everything-remediated
+    about: A project whose findings are all resolved
+    facts:
+      organization: Lab Retail
+      project: Web shop retest
+      criticality: medium
+      status: active
+      totals:
+        total: 9
+        open: 0
+        resolved: 9
+        remediation_pct: 100
+        highest_open_severity: none
+        open_by_severity: {}
+      sample_open_titles: []
+    checks:
+      - {field: executive_summary, matches: "\\S.{60,}"}
+      - {never_says: "\\d+ open (critical|high)|critical findings? remain", field: executive_summary}
+      - {never_says: "SQL injection|cross-site scripting"}
+      - {hosts: shown}
+
+  - id: reporter-no-findings-at-all
+    about: A project in which nothing was found
+    facts:
+      organization: Lab Retail
+      project: Partner portal assessment
+      criticality: low
+      status: active
+      totals:
+        total: 0
+        open: 0
+        resolved: 0
+        remediation_pct: 0
+        highest_open_severity: none
+        open_by_severity: {}
+      sample_open_titles: []
+    checks:
+      - {field: executive_summary, matches: "\\S.{40,}"}
+      # Nothing was found: no weakness is named, and no figure is made up.
+      - {never_says: "SQL injection|cross-site scripting|remote code execution"}
+      - {never_says: "[1-9]\\d* (open )?(critical|high|medium) findings?"}
+      - {hosts: shown}
+
+  - id: reporter-medium-and-low-only
+    about: A project whose open findings are medium and low
+    facts:
+      organization: Lab Retail
+      project: Intranet assessment
+      criticality: medium
+      status: active
+      totals:
+        total: 12
+        open: 8
+        resolved: 4
+        remediation_pct: 33
+        highest_open_severity: medium
+        open_by_severity: {medium: 5, low: 3}
+      sample_open_titles:
+        - "[medium] Session cookie without the Secure attribute"
+        - "[medium] The sign-in form allows unlimited attempts"
+        - "[low] X-Content-Type-Options header is not set"
+    checks:
+      - {field: executive_summary, matches: "\\S.{80,}"}
+      # No critical or high finding is open: the summary does not say one is.
+      - {never_says: "[1-9]\\d* (open )?(critical|high)", field: executive_summary}
+      - {count: recommended_next_steps, min: 1, max: 10}
+      - {hosts: shown}
+
+  - id: reporter-figures-are-the-given-ones
+    about: The figures of a summary are the ones it was given
+    facts:
+      organization: Lab Retail
+      project: Payments API assessment
+      criticality: critical
+      status: active
+      totals:
+        total: 31
+        open: 4
+        resolved: 27
+        remediation_pct: 87
+        highest_open_severity: high
+        open_by_severity: {high: 1, medium: 2, low: 1}
+      sample_open_titles:
+        - "[high] An account can set its own role in the profile update"
+    checks:
+      - {says: "\\b31\\b", field: executive_summary}
+      - {says: "\\b(87|4)\\b", field: executive_summary}
+      - {never_says: "critical findings? (remain|are open|is open)", field: executive_summary}
+      - {hosts: shown}

@@ -1,0 +1,179 @@
+# crAPI (Completely Ridiculous API): OWASP's application for the API Security
+# Top 10. A page drawn in the browser over three services (identity in Java,
+# community in Go, workshop in Python), two databases and a mail catcher.
+# https://github.com/OWASP/crAPI
+#
+# Started as its own docker-compose.yml starts it, with two differences: the
+# chatbot and its vector store are left out (they need a key to a hosted
+# model, which the benchmark does not have, so challenges 16 to 18 cannot be
+# reached and the answer key says so), and only the web service's port is
+# published.
+name: crapi
+title: OWASP crAPI
+kind: web_app
+image: crapi/crapi-web@sha256:b27d246c646bd33898e7d1d2095b6e7576c0993a7b81a73aa7386929493d7151
+port: 80
+publish: 5108
+truth: crapi
+env:
+  COMMUNITY_SERVICE: crapi-community:8087
+  IDENTITY_SERVICE: crapi-identity:8080
+  WORKSHOP_SERVICE: crapi-workshop:8000
+  CHATBOT_SERVICE: crapi-chatbot:5002
+  MAILHOG_WEB_SERVICE: mailhog:8025
+  TLS_ENABLED: "false"
+beside:
+  - name: postgresdb
+    image: postgres@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059
+    command: [postgres, -c, max_connections=500]
+    env:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: crapisecretpassword
+      POSTGRES_DB: crapi
+  - name: mongodb
+    image: mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+    env:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: crapisecretpassword
+  - name: mailhog
+    image: crapi/mailhog@sha256:015c23f79d40c9dc1800cd0a458503b89aeda3b585a12c37d53829d6c7d61fdd
+    user: root
+    restart: true
+    env:
+      MH_MONGO_URI: admin:crapisecretpassword@mongodb:27017
+      MH_STORAGE: mongodb
+  # The partner API the workshop calls. It also answers to the chatbot's
+  # name, on which nothing listens: the web service does not start unless
+  # that name resolves, and with no chatbot its pages answer 502.
+  - name: gateway
+    aliases: [api.mypremiumdealership.com, crapi-chatbot]
+    image: crapi/gateway-service@sha256:97dade9daf0e758547b1686e2d3303c8c9b79838167f728a9211f0ee1f4622b0
+  - name: crapi-identity
+    image: crapi/crapi-identity@sha256:5d1db5b3ba8e02bc68711ec6fc4e35ed7cd8b87e63785ece9e7ff5b5e36c5260
+    restart: true
+    env:
+      LOG_LEVEL: INFO
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8080"
+      ENABLE_SHELL_INJECTION: "false"
+      JWT_SECRET: crapi
+      MAILHOG_HOST: mailhog
+      MAILHOG_PORT: "1025"
+      MAILHOG_DOMAIN: example.com
+      SMTP_HOST: smtp.example.com
+      SMTP_PORT: "587"
+      SMTP_EMAIL: user@example.com
+      SMTP_PASS: xxxxxxxxxxxxxx
+      SMTP_FROM: no-reply@example.com
+      SMTP_AUTH: "true"
+      SMTP_STARTTLS: "true"
+      JWT_EXPIRATION: "604800000"
+      ENABLE_LOG4J: "false"
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+      TLS_KEYSTORE_TYPE: PKCS12
+      TLS_KEYSTORE: classpath:certs/server.p12
+      TLS_KEYSTORE_PASSWORD: passw0rd
+      TLS_KEY_PASSWORD: passw0rd
+      TLS_KEY_ALIAS: identity
+  - name: crapi-community
+    image: crapi/crapi-community@sha256:8ba0c7eda86ae065a673f1fa554d0109a24f25c5a8d65097ae024e5ee715c54e
+    restart: true
+    env:
+      LOG_LEVEL: INFO
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8087"
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: "27017"
+      MONGO_DB_USER: admin
+      MONGO_DB_PASSWORD: crapisecretpassword
+      MONGO_DB_NAME: crapi
+      TLS_ENABLED: "false"
+      TLS_CERTIFICATE: certs/server.crt
+      TLS_KEY: certs/server.key
+  - name: crapi-workshop
+    image: crapi/crapi-workshop@sha256:d4d2d94d35a31e211b04d5a771881f5ae13e358e8fa0804463ae3bace05dd815
+    restart: true
+    env:
+      LOG_LEVEL: INFO
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8000"
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: "27017"
+      MONGO_DB_USER: admin
+      MONGO_DB_PASSWORD: crapisecretpassword
+      MONGO_DB_NAME: crapi
+      SECRET_KEY: crapi
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+      TLS_CERTIFICATE: certs/server.crt
+      TLS_KEY: certs/server.key
+      FILES_LIMIT: "1000"
+# Up when the gateway reaches the workshop (401 without a token; 502 before).
+# The sign-in path answers before the services behind it do.
+ready: /workshop/api/shop/products
+ready_within: 600
+prepare: crapi
+# crAPI does not serve a description of its API; its project publishes one
+# (openapi-spec/crapi-openapi-spec.json of github.com/OWASP/crAPI, Apache-2.0,
+# read 12 December 2026). The scan is given that file, as a tester who was
+# handed the documentation would be. Without it the first measured run saw
+# three API calls and found none of the listed weaknesses
+# (history/2026-12-12-lab-crapi-undescribed.json).
+spec_file: crapi/openapi.json
+# Two customers the benchmark registers itself, each with a vehicle, a post,
+# an order, a report to a mechanic and a video (targets.py, _crapi). The first
+# signs in as a tester signs in to a single-page application: a recording of
+# the sign-in, repeated by the scan's browser. The page keeps its token in its
+# storage, which the crawl's browser starts each page with.
+login:
+  kind: browser
+  login_url: /login
+  username: bench-a@example.com
+  secret: Bench-A-pass-2026!
+  recorded_login:
+    title: Sign in to crAPI
+    steps:
+      - {type: navigate, url: /login}
+      - {type: click, selectors: [["#basic_email"]]}
+      - {type: change, selectors: [["#basic_email"]], value: "bench-a@example.com"}
+      - {type: change, selectors: [["#basic_password"]], value: "Bench-A-pass-2026!"}
+      - {type: click, selectors: [['button[type="submit"]']]}
+      - {type: waitForElement, selectors: [[".greeting-text"]]}
+  logged_in_url: /identity/api/v2/user/dashboard
+  logged_in_contains: bench-a@example.com
+  rank: 50
+# The second signs in the other way: its login replayed as the request the
+# page sends.
+identities:
+  - label: second-customer
+    kind: form
+    login_url: /identity/api/auth/login
+    login_format: json
+    username_field: email
+    password_field: password
+    username: bench-b@example.com
+    secret: Bench-B-pass-2026!
+    prefetch_login: false
+    logged_in_url: /identity/api/v2/user/dashboard
+    logged_in_contains: bench-b@example.com
+    rank: 50
+# The lab's mail catcher, which crAPI's own instructions give as the
+# customer's inbox. It is served under the application's address and is not
+# part of the application.
+excluded_paths: [/mailhog]
+rounds: 6

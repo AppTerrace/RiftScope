@@ -69,6 +69,7 @@ const FRAMEWORK_SHORT: Record<string, string> = {
   bi_payment: "BI",
   uu_pdp: "UU PDP",
   bssn_spbe: "BSSN",
+  nist_csf: "NIST CSF",
 };
 
 /** A framework's label without the list of instruments a report cites in

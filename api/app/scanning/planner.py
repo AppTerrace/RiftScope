@@ -12,7 +12,7 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,10 +33,12 @@ from app.models import Target
 from app.scanning import (
     access_matrix,
     active_probes,
+    ai_probes,
     api_attacks,
     api_objects,
     api_properties,
     api_registration,
+    api_versions,
     attacks,
     cache_deception,
     content_discovery,
@@ -48,9 +50,12 @@ from app.scanning import (
     function_writes,
     graphql_check,
     input_tests,
+    netcreds,
+    netprobe,
     netscan,
     place_probes,
     places,
+    profiles,
     proof,
     prototype_pollution,
     resource_limits,
@@ -58,6 +63,7 @@ from app.scanning import (
     signin_flow,
     storage_names,
     target_settings,
+    websockets,
     write_tactics,
     xss_confirm,
     zap,
@@ -66,6 +72,7 @@ from app.scanning import (
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
 from app.scanning import graphql_mutations as graphql_mutation_tests
+from app.scanning import impact as impact_classes
 from app.scanning import render as rendering
 from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
@@ -95,69 +102,44 @@ from app.scanning.transport import (
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
-# intensity -> which baseline checks run
-# Passive = reads of the base URL's response only, nothing crafted.
-_PASSIVE_CHECKS = [
-    TestClass.SECURITY_HEADERS,
-    TestClass.BANNER_DISCLOSURE,
-    TestClass.INSECURE_COOKIES,
-    TestClass.CORS_MISCONFIG,
-    TestClass.TRANSPORT_SECURITY,
-    # Handshakes only: reads the certificate and which protocol versions answer.
-    TestClass.TLS_CERTIFICATE,
-    # The two files a site publishes for crawlers and researchers.
-    TestClass.WELL_KNOWN_FILES,
-    # Reads the page already fetched: sends nothing of its own.
-    TestClass.PAGE_CONTENT,
-    # The script files the page itself loads, from the target only: what a
-    # browser fetches on its first visit, nothing crafted.
-    TestClass.CLIENT_SCRIPTS,
-]
-# Active = passive plus benign probes that send crafted parameters/paths.
-_ACTIVE_CHECKS = [
-    *_PASSIVE_CHECKS,
-    TestClass.VERBOSE_ERRORS,
-    TestClass.INPUT_REFLECTION,
-    TestClass.OPEN_REDIRECT,
-    TestClass.HTTP_METHODS,
-    TestClass.API_EXPOSURE,
-    # One GET with forwarded-host headers naming a host of ours.
-    TestClass.HOST_HEADER,
-    # The parameters a page is known to take: arithmetic in template syntax,
-    # a line break, a path to a world-readable file.
-    TestClass.INJECTION_PROBES,
-    # An address of the callback listener handed to the target. Planned only
-    # while a callback address is configured.
-    TestClass.OUT_OF_BAND,
-    # The fields of a GraphQL endpoint's query type, each with a quote in a
-    # string argument. Queries only, by GET.
-    TestClass.GRAPHQL,
-    # What one account of the target, and nobody, reaches of what another is
-    # shown; and how a session is renewed and ended. GET, and the logins of
-    # the accounts. Planned only for a target the scan signs in to.
-    TestClass.ACCESS_MATRIX,
-    TestClass.SESSION_MANAGEMENT,
-]
-# Thorough = active plus wider enumeration (directories, sensitive files).
-_THOROUGH_CHECKS = [
-    *_ACTIVE_CHECKS,
-    TestClass.DIRECTORY_LISTING,
-    TestClass.SENSITIVE_FILES,
-]
 
-_INTENSITY_CHECKS: dict[ScanIntensity, list[TestClass]] = {
-    ScanIntensity.PASSIVE: _PASSIVE_CHECKS,
-    ScanIntensity.ACTIVE: _ACTIVE_CHECKS,
-    ScanIntensity.THOROUGH: _THOROUGH_CHECKS,
-    ScanIntensity.SAFE: _ACTIVE_CHECKS,  # back-compat alias for ACTIVE
-}
+# Which built-in checks an intensity runs, and what a profile keeps, are data:
+# app/scanning/profiles.yaml, read by app/scanning/profiles.py. Passive reads
+# what the site serves; Active adds probes that carry made-up parameters and
+# paths; Thorough adds wider enumeration.
+class _ChecksByIntensity(Mapping[ScanIntensity, list[TestClass]]):
+    """``_INTENSITY_CHECKS[intensity]`` as the profiles file has it now."""
 
-# profile -> only findings at or above this severity are kept
-_PROFILE_FLOOR: dict[ScanProfile, Severity] = {
-    ScanProfile.QUICK: Severity.HIGH,
-    ScanProfile.FULL: Severity.INFO,
-    ScanProfile.FOCUS: Severity.INFO,
-}
+    def __getitem__(self, intensity: ScanIntensity) -> list[TestClass]:
+        return profiles.checks_of(intensity)
+
+    def __iter__(self) -> Iterator[ScanIntensity]:
+        return iter(ScanIntensity)
+
+    def __len__(self) -> int:
+        return len(ScanIntensity)
+
+
+_INTENSITY_CHECKS = _ChecksByIntensity()
+
+
+def _keeps_note(profile: ScanProfile) -> str:
+    """What a plan says of the findings its profile keeps."""
+    kept = profiles.get(profile)
+    if kept.keeps_everything:
+        return "report all severities"
+    return (
+        f"keep findings with a CVSS base score of {kept.keeps_cvss_at_least:g} or more"
+        + (" (High and Critical)" if kept.keeps_cvss_at_least == profiles.HIGH_FROM else "")
+        + "; a finding with no vector is kept by its label, High or above"
+    )
+
+
+def _floor(profile: ScanProfile) -> Severity:
+    """The profile's floor as a label: for the notes of a plan, and for what
+    is held to a label (app/scanning/profiles.py)."""
+    return profiles.get(profile).severity_floor
+
 
 # The header-reading checks all look at one shared GET of the page.
 _PAGE_CHECKS = frozenset(
@@ -431,6 +413,8 @@ def estimate_requests(
         # each documentation path, one catch-all probe, each GraphQL endpoint,
         # and a description longer than a page once more, to its end
         host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS) + 1
+        host += websockets.REQUEST_BOUND  # handshakes of the sockets the scripts name
+        host += api_versions.REQUEST_BOUND  # the versioned addresses, at older versions
     if TestClass.DIRECTORY_LISTING in present:
         # Its own list, robots.txt, and the folders that file keeps robots out of.
         host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
@@ -508,6 +492,10 @@ class ScanPlan:
     rate_per_second: float
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped_endpoints: list[dict] = field(default_factory=list)
+    # The lowest CVSS base score a finding is kept at (the profile's, from
+    # app/scanning/profiles.yaml); 0.0 keeps everything. ``severity_floor``
+    # is the same floor as a label, for what is held to a label.
+    cvss_floor: float = 0.0
     # Destructive classes, only populated when a destructive scan is authorized.
     destructive_classes: list[DestructiveClass] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -546,6 +534,16 @@ class ScanPlan:
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
     network: str = ""
+    # What a port scan does beyond the connection attempts, frozen here
+    # (app/scanning/netscan.py): the UDP ports sent one query each; a
+    # greeting to each open TCP port that did not name itself; for a range,
+    # an ICMP echo to each address; and, in a plan that holds both keys of
+    # the destructive authorization, the built-in default credentials at the
+    # services found.
+    udp_ports: list[int] = field(default_factory=list)
+    service_probes: bool = False
+    icmp_discovery: bool = False
+    network_logins: bool = False
     # Approved input tests (app/scanning/input_tests.py): the forms, and the
     # tests each of their fields is sent; those the plan cannot run, and why.
     input_tests: dict = field(default_factory=dict)
@@ -589,11 +587,42 @@ class ScanPlan:
     # the place its class is aimed at: ``{"finding_id", "title", "class",
     # "endpoint", "param", "aim": {"path", "name"}}``. Empty for any other plan.
     retest_of: dict = field(default_factory=dict)
+    # What the plan's impact classes are worked out from, beside what it
+    # runs (app/scanning/impact.py): whether the scan asked for both keys of
+    # the destructive authorization, and whether its target has a login.
+    destructive: bool = False
+    signs_in: bool = False
+    # The target's settings declare it an AI application, and this plan sends
+    # the probes for one (scanning/ai_probes.py): it holds both keys with an
+    # attack class and a function marked as taking a prompt. A run asks them
+    # only where its approved plan says so.
+    ai_application: bool = False
+
+    @property
+    def impact(self) -> list[str]:
+        """The impact classes this plan carries, least first: what the run's
+        client holds every request to."""
+        labels: list[str] = [t.value for t in self.test_classes]
+        labels += [d.value for d in self.destructive_classes]
+        if self.crawl:
+            labels.append(impact_classes.CRAWL)
+        if self.model_requests:
+            labels.append(impact_classes.MODEL_REQUESTS)
+        return impact_classes.carried(
+            labels,
+            keys=self.destructive,
+            zap_active=self.zap_active,
+            discovers=bool(self.content_discovery.get("param_pages")),
+            signs_in=self.signs_in,
+            network_logins=self.network_logins,
+        )
 
     def as_dict(self) -> dict:
         return {
             "test_classes": [t.value for t in self.test_classes],
+            "impact": self.impact,
             "severity_floor": self.severity_floor.value,
+            "cvss_floor": self.cvss_floor,
             "scope_hosts": self.scope_hosts,
             "estimated_requests": self.estimated_requests,
             "rate_per_second": self.rate_per_second,
@@ -630,6 +659,10 @@ class ScanPlan:
             # always has.
             **({"ports": self.ports} if self.ports else {}),
             **({"network": self.network} if self.network else {}),
+            **({"udp_ports": self.udp_ports} if self.udp_ports else {}),
+            **({"service_probes": True} if self.service_probes else {}),
+            **({"icmp_discovery": True} if self.icmp_discovery else {}),
+            **({"network_logins": True} if self.network_logins else {}),
             **({"input_tests": self.input_tests} if self.input_tests else {}),
             **({"pages": self.pages} if self.pages else {}),
             **({"accounts": self.accounts} if self.accounts else {}),
@@ -644,6 +677,7 @@ class ScanPlan:
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
             **({"retest_of": self.retest_of} if self.retest_of else {}),
+            **({"ai_application": True} if self.ai_application else {}),
             # Only where it is so: a plan without it reads as it always has.
             **(
                 {
@@ -960,30 +994,29 @@ def build_plan(
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
     if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
-        return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second)
+        return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second, destructive)
     if only_checks is not None:
         wanted = set(only_checks)
         selected = [c for c in BASELINE_TEST_CLASSES if c in wanted]
     else:
-        # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
-        selected = list(_INTENSITY_CHECKS[intensity])
+        selected = profiles.checks_of(intensity)
     # A Quick scan keeps High and Critical findings only. A check none of
     # whose rules is rated above Medium can add nothing to it, so its requests
     # are not sent — unless a person asked for that check by name.
     below_floor = (
         [c for c in selected if c in NEVER_ABOVE_MEDIUM]
-        if only_checks is None and _PROFILE_FLOOR[profile] == Severity.HIGH
+        if only_checks is None and _floor(profile) == Severity.HIGH
         else []
     )
     selected = [c for c in selected if c not in below_floor]
     # A Focus scan stays on the functions a person approved. The checks that
     # ask addresses of their own choosing — fixed paths under the origin, the
-    # usual places of an API description — are not part of it unless they
-    # were asked for by name, or the plan was told not to stay (``focus_only``).
-    stays = bool(focus_only and profile == ScanProfile.FOCUS and scoped_endpoints)
-    off_scope = (
-        [c for c in selected if c in FOCUS_LEAVES_OUT] if stays and only_checks is None else []
-    )
+    # usual places of an API description — are not part of it, asked for by
+    # name or not: the scan's client refuses a request to any other path
+    # (transport.ScopedHttpClient.only_paths), so such a check could only be
+    # refused. A plan told not to stay (``focus_only`` off) runs them.
+    stays = bool(focus_only and profiles.get(profile).functions_only and scoped_endpoints)
+    off_scope = [c for c in selected if c in FOCUS_LEAVES_OUT] if stays else []
     selected = [c for c in selected if c not in off_scope]
     # Out of band needs somewhere for the target to call. Without it the
     # check is not part of the plan — said below when it was asked for by name.
@@ -1003,14 +1036,23 @@ def build_plan(
     run_nuclei = use_nuclei and nuclei_available
     # ZAP likewise: only when asked for and installed.
     run_zap = use_zap and zap_available
+    # Neither runs in a Focus scan that stays on its functions. An engine
+    # asks addresses of its own choosing (a template's paths, a spider's
+    # links), and over TLS the scope proxy sees the host it connects to and
+    # not the path it asks: it could not be held to the functions.
+    engines_left_out = [
+        name for name, runs in (("Nuclei", run_nuclei), ("ZAP", run_zap)) if runs and stays
+    ]
+    if stays:
+        run_nuclei = run_zap = False
     # ZAP attacks only in a scan that may send what an attack sends: both
     # keys. Asked for without them, ZAP reads passively — the caller has
     # refused the request before it got here; this is the second lock.
     run_zap_active = run_zap and zap_active and destructive
-    floor = _PROFILE_FLOOR[profile]
+    floor = _floor(profile)
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
-    run_crawl = crawl and profile != ScanProfile.FOCUS
+    run_crawl = crawl and profiles.get(profile).crawls != "never"
     # Rendering is a way of crawling: without a crawl there are no pages to render.
     run_render = render and run_crawl and render_available
     # How far the crawl reads is the intensity's (Scan configuration).
@@ -1109,7 +1151,8 @@ def build_plan(
         # Each further account signs in once before the checks.
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
-        est += access_matrix.request_bound(1 + len(further), crawl_pages)
+        # (It follows no links in a Focus scan that stays on its functions.)
+        est += access_matrix.request_bound(1 + len(further), 0 if stays else crawl_pages)
         # …and the objects under the approved functions, asked for the same way.
         est += api_objects.request_bound(1 + len(further), functions)
         # …and read once each for what they show beside what their writes offer.
@@ -1132,7 +1175,7 @@ def build_plan(
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
         checks.append(TestClass.NETWORK_SERVICES)
-        est += len(port_list)
+        est += netscan_attempts(port_list, hosts=1, logins=destructive and attack_classes)
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
     if run_zap:
@@ -1171,8 +1214,7 @@ def build_plan(
         method_note = "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     selection = "custom selection" if only_checks is not None else "intensity"
     notes = [
-        f"{profile.value.title()} profile — "
-        + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
+        f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"{normalize_intensity(intensity).value.title()} {selection} — "
         f"{len(checks)} check types at {rate:g} requests/second",
         method_note,
@@ -1195,11 +1237,18 @@ def build_plan(
             "Focus: only the approved functions are asked — each once first, to see that it "
             "is there — and the sign-in. The base address, its forms and links, and guessed "
             "sign-in pages are not."
+            + " A request to any other path is refused by the scan's own client."
+            + (
+                " The account check asks the functions' objects and follows no links."
+                if TestClass.ACCESS_MATRIX in checks
+                else ""
+            )
             + (
                 " Not run, since they ask addresses of their own choosing: "
-                + ", ".join(c.value.replace("_", " ") for c in off_scope)
-                + "."
-                if off_scope
+                + ", ".join([c.value.replace("_", " ") for c in off_scope] + engines_left_out)
+                + '. A Focus scan started with "stay on the functions" switched off '
+                "runs them."
+                if off_scope or engines_left_out
                 else ""
             )
         )
@@ -1217,8 +1266,8 @@ def build_plan(
         )
     if rate < asked_rate:
         notes.append(
-            f"Rate capped at {rate:g} requests/second by this target's scan settings "
-            f"(the plan asked for {asked_rate:g})"
+            f"Rate capped at {rate:g} requests/second by "
+            f"{target_settings.rate_cap_source(target)} (the plan asked for {asked_rate:g})"
         )
     if tsettings.excluded_paths:
         shown = ", ".join(tsettings.excluded_paths[:5])
@@ -1347,7 +1396,10 @@ def build_plan(
             "signed out by the target's logout address (a further account if there is one, "
             "else the scan's own — never its running session). Where a one-time code has a "
             "page of its own, only the steps before it are repeated. Tokens are read "
-            "without sending anything"
+            "without sending anything. The logged-in check of one account is asked three "
+            "more times with the cookies or token of its session replaced by nothing, a "
+            "made-up value and 8,192 characters: a signed-in page for any of them is a "
+            "server that fails open"
         )
         notes.append(
             "Session handling: the account's first session is asked once beside the second "
@@ -1467,6 +1519,28 @@ def build_plan(
                 prompts=[f"{f.method} {f.path}" for f in write_functions if f.takes_prompt],
                 listener=oob_available,
                 bound=write_bound,
+            )
+        )
+    # A target a person declared an AI application (its scan settings): the
+    # probes for one (scanning/ai_probes.py) ride with the tactics above, at
+    # the functions marked as taking a prompt. Declared, and none is sent —
+    # no such function, or no keys — the plan says that too.
+    ai_application = False
+    if TestClass.INJECTION_PROBES in checks and target_settings.load(target).ai_application:
+        ai_functions = api_attacks.functions_of(scoped) if scoped else []
+        ai_prompts = [f"{f.method} {f.path}" for f in ai_functions if f.takes_prompt]
+        ai_keys = write_tactics.planned(checks, destructive_classes) and not flow_plan
+        ai_application = ai_keys and bool(ai_prompts)
+        if ai_application:
+            est += ai_probes.request_bound(features=len(ai_prompts))
+        notes.extend(
+            ai_probes.plan_notes(
+                prompts=ai_prompts,
+                stores_text=[
+                    store.where for store in ai_probes.stores(ai_functions, ai_probes.LONGEST)
+                ],
+                accounts=(1 + len(further)) if signs_in else 0,
+                keys=ai_keys,
             )
         )
     if run_inputs:
@@ -1605,10 +1679,13 @@ def build_plan(
     if port_scan:
         notes.append(
             f"Network services: TCP connections to {netscan.describe_ports(port_list)} of "
-            f"{target.hostname}, beyond the application's port. {_TCP_NOTE} "
+            f"{target.hostname}, beyond the application's port. {_tcp_note()} "
             f"About {format_duration(_sweep_seconds(len(port_list), rate))} at this plan's "
             "rate; in the estimate, not counted against the request budget"
         )
+        notes.append(_UDP_NOTE)
+        if destructive and attack_classes:
+            notes.append(_LOGINS_NOTE)
     if run_crawl:
         notes.append(
             f"Crawl included: up to {crawl_pages} same-origin page(s), "
@@ -1874,7 +1951,8 @@ def build_plan(
             ):
                 notes.append(
                     f"Destructive: POST {registering.path} registers an account. It is sent a "
-                    "registration as its specification says and up to "
+                    "registration as its specification says, one with a made-up password of "
+                    f"{api_registration.SHORT_PASSWORD} characters, and up to "
                     f"{api_registration.MAX_PROPERTIES} more with a property it does not "
                     "offer (admin, role), each for a made-up name: UP TO "
                     f"{api_registration.MAX_ACCOUNTS} "
@@ -2005,8 +2083,8 @@ def build_plan(
             )
         if nuclei_ceiling < cfg.nuclei_rate_limit and nuclei_rate == nuclei_ceiling:
             notes.append(
-                f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
-                "scan settings"
+                f"Nuclei rate capped at {nuclei_rate} requests/second by "
+                f"{target_settings.rate_cap_source(target)}"
             )
         if rate < 1 and not (
             tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1
@@ -2050,6 +2128,7 @@ def build_plan(
         model_tokens=MODEL_TOKENS if model_requests else 0,
         test_classes=checks,
         severity_floor=floor,
+        cvss_floor=profiles.get(profile).keeps_cvss_at_least,
         scope_hosts=[target.hostname.lower()],
         estimated_requests=est,
         rate_per_second=rate,
@@ -2079,6 +2158,9 @@ def build_plan(
         crawl_forms=crawl_forms,
         content_discovery=discovery,
         ports=list(port_list) if port_scan else [],
+        udp_ports=list(netprobe.UDP_PORTS) if port_scan else [],
+        service_probes=port_scan,
+        network_logins=bool(port_scan and destructive and attack_classes),
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
         accounts=listed,
@@ -2087,6 +2169,9 @@ def build_plan(
         account_functions=[] if scoped else for_accounts,
         graphql_mutations=listed_mutations,
         retest_of=dict(retest_of) if retest_of else {},
+        destructive=destructive,
+        signs_in=login > 0 or bool(listed),
+        ai_application=ai_application,
     )
 
 
@@ -2162,9 +2247,65 @@ def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]
 
 # What a port scan does to a port, said the same way wherever a plan has one.
 _TCP_NOTE = (
-    "Each connection is opened, listened to briefly and closed: nothing is sent and no "
-    "login is tried."
+    "Each connection is opened, listened to briefly and closed. A port that accepts and "
+    "does not name itself is then asked what it is: a greeting in the protocol of the "
+    f"service that port usually carries, at most {netprobe.MAX_PROBES_PER_PORT} a port and "
+    f"for at most {netprobe.MAX_PROBED_PORTS_PER_HOST} open ports of a host. A greeting "
+    "carries no credential and writes nothing."
 )
+_UDP_NOTE = (
+    "UDP services: one query each to ports "
+    + ", ".join(map(str, netprobe.UDP_PORTS))
+    + " (DNS, RPC, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS, Memcached), in the protocol of "
+    "the service on that port and without a credential. A port that does not answer is "
+    "reported as no answer, not as closed"
+)
+_LOGINS_NOTE = (
+    "DEFAULT CREDENTIALS AT NETWORK SERVICES (destructive authorization): each FTP, "
+    "Telnet, Redis and PostgreSQL service found, and SNMP, is tried with a fixed list of "
+    f"well-known default credentials — at most {netcreds.MAX_PER_SERVICE} sign-ins a "
+    "service (and, after one is accepted, one more with a password made up on the spot, "
+    "which tells a service that checks passwords from one that takes any), "
+    f"{netcreds.MAX_PER_ACCOUNT} wrong passwords an account, "
+    f"{netcreds.MAX_SERVICES_PER_HOST} services a host and {netcreds.MAX_SERVICES_PER_RUN} "
+    "a run; it stops at the first one accepted and at any sign that the service counts "
+    "attempts. An account that locks after two wrong passwords would be locked. A "
+    "password that works is not written into the finding, the log or the report. SSH, "
+    "MySQL, SMB and remote desktop are not tried, no password is guessed beyond the list, "
+    "and nothing is done with a sign-in: that is for a person to test"
+)
+
+
+def netscan_attempts(port_list: tuple[int, ...], *, hosts: int, logins: bool) -> int:
+    """The most a port scan of ``hosts`` hosts sends: a connection attempt to
+    each listed TCP port, the greetings to the open ones, one query to each
+    UDP port, and — where the plan tries default credentials — the sign-ins."""
+    per_host = (
+        len(port_list)
+        + min(len(port_list), netprobe.MAX_PROBED_PORTS_PER_HOST) * netprobe.MAX_PROBES_PER_PORT
+        + len(netprobe.UDP_PORTS)
+    )
+    return hosts * per_host + (netcreds.attempts_bound(hosts) if logins else 0)
+
+
+def _tcp_note() -> str:
+    """``_TCP_NOTE``, what an installation that sends the scanner's SSH
+    identification line sends, and the one more connection an SSH service is
+    given for the cryptographic inventory (app/scanning/ssh_algorithms.py)."""
+    from app.config import get_settings
+    from app.scanning.ssh_algorithms import MAX_SERVICES
+
+    said = _TCP_NOTE
+    if get_settings().scan_ssh_identification:
+        said += (
+            " A service that announces itself as SSH and waits is sent the scanner's "
+            "identification line (RS_SCAN_SSH_IDENTIFICATION)."
+        )
+    return (
+        f"{said} A service that announces itself as SSH is then connected to once more, to "
+        "read the algorithms it offers for the report's cryptographic inventory: at most "
+        f"{MAX_SERVICES} a scan, not in the estimate."
+    )
 
 
 def _sweep_seconds(attempts: int, rate: float) -> int:
@@ -2186,38 +2327,46 @@ def _range_plan(
     cfg: ScanSettings,
     port_list: tuple[int, ...],
     rate_per_second: float | None,
+    destructive: bool = False,
 ) -> ScanPlan:
     """The plan for a target that is a network range: find the hosts in it,
     then list the services of each. Nothing of a web scan applies — there is
-    no application, no page, no login — so nothing of one is in the plan."""
+    no application, no page, no login — so nothing of one is in the plan.
+    ``destructive`` adds the default credentials at the services found, and
+    nothing else: there is no application to attack."""
     network = netscan.parse_network(target.base_url)
     addresses = len(netscan.range_hosts(network))
-    floor = _PROFILE_FLOOR[profile]
+    floor = _floor(profile)
     tsettings = target_settings.load(target)
     asked_rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     rate = tsettings.cap_rate(asked_rate)
-    discovery = addresses * len(netscan.DISCOVERY_PORTS)
+    discovery = addresses * (len(netscan.DISCOVERY_PORTS) + 1 + len(netprobe.UDP_DISCOVERY_PORTS))
     # Every address may turn out to be a host: the bound a reviewer approves.
-    services = addresses * len(port_list)
+    services = netscan_attempts(port_list, hosts=addresses, logins=destructive)
     notes = [
-        f"{profile.value.title()} profile — "
-        + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
+        f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"Network range {network} — {addresses} address(es), at {rate:g} connection "
         "attempt(s)/second for the whole range",
-        f"Network scan: TCP connections only. {_TCP_NOTE} No web check, crawl, login or "
-        "external engine runs against a range",
-        "Host discovery: each address is asked on ports "
+        f"Network scan. {_tcp_note()} No web check, crawl, web login or external engine "
+        "runs against a range",
+        "Host discovery: each address is asked for a TCP connection on ports "
         + ", ".join(map(str, netscan.DISCOVERY_PORTS))
-        + f" ({discovery:,} attempts, about "
+        + ", sent one ICMP echo, and sent one query on UDP ports "
+        + ", ".join(map(str, netprobe.UDP_DISCOVERY_PORTS))
+        + f" (at most {discovery:,} attempts, about "
         f"{format_duration(_sweep_seconds(discovery, rate))}). A host that drops all of "
-        "them is not found; ICMP is not used",
+        "them is not found. The echo is sent only where the scanner's process may open "
+        "an ICMP socket, and the run says so where it may not; ARP is not used",
         f"Network services: each host found is asked on {netscan.describe_ports(port_list)} "
         f"— at most {services:,} attempts (about "
         f"{format_duration(_sweep_seconds(services, rate))}) if every address answers, "
         "usually far fewer",
+        _UDP_NOTE,
         "These attempts are the estimate; the request budget, which is about requests, "
         "does not apply to them",
     ]
+    if destructive:
+        notes.append(_LOGINS_NOTE)
     if floor == Severity.HIGH:
         notes.append(
             "Quick profile: the lists of hosts and of open ports are informational and are "
@@ -2225,15 +2374,21 @@ def _range_plan(
         )
     if rate < asked_rate:
         notes.append(
-            f"Rate capped at {rate:g} attempts/second by this target's scan settings "
-            f"(the plan asked for {asked_rate:g})"
+            f"Rate capped at {rate:g} attempts/second by "
+            f"{target_settings.rate_cap_source(target)} (the plan asked for {asked_rate:g})"
         )
-    needs_second = cfg.needs_second_approver(destructive=False)
+    needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
+        udp_ports=list(netprobe.UDP_PORTS),
+        service_probes=True,
+        icmp_discovery=True,
+        network_logins=destructive,
+        destructive=destructive,
         test_classes=[TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES],
         severity_floor=floor,
+        cvss_floor=profiles.get(profile).keeps_cvss_at_least,
         scope_hosts=[str(network)],
         estimated_requests=discovery + services,
         rate_per_second=rate,

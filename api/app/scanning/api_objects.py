@@ -478,6 +478,7 @@ def _served(
             cwe="CWE-306",
             cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             **common,
+            check="access_matrix.object_without_session",
         )
     if viewer.rank < owner.rank:
         return RawFinding(
@@ -492,6 +493,7 @@ def _served(
             cwe="CWE-862",
             cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             **common,
+            check="access_matrix.object_of_higher_account",
         )
     return RawFinding(
         title="Object of one account is served to another by the API",
@@ -505,6 +507,7 @@ def _served(
         cwe="CWE-639",
         cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
         **common,
+        check="access_matrix.object_of_another_account",
     )
 
 
@@ -801,6 +804,7 @@ def _written(
         test_class=_ACCESS.value,
         proof=exchanges.proof(sent, f"sent as {as_whom}")
         + exchanges.compared(after, f"the object as '{owner.label}' read it afterwards"),
+        check="api_access_control.object_changed_by_another",
     )
 
 
@@ -899,6 +903,7 @@ def _password_as_other(
         ),
         test_class=_ACCESS.value,
         proof=exchanges.proof(sent, f"sent as '{other.label}'"),
+        check="api_access_control.password_set_by_another",
     )
 
 
@@ -1005,4 +1010,5 @@ def _remove_as_others(
             ),
             test_class=_ACCESS.value,
             proof=exchanges.proof(sent, f"sent as {as_whom}"),
+            check="api_access_control.object_removed_by_another",
         )

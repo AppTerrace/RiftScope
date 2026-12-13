@@ -14,8 +14,22 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import String, and_, case, cast, func, not_, or_, select
+from sqlalchemy.orm import undefer
 
-from app import audit, entitlements, finding_text, notify, sarif, triage
+from app import (
+    api_tokens,
+    audit,
+    entitlements,
+    evidence_integrity,
+    exploitation,
+    finding_text,
+    mappings,
+    notify,
+    risk_acceptance,
+    sarif,
+    signoff,
+    triage,
+)
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require, require_any
@@ -27,6 +41,7 @@ from app.enums import (
     ResolutionStack,
     ScanEngine,
     Severity,
+    TargetType,
 )
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
@@ -35,13 +50,14 @@ from app.models import (
     Finding,
     FindingExchange,
     FindingScreenshot,
+    Project,
     ResolutionGuide,
     Scan,
     Target,
     User,
 )
 from app.rbac import Permission, Role, has_permission
-from app.scanning import cvss4, exchanges, killswitch
+from app.scanning import cvss4, exchanges, killswitch, retest_approval
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
 from app.schemas import (
@@ -63,7 +79,13 @@ from app.schemas import (
     RiskAcceptIn,
     SeverityConfirmIn,
 )
-from app.scoping import get_project_or_404, get_target_or_404, is_restricted, visible_projects
+from app.scoping import (
+    can_see_project,
+    get_project_or_404,
+    get_target_or_404,
+    is_restricted,
+    visible_projects,
+)
 from app.serializers import finding_out, finding_row_out, resolution_guide_out, run_ref_out
 
 router = APIRouter(tags=["findings"])
@@ -177,6 +199,7 @@ def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> l
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
     names = _assignee_names(db, findings)
     runs = _runs_of(db, findings)
+    issued = mappings.of(db, [f.id for f in findings])
     out = [
         finding_row_out(
             f,
@@ -186,6 +209,7 @@ def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> l
             assignee_name=names.get(f.assignee_id, "") if f.assignee_id else "",
             found_by=runs.get(f.first_scan_id) if f.first_scan_id else None,
             last_seen_by=runs.get(f.last_scan_id) if f.last_scan_id else None,
+            issued=issued.get(f.id),
         )
         for f in findings
     ]
@@ -297,8 +321,19 @@ def _is_lead():
     """``triage.is_lead`` as a condition of a query."""
     return and_(
         Finding.status == FindingStatus.OPEN,
-        Finding.confidence != Confidence.HIGH,
-        Finding.is_manual.is_(False),
+        Finding.signed_off_at.is_(None),
+        or_(Finding.is_manual.is_(True), Finding.confidence != Confidence.HIGH),
+    )
+
+
+def _holds_a_report():
+    """``signoff.holding`` of a finding of a report's body, as a condition of
+    a query: established, not called false, and without a sign-off or with
+    nothing on record behind it."""
+    return and_(
+        not_(_is_lead()),
+        Finding.status != FindingStatus.FALSE_POSITIVE,
+        or_(Finding.signed_off_at.is_(None), Finding.evidence_state == signoff.NONE),
     )
 
 
@@ -311,10 +346,12 @@ def _queue(
     q: str,
     lead: bool | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ):
     """The findings ``user`` can see that pass the filters, joined to their
     target. ``lead``: only the leads, or only what is established. ``rule``:
-    only those a false-positive rule holds."""
+    only those a false-positive rule holds. ``awaiting``: only those that
+    hold a report back from release (app/signoff.py), or only the others."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
@@ -332,6 +369,8 @@ def _queue(
         stmt = stmt.where(_is_lead() if lead else not_(_is_lead()))
     if rule is not None:
         stmt = stmt.where(Finding.suppressed_by_rule_id == rule)
+    if awaiting is not None:
+        stmt = stmt.where(_holds_a_report() if awaiting else not_(_holds_a_report()))
     if q.strip():
         pattern = _like(q.strip())
         stmt = stmt.where(
@@ -399,6 +438,7 @@ def list_all_findings(
     offset: PageOffset = 0,
     view: FindingView | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ) -> list[FindingRowOut]:
     """Findings across the projects the user can see — the triage queue.
 
@@ -406,9 +446,12 @@ def list_all_findings(
     leads (true) or what is established (false); ``q`` searches the title, CWE,
     CVE, endpoint, parameter, OWASP category and target host. ``view`` keeps one
     saved view of the queue (FindingView); ``rule`` the findings one
-    false-positive rule holds."""
+    false-positive rule holds; ``awaiting`` those that hold a report back from
+    release: nobody signed them off, or nothing is on record behind them."""
     stmt = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule, awaiting),
+        view,
+        user,
     )
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(stmt.order_by(*_order(sort, direction)))))
@@ -432,12 +475,15 @@ def summarize_findings(
     q: Annotated[str, Query(max_length=200)] = "",
     view: FindingView | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ) -> FindingSummaryOut:
     """How many findings pass the same filters as the list, by severity and by
     status: the numbers a page shows without loading the findings themselves.
     ``leads`` is how many of them are leads."""
     matching = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule, awaiting),
+        view,
+        user,
     ).order_by(None)
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(matching)))
@@ -450,7 +496,7 @@ def summarize_findings(
             total=len(kept),
             by_severity=by_sev,
             by_status=by_state,
-            leads=sum(1 for f in kept if triage.is_lead(f.status, f.confidence, f.is_manual)),
+            leads=sum(1 for f in kept if triage.lead(f)),
         )
     leads = db.scalar(select(func.count()).select_from(matching.where(_is_lead()).subquery()))
     counts = matching.with_only_columns(Finding.severity, Finding.status, func.count()).group_by(
@@ -560,7 +606,11 @@ def _sarif(
         else {}
     )
     document = sarif.build(
-        findings, targets, public_url=get_settings().public_url, min_severity=min_severity
+        findings,
+        targets,
+        public_url=get_settings().public_url,
+        min_severity=min_severity,
+        issued=mappings.of(db, [f.id for f in findings]),
     )
     # Findings taken away as a file: who took which, once an hour each.
     audit.record_read(
@@ -644,8 +694,11 @@ def target_findings_sarif(
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
-def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
-    """Active staff a finding can be assigned to.
+def list_assignees(
+    user: Triager, db: DbSession, project_id: uuid.UUID | None = None
+) -> list[AssigneeOut]:
+    """Active staff a finding can be assigned to; with ``project_id``, those
+    who can open that project (the rule a finding's assignment is held to).
 
     Only someone who can assign needs the list, so it takes the triage
     permission rather than read access: a client viewer must not be handed the
@@ -657,7 +710,12 @@ def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
         .where(User.is_active.is_(True), User.role != Role.CLIENT_VIEWER)
         .order_by(User.name)
     )
-    return [AssigneeOut.model_validate(u) for u in users]
+    project = get_project_or_404(db, user, project_id) if project_id is not None else None
+    return [
+        AssigneeOut.model_validate(u)
+        for u in users
+        if project is None or can_see_project(u, project, db)
+    ]
 
 
 def _get_finding(
@@ -837,12 +895,20 @@ def finding_history(
     return out
 
 
-def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
+def _exchanges(
+    db: DbSession, finding_id: uuid.UUID, *, earlier: bool = False
+) -> list[FindingExchange]:
     """A finding's kept requests and answers: the scan's first, in the order
-    its check gave them, then a retest's."""
+    its check gave them, then a retest's. The current ones — or, with
+    ``earlier``, those a newer scan or retest superseded."""
+    current = (
+        FindingExchange.superseded_at.is_not(None)
+        if earlier
+        else FindingExchange.superseded_at.is_(None)
+    )
     rows = db.scalars(
         select(FindingExchange)
-        .where(FindingExchange.finding_id == finding_id)
+        .where(FindingExchange.finding_id == finding_id, current)
         .order_by(
             (FindingExchange.role == exchanges.RETEST).asc(),
             FindingExchange.position,
@@ -850,6 +916,33 @@ def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
         )
     ).all()
     return list(rows)
+
+
+def _screenshot(db: DbSession, finding_id: uuid.UUID) -> FindingScreenshot | None:
+    """The finding's current screenshot, with its bytes."""
+    return db.scalar(
+        select(FindingScreenshot)
+        .where(
+            FindingScreenshot.finding_id == finding_id,
+            FindingScreenshot.superseded_at.is_(None),
+        )
+        .options(undefer(FindingScreenshot.data))
+    )
+
+
+def _evidence_changed(
+    db: DbSession, user: User, request: Request, finding: Finding, records: list[str]
+) -> None:
+    """Write to the audit log that stored evidence of a finding no longer
+    matches its digest: once an hour a reader, like a read."""
+    _read(
+        db,
+        user,
+        request,
+        finding,
+        "evidence.changed",
+        {"records": records[:50], "found_by": "a read of the finding's proof"},
+    )
 
 
 @router.get("/findings/{finding_id}/proof", response_model=FindingProofOut)
@@ -860,15 +953,32 @@ def get_finding_proof(
     got them — masked — and whether a screenshot was kept."""
     finding = _get_finding(db, user, finding_id)
     _read(db, user, request, finding, "finding.proof_read")
-    rows = []
-    for row in _exchanges(db, finding.id):
+    changed: list[str] = []
+
+    def shown(row: FindingExchange) -> FindingExchangeOut:
         out = FindingExchangeOut.model_validate(row)
         out.curl = exchanges.curl(row)
-        rows.append(out)
-    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+        # Held to its digest each time it is read: a record changed after it
+        # was stored says so, here and in the audit log.
+        out.intact = evidence_integrity.exchange_intact(row)
+        if out.intact is False:
+            changed.append(f"exchange {row.id}")
+        return out
+
+    rows = [shown(row) for row in _exchanges(db, finding.id)]
+    earlier = [shown(row) for row in _exchanges(db, finding.id, earlier=True)]
+    earlier.sort(key=lambda e: e.superseded_at or e.created_at, reverse=True)
+    shot = _screenshot(db, finding.id)
+    picture = None
+    if shot is not None:
+        picture = FindingScreenshotOut.model_validate(shot)
+        picture.intact = evidence_integrity.screenshot_intact(shot)
+        if picture.intact is False:
+            changed.append(f"screenshot {shot.id}")
+    if changed:
+        _evidence_changed(db, user, request, finding, changed)
     return FindingProofOut(
-        exchanges=rows,
-        screenshot=FindingScreenshotOut.model_validate(shot) if shot is not None else None,
+        exchanges=rows, screenshot=picture, earlier=earlier, changed=len(changed)
     )
 
 
@@ -908,10 +1018,13 @@ def get_finding_screenshot(
 ) -> Response:
     """What the scan's browser showed when it witnessed the finding."""
     finding = _get_finding(db, user, finding_id)
-    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+    shot = _screenshot(db, finding.id)
     if shot is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No screenshot was kept for this finding")
     _read(db, user, request, finding, "finding.proof_read")
+    intact = evidence_integrity.screenshot_intact(shot)
+    if intact is False:
+        _evidence_changed(db, user, request, finding, [f"screenshot {shot.id}"])
     return Response(
         shot.data,
         media_type=shot.content_type,
@@ -919,6 +1032,10 @@ def get_finding_screenshot(
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": "inline",
+            # The digest taken when the picture was stored, and whether these
+            # bytes still match it.
+            "X-Evidence-Digest": f"{shot.digest_alg}:{shot.digest}" if shot.digest else "",
+            "X-Evidence-Integrity": evidence_integrity.standing(shot, intact),
         },
     )
 
@@ -948,6 +1065,7 @@ def create_manual_finding(
         )
     try:
         case = finding_text.test_case(body.test_case_id)
+        weakness = finding_text.cwe(body.cwe)
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
@@ -959,7 +1077,7 @@ def create_manual_finding(
         description=body.description,
         severity=severity,
         confidence=body.confidence,
-        cwe=body.cwe,
+        cwe=weakness,
         cve=cve,
         owasp_category=body.owasp_category,
         endpoint=body.endpoint,
@@ -981,8 +1099,26 @@ def create_manual_finding(
         tester_references=[r.model_dump() for r in body.tester_references],
         test_case_id=case,
     )
+    # What the feed in use says of its CVEs, as a scan's finding keeps it:
+    # the known-exploited flag (and the priority a band higher), the day
+    # added, the catalogue, and EPSS (app/exploitation.py).
+    exploitation.feed(db).keep(finding)
     db.add(finding)
     db.flush()
+    # A person who writes a finding down with something behind it vouches for
+    # it. With nothing behind it, or written through an API token, it is a
+    # lead until a person signs it off (app/signoff.py).
+    signed = False
+    if signoff.by_person(request):
+        try:
+            signoff.sign(db, finding, actor)
+            signed = True
+        except signoff.Refused:
+            pass
+    else:
+        signoff.refresh(db, [finding])
+    # Filed under the lists of today, on record (app/mappings.py).
+    mappings.issue(db, finding, api=target.type == TargetType.API)
     audit.record(
         db,
         actor=actor,
@@ -992,7 +1128,60 @@ def create_manual_finding(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"title": body.title, "severity": body.severity.value},
+        details={
+            "title": body.title,
+            "severity": body.severity.value,
+            "signed_off": signed,
+            "evidence_state": finding.evidence_state,
+        },
+    )
+    db.commit()
+    return finding_out(finding)
+
+
+def _sign_off(db: DbSession, finding: Finding, actor: User, request: Request, doing: str) -> str:
+    """Sign ``finding`` off as ``actor``, or say why not. Returns ``"given"``."""
+    if not signoff.by_person(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"{doing} needs a signed-in person: an API token cannot sign a finding off",
+        )
+    try:
+        signoff.sign(db, finding, actor)
+    except signoff.Refused as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, e.message) from e
+    return "given"
+
+
+@router.post("/findings/{finding_id}/sign-off", response_model=FindingOut)
+def sign_off_finding(
+    finding_id: uuid.UUID, actor: Triager, db: DbSession, request: Request
+) -> FindingOut:
+    """A person vouches for a finding, with what stands behind it. An open
+    finding is confirmed by it; any other keeps its status (one whose risk was
+    accepted or that a scan closed before anybody had signed it off)."""
+    finding = _get_finding(db, actor, finding_id, to_change=True)
+    if signoff.is_signed(finding):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This finding is already signed off")
+    before = finding.status
+    _sign_off(db, finding, actor, request, "Signing a finding off")
+    if finding.status == FindingStatus.OPEN:
+        finding.status = FindingStatus.CONFIRMED
+    finding.triaged_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.sign_off",
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={
+            "from": before.value,
+            "to": finding.status.value,
+            "evidence_state": finding.evidence_state,
+        },
     )
     db.commit()
     return finding_out(finding)
@@ -1015,6 +1204,19 @@ def update_finding(
             assignee = db.get(User, fields["assignee_id"])
             if assignee is None or not assignee.is_active:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown or inactive assignee")
+            # Whoever a finding is given to can open it. Someone pinned to
+            # another client could not, and their name would be shown to this
+            # one; nor someone a restricted project is closed to.
+            project = db.get(Project, finding.project_id)
+            if fields["assignee_id"] != finding.assignee_id and (
+                assignee.role == Role.CLIENT_VIEWER
+                or project is None
+                or not can_see_project(assignee, project, db)
+            ):
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    "The assignee cannot work on this project's findings",
+                )
         finding.assignee_id = fields["assignee_id"]
     if "priority" in fields:
         finding.priority = fields["priority"]
@@ -1024,6 +1226,7 @@ def update_finding(
         finding.fix_note = fields["fix_note"]
 
     new_status = fields.get("status")
+    sign_off = ""
     if new_status is not None and new_status != finding.status:
         if new_status == FindingStatus.RISK_ACCEPTED:
             raise HTTPException(
@@ -1043,6 +1246,15 @@ def update_finding(
         if finding.status == FindingStatus.RISK_ACCEPTED:
             finding.risk_accepted_until = None
             finding.risk_accepted_by = None
+        if new_status == FindingStatus.CONFIRMED and not signoff.is_signed(finding):
+            # Confirming is a person vouching for the finding, with what
+            # stands behind it (app/signoff.py).
+            sign_off = _sign_off(db, finding, actor, request, "Confirming a finding")
+        elif (
+            finding.status == FindingStatus.CONFIRMED and new_status == FindingStatus.OPEN
+        ) or new_status == FindingStatus.FALSE_POSITIVE:
+            # The confirmation is taken back, or the finding is called false.
+            sign_off = "withdrawn" if signoff.withdraw(finding) else ""
         finding.status = new_status
 
     finding.triaged_by = actor.id
@@ -1051,6 +1263,9 @@ def update_finding(
         "to": finding.status.value,
         "changed": sorted(fields),
     }
+    if sign_off:
+        details["sign_off"] = sign_off
+        details["evidence_state"] = finding.evidence_state
     if "assignee_id" in fields:
         # Who it was given to, so its history can name them.
         details["assignee_id"] = str(finding.assignee_id) if finding.assignee_id else None
@@ -1200,27 +1415,40 @@ def confirm_severity(
 
 @router.post("/findings/{finding_id}/retest", response_model=FindingOut)
 def retest_finding_endpoint(
-    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request, response: Response
 ) -> FindingOut:
     """Re-run only the check behind this finding to verify a fix. Gate- and
-    kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
-    return _start_retest(finding_id, actor, db, request, verify=False)
+    kill-switch-checked; runs in the background and resolves to Closed/Reopened.
+
+    It sends requests to the target, so it runs under the approval a scan of
+    its impact classes runs under (app/scanning/retest_approval.py): a
+    person's call is the approval and answers 200; an API token's call, and
+    the first person's where the approval policy asks for a second, is put
+    on record as a request, sends nothing and answers 202."""
+    return _start_retest(finding_id, actor, db, request, response, verify=False)
 
 
 @router.post("/findings/{finding_id}/verify", response_model=FindingOut)
 def verify_finding_endpoint(
-    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request, response: Response
 ) -> FindingOut:
     """Look at a finding again without deciding about it: re-run only its
     check — or, for a Nuclei finding, its one template — and record whether it
     was seen again, when, and what was sent and answered. The finding goes
     back to the status it had; confirming it, or marking it a false positive,
-    stays a person's decision. Held to everything a retest is held to."""
-    return _start_retest(finding_id, actor, db, request, verify=True)
+    stays a person's decision. Held to everything a retest is held to, its
+    approval included."""
+    return _start_retest(finding_id, actor, db, request, response, verify=True)
 
 
 def _start_retest(
-    finding_id: uuid.UUID, actor: User, db: DbSession, request: Request, *, verify: bool
+    finding_id: uuid.UUID,
+    actor: User,
+    db: DbSession,
+    request: Request,
+    response: Response,
+    *,
+    verify: bool,
 ) -> FindingOut:
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
@@ -1251,6 +1479,40 @@ def _start_retest(
     if busy := retest_mod.busy_reason(db, target.id):
         raise HTTPException(status.HTTP_409_CONFLICT, busy)
 
+    # The approval it runs under. A call that is not one is a request: on
+    # record, and nothing is sent.
+    by_token = api_tokens.request_token(request) is not None
+    waiting = retest_approval.pending(db, finding)
+    asked = waiting is not None and waiting.verify == verify
+    decision = retest_approval.decide(
+        db,
+        actor,
+        by_token=by_token,
+        asked_by=waiting.by if waiting is not None and asked else None,
+        asked=asked,
+    )
+    if not decision.starts:
+        audit.record(
+            db,
+            actor=actor,
+            action=retest_approval.REQUEST_ACTION,
+            entity_type="finding",
+            entity_id=finding.id,
+            project_id=finding.project_id,
+            target_id=finding.target_id,
+            ip=client_ip(request),
+            details={
+                "test_class": finding.test_class,
+                "endpoint": finding.endpoint,
+                "waits_for": decision.why,
+                **({"verify": True} if verify else {}),
+                **({"by_token": True} if by_token else {}),
+            },
+        )
+        db.commit()
+        response.status_code = status.HTTP_202_ACCEPTED
+        return finding_out(finding)
+
     prior = finding.status
     finding.status = FindingStatus.RETEST
     finding.triaged_by = actor.id
@@ -1267,6 +1529,7 @@ def _start_retest(
             "test_class": finding.test_class,
             "endpoint": finding.endpoint,
             **({"verify": True} if verify else {}),
+            "approval": retest_approval.approved(finding, target, actor, decision),
         },
     )
     db.commit()
@@ -1303,6 +1566,66 @@ def _start_retest(
         started_by=actor_id,
     )
     return finding_out(db.get(Finding, finding.id))
+
+
+@router.get("/findings/{finding_id}/risk-acceptance/record")
+def risk_acceptance_record(
+    finding_id: uuid.UUID, actor: RiskAccepter, db: DbSession, request: Request
+) -> JSONResponse:
+    """This installation's signed statement of the acceptance that stands
+    for this finding: who accepted its risk and in what capacity, on whose
+    behalf as stated, until when and why, with the audit entry that recorded
+    it (app/risk_acceptance.py). Checked as a report's manifest is. For those
+    who may accept a risk. It is not the client's own signature."""
+    finding = _get_finding(db, actor, finding_id)
+    try:
+        signed = risk_acceptance.record(db, finding)
+    except risk_acceptance.NotAccepted:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The risk of this finding is not accepted now: there is no acceptance to state.",
+        ) from None
+    except risk_acceptance.Changed as e:
+        audit.record(
+            db,
+            actor=actor,
+            action="finding.risk_accept_changed",
+            entity_type="finding",
+            entity_id=finding.id,
+            project_id=finding.project_id,
+            target_id=finding.target_id,
+            ip=client_ip(request),
+            details={"field": e.field, "on_record": e.on_record, "found": e.found},
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This acceptance no longer matches the audit entry that recorded it "
+            f"({e.field}): it was changed outside the product. No statement is signed. "
+            "Accept the risk again.",
+        ) from None
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.risk_accept_record",
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={
+            "statement_sha256": hashlib.sha256(signed["statement"].encode()).hexdigest(),
+            "key_fingerprint": signed["key_fingerprint"],
+        },
+    )
+    db.commit()
+    return JSONResponse(
+        signed,
+        headers={
+            "Content-Disposition": f'attachment; filename="risk-acceptance-{finding.id}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post(

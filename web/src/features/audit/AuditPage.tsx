@@ -8,8 +8,10 @@ import {
   Avatar,
   Badge,
   Button,
+  CopyField,
   EmptyState,
   ErrorState,
+  InfoTip,
   Input,
   Kbd,
   Label,
@@ -35,10 +37,11 @@ import { stamp } from "@/features/admin/when";
 import { api } from "@/lib/api";
 import { useSearchHotkey } from "@/lib/useSearchHotkey";
 import { cn } from "@/lib/cn";
-import { absoluteTime } from "@/lib/format";
+import { absoluteTime, dayTime } from "@/lib/format";
 import { auditActionLabel, auditEntityLabel } from "@/lib/labels";
-import type { AuditFacets, AuditVerification, NamedAuditEntry, NamedAuditPage } from "@/lib/types";
+import type { AuditCheckpoints, AuditFacets, AuditVerification, NamedAuditEntry, NamedAuditPage } from "@/lib/types";
 import { DetailLine, Pieces, SentenceView } from "./AuditSentence";
+import { actorLabel } from "./actor";
 import { auditDetails, auditSentence, type Piece } from "./describe";
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
@@ -415,10 +418,10 @@ function AuditRow({ entry: e }: { entry: NamedAuditEntry }) {
         <DetailLine text={auditDetails(e.details)} />
       </Td>
       <Td className="min-w-0">
-        {e.actor_email ? (
-          <span className="flex min-w-0 items-center gap-2" title={e.actor_email}>
-            <Avatar name={e.actor_name || e.actor_email} size="sm" />
-            <span className="truncate text-fg-muted">{e.actor_name || e.actor_email}</span>
+        {actorLabel(e) ? (
+          <span className="flex min-w-0 items-center gap-2" title={e.actor_email || undefined}>
+            <Avatar name={actorLabel(e)} size="sm" />
+            <span className="truncate text-fg-muted">{actorLabel(e)}</span>
           </span>
         ) : (
           <span className="text-fg-subtle">RiftScope</span>
@@ -496,6 +499,45 @@ function FilterSelect({
   );
 }
 
+/** The signed checkpoints, behind a tip: how many, what the newest covers,
+ *  what does not hold, and the key's fingerprint to keep elsewhere. */
+function Checkpoints({ found }: { found: AuditCheckpoints }) {
+  return (
+    <InfoTip label="Signed checkpoints of the audit log" title="Signed checkpoints" align="end" side="bottom">
+      <div className="space-y-2 text-xs text-fg-muted">
+        {found.count === 0 ? (
+          <p>None signed yet. Until one is, the log is held by its hash chain only.</p>
+        ) : (
+          <p>
+            {found.count.toLocaleString()} signed. The newest, of {found.newest_at ? dayTime(found.newest_at) : "an unknown time"},
+            covers the log up to entry #{found.newest_through_id}; {found.entries_after.toLocaleString()} newer{" "}
+            {found.entries_after === 1 ? "entry is" : "entries are"} held by the chain only until the next one.
+          </p>
+        )}
+        {found.problems.length > 0 && (
+          <ul role="alert" className="list-disc space-y-1 pl-4 text-danger">
+            {found.problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        )}
+        {found.gaps.map((gap) => (
+          <p key={gap.after}>
+            No checkpoint between {dayTime(gap.after)} and {dayTime(gap.before)}: the installation was off, or
+            checkpoints were removed.
+          </p>
+        ))}
+        <p>
+          A checkpoint signs where the chain stood. A chain recomputed after a change no longer has the hash a
+          checkpoint signed. Keep the key's fingerprint somewhere else: it tells this installation's checkpoints
+          from any other's.
+        </p>
+        <CopyField value={found.key_fingerprint} label="Signing key fingerprint (SHA-256)" wrap />
+      </div>
+    </InfoTip>
+  );
+}
+
 function ChainStatus({
   verify,
   pending,
@@ -530,17 +572,24 @@ function ChainStatus({
       </span>
     );
   }
+  const chainOk = verify.chain_ok ?? verify.ok;
   return (
     <div className="flex items-center gap-2">
       {verify.ok ? (
         <Badge tone="accent">
           <ShieldCheck /> Chain intact
         </Badge>
+      ) : chainOk ? (
+        // The chain is a valid chain, and not the one a checkpoint signed.
+        <Badge tone="danger">
+          <ShieldAlert /> Does not match a signed checkpoint
+        </Badge>
       ) : (
         <Badge tone="danger">
           <ShieldAlert /> Broken at #{verify.first_bad_id}
         </Badge>
       )}
+      {verify.checkpoints && <Checkpoints found={verify.checkpoints} />}
       <span className="font-mono text-2xs text-fg-subtle tabular-nums">{verify.entries.toLocaleString()} entries</span>
       <Button size="sm" variant="secondary" loading={checking} onClick={onRecheck}>
         {!checking && <CircleCheck />} Re-verify

@@ -1,13 +1,27 @@
 name: Benchmark
 
 # RiftScope against applications that are vulnerable on purpose, scored against
-# what each is known to have (tools/benchmark). Not on every push: a run takes
-# the better part of an hour. By hand (Actions > Benchmark > Run workflow), and
-# every night against main.
+# what each is known to have (tools/benchmark). The whole set takes the better
+# part of an hour: by hand (Actions > Benchmark > Run workflow), and every night
+# against main. On a pull request, and before a release, the short run: the
+# stand-in application and its hardened twin, which need neither ZAP nor an
+# image from a registry, and are held to their part of the baseline. A lost
+# weakness or a new false report fails either run (tools/benchmark/run.py).
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 2 * * *"
+  pull_request:
+  workflow_call:
+    inputs:
+      quick:
+        description: Only the stand-in application and its hardened twin
+        type: boolean
+        default: false
+
+# Reads the repository; writes nothing to it.
+permissions:
+  contents: read
 
 jobs:
   benchmark:
@@ -28,13 +42,13 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       RS_ADMIN_PASSWORD: Benchmark-admin-2026
-      RS_ZAP_PATH: /opt/zap/zap.sh
+      QUICK: ${{ github.event_name == 'pull_request' || inputs.quick == true }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       # Where the benchmark's RiftScope keeps its log and files. Set in a step:
       # the runner's own paths cannot be named in a job's env.
       - run: echo "RS_BENCHMARK_RUN=$RUNNER_TEMP/riftscope-benchmark" >> "$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         with:
           enable-cache: true
       - run: uv sync
@@ -42,6 +56,7 @@ jobs:
       # The engines the image ships, at the versions and checksums of
       # api/Dockerfile, so that the scorecard is of the product as shipped.
       - name: ZAP
+        if: env.QUICK != 'true'
         run: |
           version=$(sed -n 's/^ARG ZAP_VERSION=//p' api/Dockerfile)
           sum=$(sed -n 's/^ARG ZAP_SHA256=//p' api/Dockerfile)
@@ -50,19 +65,25 @@ jobs:
           echo "${sum}  $RUNNER_TEMP/zap.tar.gz" | sha256sum -c -
           sudo mkdir -p /opt/zap
           sudo tar -xzf "$RUNNER_TEMP/zap.tar.gz" -C /opt/zap --strip-components=1 --no-same-owner
+          echo "RS_ZAP_PATH=/opt/zap/zap.sh" >> "$GITHUB_ENV"
       - name: Chromium (the crawl's browser)
         working-directory: api
         run: |
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: A RiftScope for the benchmark
         run: tools/benchmark/stack.sh start
       - name: Run and score
         working-directory: api
-        run: uv run python ../tools/benchmark/run.py --start
+        run: |
+          if [ "$QUICK" = true ]; then
+            uv run python ../tools/benchmark/run.py --start --only standin --only standin-hardened --no-scorecard
+          else
+            uv run python ../tools/benchmark/run.py --start
+          fi
       - name: The scorecard and what was found
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: benchmark
           path: |

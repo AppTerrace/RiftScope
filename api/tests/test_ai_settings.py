@@ -44,7 +44,7 @@ def _environment(monkeypatch) -> None:
 
 
 def _hosted(admin, model: str = "claude-sonnet-5-5", **more):
-    return admin.put(URL, json={"mode": "anthropic", "model": model, **more})
+    return admin.put(URL, json={"mode": "hosted", "model": model, **more})
 
 
 def test_only_system_management_reads_or_changes_them(make_user, login) -> None:
@@ -67,7 +67,7 @@ def test_nothing_saved_follows_the_environment(make_user, login) -> None:
     }
     why = {m["value"]: m["unavailable"] for m in s["modes"]}
     assert why["heuristic"] == "" and why["disabled"] == ""
-    assert "API key" in why["anthropic"] and "RS_AI_BASE_URL" in why["self_hosted"]
+    assert "API key" in why["hosted"] and "RS_AI_BASE_URL" in why["self_hosted"]
     assert "claude-opus-5-5" in s["hosted_models"]
     assert s["status"]["mode"] == "heuristic" and s["updated_at"] is None
 
@@ -78,10 +78,10 @@ def test_the_key_is_saved_encrypted_and_never_returned(make_user, login, db) -> 
     assert r.status_code == 200, r.text
     assert KEY not in r.text
     s = r.json()
-    assert (s["mode"], s["mode_source"]) == ("anthropic", "saved")
+    assert (s["mode"], s["mode_source"]) == ("hosted", "saved")
     assert (s["model"], s["model_source"]) == ("claude-sonnet-5-5", "saved")
     assert (s["has_saved_key"], s["key_source"], s["key_hint"]) == (True, "saved", "WXYZ")
-    assert s["status"]["mode"] == "anthropic"
+    assert s["status"]["mode"] == "hosted"
     assert s["status"]["model_label"] == "claude-sonnet-5-5 (hosted)"
     assert s["updated_by_name"] == "Admin" and s["updated_at"]
     assert KEY not in admin.get(URL).text
@@ -90,17 +90,17 @@ def test_the_key_is_saved_encrypted_and_never_returned(make_user, login, db) -> 
     assert KEY.encode() not in bytes(row.api_key_enc)
     assert crypto.decrypt_json(bytes(row.api_key_enc)) == {"api_key": KEY}
     eff = ai_settings.effective(db)
-    assert (eff.ai_mode, eff.ai_model, eff.ai_api_key) == ("anthropic", "claude-sonnet-5-5", KEY)
+    assert (eff.ai_mode, eff.ai_model, eff.ai_api_key) == ("hosted", "claude-sonnet-5-5", KEY)
     # The process's own settings are not written to: the next request reads the row.
     assert get_settings().ai_api_key is None and get_settings().ai_mode == "heuristic"
 
     # Everyone who may ask sees which model answers, on the AI Console.
     console = admin.get("/api/ai").json()
-    assert console["mode"] == "anthropic" and console["configured_mode"] == "anthropic"
+    assert console["mode"] == "hosted" and console["configured_mode"] == "hosted"
 
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "ai_settings.update")).one()
     assert entry.details == {
-        "mode": {"from": None, "to": "anthropic"},
+        "mode": {"from": None, "to": "hosted"},
         "model": {"from": None, "to": "claude-sonnet-5-5"},
         "api_key": "set",
     }
@@ -109,12 +109,12 @@ def test_the_key_is_saved_encrypted_and_never_returned(make_user, login, db) -> 
 @pytest.mark.parametrize(
     ("body", "says"),
     [
-        ({"mode": "anthropic", "model": "claude-opus-5-5"}, "API key is needed"),
-        ({"mode": "anthropic", "api_key": KEY}, "A model is needed"),
-        ({"mode": "anthropic", "model": "x y", "api_key": KEY}, "model's name"),
-        ({"mode": "anthropic", "model": "a/../messages", "api_key": KEY}, "model's name"),
-        ({"mode": "anthropic", "model": "m", "api_key": "short"}, "between 8 and 512"),
-        ({"mode": "anthropic", "model": "m", "api_key": "sk-ant has a space"}, "no spaces"),
+        ({"mode": "hosted", "model": "claude-opus-5-5"}, "API key is needed"),
+        ({"mode": "hosted", "api_key": KEY}, "A model is needed"),
+        ({"mode": "hosted", "model": "x y", "api_key": KEY}, "model's name"),
+        ({"mode": "hosted", "model": "a/../messages", "api_key": KEY}, "model's name"),
+        ({"mode": "hosted", "model": "m", "api_key": "short"}, "between 8 and 512"),
+        ({"mode": "hosted", "model": "m", "api_key": "sk-ant has a space"}, "no spaces"),
         ({"mode": "self_hosted", "model": "llama3"}, "RS_AI_BASE_URL"),
     ],
 )
@@ -133,7 +133,7 @@ def test_a_mode_that_is_no_mode_is_not_taken(make_user, login) -> None:
 def test_a_refusal_never_repeats_the_key(make_user, login) -> None:
     long_key = "sk-ant-" + "Q" * 600
     r = login(make_user(Role.ADMIN)).put(
-        URL, json={"mode": "anthropic", "model": "claude-opus-5-5", "api_key": long_key}
+        URL, json={"mode": "hosted", "model": "claude-opus-5-5", "api_key": long_key}
     )
     assert r.status_code == 422 and "between 8 and 512" in r.json()["detail"]
     assert "QQQQ" not in r.text
@@ -147,7 +147,7 @@ def test_the_hosted_model_stays_refused_on_an_air_gapped_installation(
     r = _hosted(admin, api_key=KEY)
     assert r.status_code == 422 and "air-gapped" in r.json()["detail"]
     why = {m["value"]: m["unavailable"] for m in admin.get(URL).json()["modes"]}
-    assert "air-gapped" in why["anthropic"]
+    assert "air-gapped" in why["hosted"]
 
 
 def test_the_servers_switch_wins_over_what_is_saved(make_user, login, db, monkeypatch) -> None:
@@ -242,7 +242,7 @@ def test_a_proposal_is_asked_with_what_was_saved(
     monkeypatch.setattr(service, "model_provider", provider)
     r = admin.post("/api/ai/proposals", json={"agent": "triage", "subject_id": str(finding.id)})
     assert r.status_code == 502
-    assert asked == {"mode": "anthropic", "model": "claude-sonnet-5-5", "key": KEY}
+    assert asked == {"mode": "hosted", "model": "claude-sonnet-5-5", "key": KEY}
 
 
 def test_the_review_of_an_upload_follows_what_was_saved(make_user, login, db, monkeypatch) -> None:

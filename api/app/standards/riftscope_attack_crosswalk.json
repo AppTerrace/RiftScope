@@ -1,0 +1,611 @@
+{
+ "id": "riftscope_attack_crosswalk",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Weakness classes to ATT&CK techniques (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-11",
+ "written_for": {
+  "mitre_attack": "20.1",
+  "riftscope_weakness_classes": "1"
+ },
+ "note": "MITRE publishes no table from a weakness to a technique, so this one is this product's reading and no publisher's. A technique named for a class is what an adversary does with a weakness of that class on the system that was tested; it is not a statement that anyone did it. Each entry gives the reason and the sentence of the technique's own description it rests on, as ATT&CK Enterprise v20.1 has it (checked against MITRE's collection by the script that wrote this file). A class with no technique says why. The reading assumes a system reached from outside; on an internal network the act T1190 names is T1210 (Exploitation of Remote Services).",
+ "internal_network": {
+  "instead_of": "T1190",
+  "technique": "T1210",
+  "says": "There are several well-known vulnerabilities that exist in common services such as SMB and RDP as well as applications that may be used within internal networks such as MySQL and web server services."
+ },
+ "classes": {
+  "injection": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "Untrusted input that reaches an interpreter is a software bug of the application, used through its own interface.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1190",
+     "says": "Exploited applications are often websites/web servers, but can also include databases (like SQL), standard services (like SMB or SSH), network device administration and management protocols (like SNMP and Smart Install), and any other system with Internet-accessible open sockets."
+    }
+   ]
+  },
+  "code_injection": {
+   "techniques": [
+    "T1190",
+    "T1059"
+   ],
+   "why": "As for injection; what is injected is then run by an interpreter on the server.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1059",
+     "says": "Adversaries may abuse command and script interpreters to execute commands, scripts, or binaries."
+    }
+   ]
+  },
+  "xss": {
+   "techniques": [
+    "T1189",
+    "T1059.007"
+   ],
+   "why": "The script an adversary places in a page runs in the browser of whoever opens it. The description of T1189 names cross-site scripting.",
+   "rests_on": [
+    {
+     "technique": "T1189",
+     "says": "Built-in web application interfaces that allow user-controllable content are leveraged for the insertion of malicious scripts or iFrames (e.g., cross-site scripting)"
+    }
+   ]
+  },
+  "input_validation": {
+   "techniques": [],
+   "why": "The class is too general to name a technique: what is done through input that was not validated is the technique of the weakness it lets in (an injection, a traversal), and a finding of that weakness is mapped there."
+  },
+  "open_redirect": {
+   "techniques": [
+    "T1566.002"
+   ],
+   "why": "A link that starts at the tested site and ends at the adversary's is what a message sent to a victim carries: the site's own name makes the link pose as trusted. The description does not name open redirects; this is the nearest technique.",
+   "rests_on": [
+    {
+     "technique": "T1566.002",
+     "says": "Spearphishing may also involve social engineering techniques, such as posing as a trusted source."
+    }
+   ]
+  },
+  "memory_safety": {
+   "techniques": [
+    "T1190",
+    "T1499.004"
+   ],
+   "why": "A fault in how memory is handled is a software bug used through the service's interface, to run code or to make the service crash.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1499.004",
+     "says": "Adversaries may exploit software vulnerabilities that can cause an application or system to crash and deny availability to users."
+    }
+   ]
+  },
+  "deserialization": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "Parsing serialized data or XML an adversary supplies is a software bug of the application, used through its own interface.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "ssrf": {
+   "techniques": [
+    "T1190",
+    "T1552.005"
+   ],
+   "why": "The application is made to send requests for the adversary. The description of T1552.005 names SSRF as a way to the instance metadata API where the server runs in a cloud.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1552.005",
+     "says": "adversaries may exploit a Server-Side Request Forgery (SSRF) vulnerability in a public facing web proxy that allows them to gain access to the sensitive information via a request to the Instance Metadata API."
+    }
+   ]
+  },
+  "path_traversal": {
+   "techniques": [
+    "T1190",
+    "T1005"
+   ],
+   "why": "A path built from input is a software bug of the application; through it the adversary reads files of the server's own file system.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1005",
+     "says": "Adversaries may search local system sources, such as file systems, configuration files, local databases, virtual machine files, or process memory, to find files of interest and sensitive data prior to Exfiltration."
+    }
+   ]
+  },
+  "file_upload": {
+   "techniques": [
+    "T1190",
+    "T1505.003"
+   ],
+   "why": "A file of a dangerous type that the server accepts and serves is how a web shell is placed.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1505.003",
+     "says": "A Web shell is a Web script that is placed on an openly accessible Web server to allow an adversary to access the Web server as a gateway into a network."
+    }
+   ]
+  },
+  "resource_exhaustion": {
+   "techniques": [
+    "T1499.003"
+   ],
+   "why": "A request that is costly to answer, repeated, denies the application to its users.",
+   "rests_on": [
+    {
+     "technique": "T1499.003",
+     "says": "Adversaries may target resource intensive features of applications to cause a denial of service (DoS), denying availability to those applications."
+    }
+   ]
+  },
+  "csrf": {
+   "techniques": [],
+   "why": "ATT&CK Enterprise has no technique for a request that another site makes a signed-in user's browser send. T1185 (Browser Session Hijacking) is about malware inside the browser, which is another thing."
+  },
+  "access_control": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "A missing or wrong check of who may do what is a software bug of an application its users reach. ATT&CK has no technique narrower than this for a web application's own authorization.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "authentication": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "A function that answers without proof of identity is a software bug or a misconfiguration of the application, used through its own interface.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "brute_force": {
+   "techniques": [
+    "T1110"
+   ],
+   "why": "Attempts that are not limited are what guessing needs.",
+   "rests_on": [
+    {
+     "technique": "T1110",
+     "says": "Without knowledge of the password for an account or set of accounts, an adversary may systematically guess the password using a repetitive or iterative mechanism."
+    }
+   ]
+  },
+  "password_policy": {
+   "techniques": [
+    "T1110.001"
+   ],
+   "why": "Passwords the policy lets through are the ones a list of common passwords holds.",
+   "rests_on": [
+    {
+     "technique": "T1110.001",
+     "says": "An adversary may guess login credentials without prior knowledge of system or environment passwords during an operation by using a list of common passwords."
+    }
+   ]
+  },
+  "default_credentials": {
+   "techniques": [
+    "T1078.001"
+   ],
+   "why": "An account that still has the credentials it was delivered with.",
+   "rests_on": [
+    {
+     "technique": "T1078.001",
+     "says": "Default accounts are not limited to client machines; rather, they also include accounts that are preset for equipment such as network devices and computer applications, whether they are internal, open source, or commercial."
+    }
+   ]
+  },
+  "hardcoded_credentials": {
+   "techniques": [
+    "T1552.001"
+   ],
+   "why": "A password or secret written into code or configuration is read by whoever obtains the file.",
+   "rests_on": [
+    {
+     "technique": "T1552.001",
+     "says": "These can be files created by users to store their own credentials, shared credential stores for a group of individuals, configuration files containing passwords for a system or service, or source code/binary files containing embedded passwords."
+    }
+   ]
+  },
+  "hardcoded_key": {
+   "techniques": [
+    "T1552.004"
+   ],
+   "why": "A key written into code or configuration is read by whoever obtains the file; it then signs or decrypts as its owner.",
+   "rests_on": [
+    {
+     "technique": "T1552.004",
+     "says": "Private cryptographic keys and certificates are used for authentication, encryption/decryption, and digital signatures."
+    }
+   ]
+  },
+  "credential_storage": {
+   "techniques": [
+    "T1552"
+   ],
+   "why": "Credentials stored without protection are what an adversary who reaches the store obtains.",
+   "rests_on": [
+    {
+     "technique": "T1552",
+     "says": "Adversaries may search compromised systems to find and obtain insecurely stored credentials."
+    }
+   ]
+  },
+  "credential_transport": {
+   "techniques": [
+    "T1040"
+   ],
+   "why": "Credentials sent without protection are read from the network.",
+   "rests_on": [
+    {
+     "technique": "T1040",
+     "says": "Data captured via this technique may include user credentials, especially those sent over an insecure, unencrypted protocol."
+    }
+   ]
+  },
+  "session_fixation": {
+   "techniques": [
+    "T1550.004"
+   ],
+   "why": "The nearest technique: a session identifier the adversary knows is used as the victim's session once the victim has signed in. The description speaks of stolen cookies; here the identifier was planted, not stolen.",
+   "rests_on": [
+    {
+     "technique": "T1550.004",
+     "says": "Adversaries can use stolen session cookies to authenticate to web applications and services."
+    }
+   ]
+  },
+  "session_expiry": {
+   "techniques": [
+    "T1550.004",
+    "T1539"
+   ],
+   "why": "A session that does not end stays usable to whoever holds its cookie.",
+   "rests_on": [
+    {
+     "technique": "T1550.004",
+     "says": "Adversaries can use stolen session cookies to authenticate to web applications and services."
+    },
+    {
+     "technique": "T1539",
+     "says": "Cookies are often valid for an extended period of time, even if the web application is not actively used."
+    }
+   ]
+  },
+  "cookie_attributes": {
+   "techniques": [
+    "T1539"
+   ],
+   "why": "A session cookie without its protective attributes can be read by script or sent over a connection that is not encrypted, which is how it is stolen.",
+   "rests_on": [
+    {
+     "technique": "T1539",
+     "says": "An adversary may steal web application or service session cookies and use them to gain access to web applications or Internet services as an authenticated user without needing credentials."
+    }
+   ]
+  },
+  "cleartext_transport": {
+   "techniques": [
+    "T1040",
+    "T1557"
+   ],
+   "why": "Data sent without encryption is read, or changed, by whoever is on the path.",
+   "rests_on": [
+    {
+     "technique": "T1040",
+     "says": "Data captured via this technique may include user credentials, especially those sent over an insecure, unencrypted protocol."
+    },
+    {
+     "technique": "T1557",
+     "says": "Adversaries may attempt to position themselves between two or more networked devices using an adversary-in-the-middle (AiTM) technique"
+    }
+   ]
+  },
+  "certificate_validation": {
+   "techniques": [
+    "T1557"
+   ],
+   "why": "A certificate that is not valid, or is not validated, lets someone on the path stand in for the server.",
+   "rests_on": [
+    {
+     "technique": "T1557",
+     "says": "Adversaries may attempt to position themselves between two or more networked devices using an adversary-in-the-middle (AiTM) technique"
+    }
+   ]
+  },
+  "weak_cryptography": {
+   "techniques": [
+    "T1557",
+    "T1689"
+   ],
+   "why": "A protocol version or algorithm that is too weak, still offered, is what a downgrade negotiates.",
+   "rests_on": [
+    {
+     "technique": "T1557",
+     "says": "Downgrade Attacks can also be used to establish an AiTM position, such as by negotiating a less secure, deprecated, or weaker version of communication protocol (SSL/TLS) or encryption algorithm."
+    },
+    {
+     "technique": "T1689",
+     "says": "Adversaries may similarly target network traffic to downgrade from an encrypted HTTPS connection to an unsecured HTTP connection that exposes network data in clear text."
+    }
+   ]
+  },
+  "weak_hash": {
+   "techniques": [
+    "T1110.002"
+   ],
+   "why": "A hash that is too weak for the passwords it protects is cracked once it is obtained.",
+   "rests_on": [
+    {
+     "technique": "T1110.002",
+     "says": "Adversaries may use password cracking to attempt to recover usable credentials, such as plaintext passwords, when credential material such as password hashes are obtained."
+    }
+   ]
+  },
+  "weak_randomness": {
+   "techniques": [
+    "T1606"
+   ],
+   "why": "A token or identifier that can be predicted can be made by the adversary.",
+   "rests_on": [
+    {
+     "technique": "T1606",
+     "says": "Adversaries may forge credential materials that can be used to gain access to web applications or Internet services."
+    }
+   ]
+  },
+  "signature_verification": {
+   "techniques": [
+    "T1606"
+   ],
+   "why": "A token whose signature is not properly verified can be made by the adversary.",
+   "rests_on": [
+    {
+     "technique": "T1606",
+     "says": "Adversaries may forge credential materials that can be used to gain access to web applications or Internet services."
+    }
+   ]
+  },
+  "code_integrity": {
+   "techniques": [
+    "T1195.002"
+   ],
+   "why": "Code or an update taken in without a check of its integrity is where a changed release enters.",
+   "rests_on": [
+    {
+     "technique": "T1195.002",
+     "says": "Supply chain compromise of software can take place in a number of ways, including manipulation of the application source code, manipulation of the update/distribution mechanism for that software, or replacing compiled releases with a modified version."
+    }
+   ]
+  },
+  "script_integrity": {
+   "techniques": [
+    "T1189",
+    "T1195.001"
+   ],
+   "why": "A script loaded from elsewhere without an integrity check runs in every visitor's browser as whoever controls that place wrote it.",
+   "rests_on": [
+    {
+     "technique": "T1189",
+     "says": "Script files served to a legitimate website from a publicly writeable cloud storage bucket are modified by an adversary"
+    },
+    {
+     "technique": "T1195.001",
+     "says": "Applications often depend on external software to function properly."
+    }
+   ]
+  },
+  "security_headers": {
+   "techniques": [],
+   "why": "A protection the server does not switch on is not something an adversary does. What it would have contained (a script placed in a page, a page framed by another site) is mapped under the finding of that weakness."
+  },
+  "app_hardening": {
+   "techniques": [],
+   "why": "A protection a mobile app's binaries are built without. The file read here is ATT&CK's Enterprise domain; its Mobile domain is not installed."
+  },
+  "request_handling": {
+   "techniques": [],
+   "why": "Request headers, origins or methods that are trusted too far. No technique of ATT&CK Enterprise describes abusing a web application's trust in them."
+  },
+  "misconfiguration": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "The description of T1190 names a misconfiguration as one of the weaknesses it covers.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "debug_features": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "Debugging or other unneeded functionality left reachable is a misconfiguration used through the application's own interface.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "error_disclosure": {
+   "techniques": [
+    "T1592.002"
+   ],
+   "why": "Error messages that describe the system's internals tell an adversary which software and versions answer.",
+   "rests_on": [
+    {
+     "technique": "T1592.002",
+     "says": "Information about installed software may include a variety of details such as types and versions on specific hosts"
+    }
+   ]
+  },
+  "information_disclosure": {
+   "techniques": [
+    "T1594"
+   ],
+   "why": "Information the tested site shows to someone who should not see it is gathered by reading the site.",
+   "rests_on": [
+    {
+     "technique": "T1594",
+     "says": "Adversaries may search websites owned by the victim for information that can be used during targeting."
+    }
+   ]
+  },
+  "directory_listing": {
+   "techniques": [
+    "T1594"
+   ],
+   "why": "Directory contents that can be browsed are gathered by reading the site.",
+   "rests_on": [
+    {
+     "technique": "T1594",
+     "says": "Adversaries may search websites owned by the victim for information that can be used during targeting."
+    }
+   ]
+  },
+  "exposed_files": {
+   "techniques": [
+    "T1595.003"
+   ],
+   "why": "Files that should not be served are found by asking for commonly used names.",
+   "rests_on": [
+    {
+     "technique": "T1595.003",
+     "says": "its goal is the identification of content and infrastructure rather than the discovery of valid credentials."
+    }
+   ]
+  },
+  "source_exposure": {
+   "techniques": [
+    "T1213.003",
+    "T1552.001"
+   ],
+   "why": "Source code or repository data that can be downloaded gives an adversary the code, and whatever secrets it holds.",
+   "rests_on": [
+    {
+     "technique": "T1213.003",
+     "says": "Once adversaries gain access to a victim network or a private code repository, they may collect sensitive information such as proprietary source code or Unsecured Credentials contained within software's source code."
+    },
+    {
+     "technique": "T1552.001",
+     "says": "These can be files created by users to store their own credentials, shared credential stores for a group of individuals, configuration files containing passwords for a system or service, or source code/binary files containing embedded passwords."
+    }
+   ]
+  },
+  "sensitive_data": {
+   "techniques": [],
+   "why": "The class names a state of data (kept or carried where it can be read), not an adversary's act. Which technique reaches it depends on where it is, and the finding of that place is mapped there."
+  },
+  "personal_data": {
+   "techniques": [],
+   "why": "As for sensitive data: the class names what is exposed, not how it is reached."
+  },
+  "caching": {
+   "techniques": [],
+   "why": "A response a cache may keep. No technique of ATT&CK Enterprise describes reading another user's response from a shared cache."
+  },
+  "log_content": {
+   "techniques": [
+    "T1654"
+   ],
+   "why": "Sensitive data written to logs is found by whoever reads the logs.",
+   "rests_on": [
+    {
+     "technique": "T1654",
+     "says": "Adversaries may enumerate system and service logs to find useful data."
+    }
+   ]
+  },
+  "logging": {
+   "techniques": [],
+   "why": "Security events that are not logged are an absence of detection, not a technique. ATT&CK describes what to detect per technique; this product does not map to that part."
+  },
+  "components": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "A component with a known vulnerability is exploited through the application that carries it.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    },
+    {
+     "technique": "T1190",
+     "says": "Exploited applications are often websites/web servers, but can also include databases (like SQL), standard services (like SMB or SSH), network device administration and management protocols (like SNMP and Smart Install), and any other system with Internet-accessible open sockets."
+    }
+   ]
+  },
+  "business_logic": {
+   "techniques": [],
+   "why": "A function used outside its intended sequence or limits. What an adversary gains differs from one application to the next, and no technique of ATT&CK Enterprise describes the act itself."
+  },
+  "ipc": {
+   "techniques": [],
+   "why": "Components of a mobile app that other apps can reach. The file read here is ATT&CK's Enterprise domain; its Mobile domain is not installed."
+  },
+  "exposed_function": {
+   "techniques": [
+    "T1190"
+   ],
+   "why": "A dangerous method or function left open to callers is a software bug or misconfiguration used through the application's own interface.",
+   "rests_on": [
+    {
+     "technique": "T1190",
+     "says": "The weakness in the system can be a software bug, a temporary glitch, or a misconfiguration."
+    }
+   ]
+  },
+  "excess_privilege": {
+   "techniques": [],
+   "why": "More privilege than a function needs widens what any technique reaches; it is not one itself."
+  },
+  "file_permissions": {
+   "techniques": [],
+   "why": "Files or resources created with permissions that are too open. ATT&CK's techniques about file permissions describe an adversary changing them or abusing a service's; neither is what a finding of this class observed."
+  }
+ }
+}

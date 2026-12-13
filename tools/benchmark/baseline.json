@@ -9,6 +9,11 @@
   ],
   "false": 0,
   "false_established": 0,
+  "floors": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_in_reach": 0.7
+  },
   "found": [
    "dvga-batching",
    "dvga-command-injection-import",
@@ -20,11 +25,19 @@
   ],
   "in_reach": 10,
   "in_reach_found": 7,
+  "known": 17,
   "missed": [
    "dvga-field-suggestions",
    "dvga-file-write",
    "dvga-stack-traces"
   ],
+  "rates": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_all": 0.4118,
+   "recall_in_reach": 0.7
+  },
+  "true_reports": 28,
   "unjudged": 0,
   "unlisted": 20
  },
@@ -43,6 +56,11 @@
   ],
   "false": 3,
   "false_established": 0,
+  "floors": {
+   "precision": 0.95,
+   "precision_established": 1.0,
+   "recall_in_reach": 0.9
+  },
   "found": [
    "dvwa-authorisation-bypass",
    "dvwa-command-injection",
@@ -59,9 +77,17 @@
   ],
   "in_reach": 13,
   "in_reach_found": 12,
+  "known": 20,
   "missed": [
    "dvwa-brute-force"
   ],
+  "rates": {
+   "precision": 0.9684,
+   "precision_established": 1.0,
+   "recall_all": 0.6,
+   "recall_in_reach": 0.9231
+  },
+  "true_reports": 92,
   "unjudged": 0,
   "unlisted": 78
  },
@@ -71,14 +97,27 @@
   ],
   "false": 3,
   "false_established": 0,
+  "floors": {
+   "precision": 0.95,
+   "precision_established": 1.0,
+   "recall_in_reach": 0.5
+  },
   "found": [
    "dvwa-default-password"
   ],
   "in_reach": 2,
   "in_reach_found": 1,
+  "known": 2,
   "missed": [
    "dvwa-open-redirect"
   ],
+  "rates": {
+   "precision": 0.9545,
+   "precision_established": 1.0,
+   "recall_all": 0.5,
+   "recall_in_reach": 0.5
+  },
+  "true_reports": 63,
   "unjudged": 0,
   "unlisted": 62
  },
@@ -86,10 +125,22 @@
   "established": [],
   "false": 2,
   "false_established": 0,
+  "floors": {
+   "precision": 0.9,
+   "precision_established": 1.0
+  },
   "found": [],
   "in_reach": 0,
   "in_reach_found": 0,
+  "known": 0,
   "missed": [],
+  "rates": {
+   "precision": 0.9048,
+   "precision_established": 1.0,
+   "recall_all": null,
+   "recall_in_reach": null
+  },
+  "true_reports": 19,
   "unjudged": 0,
   "unlisted": 19
  },
@@ -108,6 +159,11 @@
   ],
   "false": 2,
   "false_established": 0,
+  "floors": {
+   "precision": 0.95,
+   "precision_established": 1.0,
+   "recall_in_reach": 0.7
+  },
   "found": [
    "js-basket-of-another-user",
    "js-credentials-in-script",
@@ -128,6 +184,7 @@
   ],
   "in_reach": 21,
   "in_reach_found": 15,
+  "known": 82,
   "missed": [
    "js-access-log",
    "js-negative-quantity",
@@ -136,6 +193,13 @@
    "js-upload-not-restricted",
    "js-vulnerable-library"
   ],
+  "rates": {
+   "precision": 0.9847,
+   "precision_established": 1.0,
+   "recall_all": 0.1951,
+   "recall_in_reach": 0.7143
+  },
+  "true_reports": 129,
   "unjudged": 0,
   "unlisted": 112
  },
@@ -150,6 +214,11 @@
   ],
   "false": 0,
   "false_established": 0,
+  "floors": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_in_reach": 1.0
+  },
   "found": [
    "vampi-book-of-another-user",
    "vampi-debug-endpoint",
@@ -162,7 +231,15 @@
   ],
   "in_reach": 8,
   "in_reach_found": 8,
+  "known": 9,
   "missed": [],
+  "rates": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_all": 0.8889,
+   "recall_in_reach": 1.0
+  },
+  "true_reports": 28,
   "unjudged": 0,
   "unlisted": 19
  },
@@ -172,6 +249,11 @@
   ],
   "false": 0,
   "false_established": 0,
+  "floors": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_in_reach": 1.0
+  },
   "found": [
    "vampi-debug-endpoint",
    "vampi-no-rate-limit",
@@ -179,7 +261,15 @@
   ],
   "in_reach": 3,
   "in_reach_found": 3,
+  "known": 3,
   "missed": [],
+  "rates": {
+   "precision": 1.0,
+   "precision_established": 1.0,
+   "recall_all": 1.0,
+   "recall_in_reach": 1.0
+  },
+  "true_reports": 22,
   "unjudged": 0,
   "unlisted": 19
  }

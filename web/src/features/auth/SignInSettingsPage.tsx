@@ -149,12 +149,16 @@ function SecondFactorRule({ s }: { s: SignInSettings }) {
     <Panel>
       <PanelHeader
         title="Second factor"
-        info="A code from an authenticator app after the password, for accounts that have a password; each person sets it up under Second factor in their account menu. RS_REQUIRE_SECOND_FACTOR=true holds such an account to setting it up before anything else. Wrong passwords and wrong codes count towards the same lock."
+        info="A code from an authenticator app after the password, for accounts that have a password; each person sets it up under Second factor in their account menu. RS_SECOND_FACTOR_ROLES names the roles whose accounts set it up before anything else (a new installation names Admin, Lead and Tester); RS_REQUIRE_SECOND_FACTOR=true holds every such account to it. Wrong passwords and wrong codes count towards the same lock."
       />
       <PanelBody className="py-1">
         <dl>
           <Row name="Required">
-            {s.require_second_factor ? "Yes, for every account with a password" : "No, each person chooses"}
+            {s.require_second_factor
+              ? "Yes, for every account with a password"
+              : s.second_factor_roles?.length
+                ? `Yes, for ${s.second_factor_roles.map((r) => ROLE_LABEL[r] ?? r).join(", ")} accounts with a password`
+                : "No, each person chooses"}
           </Row>
           <Row name="Accounts with one">
             {s.local_accounts_with_second_factor} of {s.local_accounts} with a password

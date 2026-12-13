@@ -13,12 +13,45 @@ const ROLE: Record<FindingExchange["role"], string> = {
   retest: "Retest",
 };
 
-type Part = "request" | "answer" | "curl";
+type Part = "request" | "answer" | "curl" | "record";
 const PARTS: [Part, string][] = [
   ["request", "Request"],
   ["answer", "Answer"],
   ["curl", "curl"],
+  ["record", "Record"],
 ];
+
+/** A time as the record has it, in UTC to the second. */
+function utc(iso: string | null | undefined): string {
+  if (!iso) return "not recorded";
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : at.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+}
+
+/** What the record says of itself: when it was sent and stored, its digest,
+ *  and whether what is stored still matches it. */
+function recordText(ex: FindingExchange): string {
+  const lines = [`Sent: ${utc(ex.sent_at)}`, `Stored: ${utc(ex.created_at)}`];
+  if (ex.superseded_at) lines.push(`Superseded: ${utc(ex.superseded_at)}`);
+  if (ex.digest) {
+    lines.push(`Digest (${ex.digest_alg}): ${ex.digest}`);
+    lines.push(
+      ex.digest_origin === "migration"
+        ? "Digest taken: at an upgrade, after the record was stored"
+        : "Digest taken: when the record was stored",
+    );
+    lines.push(
+      ex.intact === false
+        ? "Stored record: DOES NOT MATCH the digest"
+        : ex.intact
+          ? "Stored record: matches the digest"
+          : "Stored record: not checked",
+    );
+  } else {
+    lines.push("Digest: none");
+  }
+  return lines.join("\n");
+}
 
 function requestText(ex: FindingExchange): string {
   const head = [`${ex.method} ${ex.url}`, ...ex.request_headers.map(([name, value]) => `${name}: ${value}`)];
@@ -38,7 +71,14 @@ function answerText(ex: FindingExchange): string {
 function Exchange({ exchange: ex }: { exchange: FindingExchange }) {
   const [part, setPart] = useState<Part>("request");
   const [copied, setCopied] = useState(false);
-  const text = part === "request" ? requestText(ex) : part === "answer" ? answerText(ex) : ex.curl;
+  const text =
+    part === "request"
+      ? requestText(ex)
+      : part === "answer"
+        ? answerText(ex)
+        : part === "curl"
+          ? ex.curl
+          : recordText(ex);
 
   const copy = async () => {
     await navigator.clipboard.writeText(text);
@@ -53,6 +93,7 @@ function Exchange({ exchange: ex }: { exchange: FindingExchange }) {
           {ROLE[ex.role]}
           {ex.who && <span className="text-fg-muted"> · sent as {ex.who}</span>}
           {ex.note && <span className="text-fg-muted"> · {ex.note}</span>}
+          {ex.intact === false && <span className="font-medium text-danger"> · Changed after it was stored</span>}
         </span>
         <span className="font-mono text-xs text-fg-muted tabular-nums">
           {ex.method} → {ex.status} · {ex.elapsed_ms} ms
@@ -94,8 +135,10 @@ function Exchange({ exchange: ex }: { exchange: FindingExchange }) {
 export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
   const proof = useFindingProof(f.id);
   const kept = proof.data?.exchanges ?? [];
+  const earlier = proof.data?.earlier ?? [];
+  const changed = proof.data?.changed ?? 0;
   const shot = proof.data?.screenshot ?? null;
-  if (proof.isLoading || proof.isError || (kept.length === 0 && !shot)) return null;
+  if (proof.isLoading || proof.isError || (kept.length === 0 && earlier.length === 0 && !shot)) return null;
 
   return (
     <section aria-label="Proof" className="space-y-2 border-t border-border p-3.5">
@@ -104,7 +147,8 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
           <span className="text-sm font-medium text-fg">Requests kept</span>
           <InfoTip label="About Requests kept">
             What the scan sent and what it was answered. Sessions and secrets are masked: to send a request again,
-            put your own session in the masked place.
+            put your own session in the masked place. Each record has a digest taken when it was stored and is
+            checked against it every time it is read; Record shows the digest and when the request was sent.
           </InfoTip>
         </div>
         {kept.length > 0 && (
@@ -115,12 +159,34 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
           </Button>
         )}
       </div>
+      {changed > 0 && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-danger">
+          {changed} {changed === 1 ? "record no longer matches its digest" : "records no longer match their digest"}
+          <InfoTip label="About a record that does not match">
+            What is stored is not what was stored when the digest was taken: the record was changed in the database
+            afterwards. This is written to the audit log. Do not rely on the record; run the check again.
+          </InfoTip>
+        </p>
+      )}
       {kept.length > 0 && (
         <ul aria-label="Requests kept" className="space-y-2">
           {kept.map((ex) => (
             <Exchange key={ex.id} exchange={ex} />
           ))}
         </ul>
+      )}
+      {earlier.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-xs text-fg-muted">
+            Earlier proof ({earlier.length})
+            <span className="sr-only"> — kept from scans and retests before the latest</span>
+          </summary>
+          <ul aria-label="Earlier proof" className="mt-2 space-y-2">
+            {earlier.map((ex) => (
+              <Exchange key={ex.id} exchange={ex} />
+            ))}
+          </ul>
+        </details>
       )}
       {shot && (
         <figure>
@@ -131,6 +197,9 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
           />
           <figcaption className="mt-1 text-xs text-fg-subtle">
             Password fields and the scan's own session were blanked before the picture was taken.
+            {shot.intact === false && (
+              <span className="font-medium text-danger"> The picture was changed after it was stored.</span>
+            )}
           </figcaption>
         </figure>
       )}

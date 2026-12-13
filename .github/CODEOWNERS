@@ -1,0 +1,52 @@
+# Who must read a change before it reaches main, by path. GitHub asks them
+# for a review when a pull request touches the path and, once main is
+# protected with "Require review from Code Owners", does not merge without
+# one of them (docs/security/secure-development.md, section 1 and SD-2).
+#
+# OWNER TO FILL: the GitHub handles or teams. Every rule below is written as
+# a comment until then, because a rule that names an account that does not
+# exist is an error GitHub shows on every pull request, and a made-up name
+# could one day be somebody's. To switch a rule on, take the "# " away and
+# put the handle in place of the word in angle brackets. The last matching
+# rule wins, so the general rule stays first.
+#
+# Everything, unless a rule below says otherwise:
+# *                                   <maintainers>
+#
+# What runs with the repository's token, and what a release is:
+# /.github/                           <security-owner>
+# /tools/gate.sh                      <security-owner>
+# /tools/static_checks.py             <security-owner>
+# /tools/static-suppressions.txt      <security-owner>
+# /tools/secret_scan.py               <security-owner>
+# /tools/secret-scan-allow.txt        <security-owner>
+# /tools/sbom.py                      <release-manager>
+# /deploy/                            <release-manager>
+# /deploy/image-scan-exceptions.yaml  <security-owner>
+# /api/vendor-keys/                   <release-manager>
+#
+# What decides whether a packet may be sent, and to whom:
+# /api/app/gate.py                    <security-owner>
+# /api/app/scanning/egress_proxy.py   <security-owner>
+# /api/app/scanning/transport.py      <security-owner>
+# /api/app/scanning/approval.py       <security-owner>
+# /api/app/scanning/killswitch.py     <security-owner>
+#
+# Sign-in, roles, keys, what is trusted:
+# /api/app/security.py                <security-owner>
+# /api/app/rbac.py                    <security-owner>
+# /api/app/scoping.py                 <security-owner>
+# /api/app/keys.py                    <security-owner>
+# /api/app/crypto.py                  <security-owner>
+# /api/app/offline/                   <security-owner> <release-manager>
+#
+# The schema: a migration is asked about before it is written.
+# /api/alembic/                       <maintainers> <security-owner>
+#
+# What is promised in writing:
+# /SECURITY.md                        <security-owner>
+# /docs/security/                     <security-owner>
+# /docs/adr/                          <maintainers>
+# /docs/standards-gap-matrix.md       <maintainers>
+# /LICENSE                            <owner>
+# /THIRD-PARTY-NOTICES.md             <owner>

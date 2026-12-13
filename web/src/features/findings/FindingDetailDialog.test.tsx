@@ -64,6 +64,10 @@ function serve(initial: Finding, forms: FormData[] = []) {
       current = { ...current, status: "retest" };
       return current;
     }
+    if (path === "/findings/f1/sign-off" && method === "POST") {
+      current = { ...current, awaiting: "", signed_off_at: "2026-12-11T10:00:00Z", signed_off_by_name: "Lead" };
+      return current;
+    }
     if (path === "/findings/f1/retest-options") {
       const claimed = current.status === "fix_claimed" || current.status === "retest";
       return { kind: "person", reason: "", pending_scan_id: null, can_close: claimed, can_reopen: claimed };
@@ -178,6 +182,28 @@ describe("FindingDetailDialog lifecycle", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Close as fixed" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
     await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
+  });
+
+  it("signs off a finding that was taken further before anybody vouched for it", async () => {
+    const calls = serve(finding({ status: "risk_accepted", awaiting: "sign_off", allowed_transitions: ["open"] }));
+    open(TRIAGE);
+    expect(await moreActions()).toContain("Sign off");
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Sign off" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/sign-off"));
+    // Signed: no longer offered.
+    await vi.waitFor(async () => expect(await moreActions()).not.toContain("Sign off"));
+  });
+
+  it("does not offer a sign-off beside Confirm, or to someone who cannot triage", async () => {
+    serve(finding({ status: "open", awaiting: "sign_off", allowed_transitions: ["confirmed", "false_positive"] }));
+    const first = open(TRIAGE);
+    expect(await moreActions()).not.toContain("Sign off");
+    first.unmount();
+    vi.unstubAllGlobals();
+    serve(finding({ status: "risk_accepted", awaiting: "sign_off", allowed_transitions: [] }));
+    open(TESTER);
+    expect(await moreActions()).not.toContain("Sign off");
   });
 
   it("goes by who the server says retests a finding: a person, or the engine", async () => {

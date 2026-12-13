@@ -20,7 +20,7 @@ requests can be shown together.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -89,6 +89,8 @@ class RunStages:
     ) -> None:
         self._clock = clock
         self._now = now
+        self._sent_by: Mapping[str, Mapping[str, int]] | None = None
+        self._impact_of: Callable[[str], str] | None = None
         self._stages: list[Stage] = []
         for key, kind in planned:
             if self._find(key) is None:
@@ -156,8 +158,29 @@ class RunStages:
                 return i
         return sum(1 for s in self._stages if s.state in ENDED)
 
+    def account(
+        self, sent_by: Mapping[str, Mapping[str, int]], impact_of: Callable[[str], str]
+    ) -> None:
+        """Have each stage say its impact class in this plan, and what was
+        sent under each class while it ran (app/scanning/impact.py):
+        ``sent_by`` is the run's client's own count, read each time the
+        stages are listed; ``impact_of`` gives a stage's class by its key
+        ("" for a stage that sends nothing)."""
+        self._sent_by = sent_by
+        self._impact_of = impact_of
+
     def as_list(self) -> list[dict]:
-        return [s.as_dict() for s in self._stages]
+        out = []
+        for s in self._stages:
+            entry = s.as_dict()
+            if self._impact_of is not None and (declared := self._impact_of(s.key)):
+                entry["impact"] = declared
+            # (Copied: what is handed out is read from another thread.)
+            sent = dict((self._sent_by or {}).get(s.key) or {})
+            if sent:
+                entry["sent"] = sent
+            out.append(entry)
+        return out
 
 
 def check_state(*, failed: bool, detail: str) -> str:

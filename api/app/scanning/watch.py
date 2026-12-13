@@ -42,7 +42,7 @@ from app.config import get_settings
 from app.enums import ScanIntensity, ScanProfile, TargetType
 from app.gate import MOBILE_APP_REASON
 from app.models import ScanSchedule, Target, User
-from app.scanning import netscan, schedules
+from app.scanning import netscan, profiles, schedules
 from app.scanning import settings as scan_settings
 
 DEFAULT = "default"
@@ -129,7 +129,11 @@ def step_body(step: Step, timezone: str) -> dict[str, Any]:
     through the same model (``ScanScheduleIn``), so a recipe cannot hold what
     the API would refuse."""
     options = dict(step.options)
-    if step.crawls and step.profile == ScanProfile.FULL and get_settings().scan_full_crawls:
+    if (
+        step.crawls
+        and profiles.get(step.profile).crawls == "default"
+        and get_settings().scan_full_crawls
+    ):
         options["crawl"] = True
     return {
         "name": step.name,

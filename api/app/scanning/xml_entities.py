@@ -196,6 +196,7 @@ def entity_file(run: Run, place: Place) -> Outcome:
                 ),
                 remediation=REMEDIATION,
                 proof=list(shown.proof),
+                check="injection_probes.xml_external_entity_file",
             )
         )
         break
@@ -254,8 +255,15 @@ _NOT_THE_TARGETS = (
 
 
 def _fetched(
-    planted: Planted, hits: list[Hit], target_ips: set[str], what: str, proof: list
+    planted: Planted,
+    hits: list[Hit],
+    target_ips: set[str],
+    what: str,
+    proof: list,
+    check: str = "injection_probes.xml_external_entity_fetched",
 ) -> RawFinding:
+    """``check``: the registered check it is filed as: the probe of an XML
+    body's, or an uploaded file's (app/scanning/check_registry.yaml)."""
     first = hits[0]
     waited = max(0.0, (first.received_at - planted.at).total_seconds())
     from_target = first.remote_addr in target_ips
@@ -289,6 +297,7 @@ def _fetched(
         ),
         remediation=REMEDIATION,
         proof=proof,
+        check=check,
     )
 
 
@@ -365,7 +374,9 @@ def uploaded_finding(
     planted: Planted, hits: list[Hit], target_ips: set[str], kind: str
 ) -> RawFinding:
     what = "Uploaded SVG file" if kind == SVG else "Uploaded XML file"
-    finding = _fetched(planted, hits, target_ips, what, [])
+    finding = _fetched(
+        planted, hits, target_ips, what, [], check="file_upload_abuse.xml_external_entity"
+    )
     finding.description = (
         f"The upload form at {planted.endpoint} took "
         + ("an SVG image" if kind == SVG else "an XML document")

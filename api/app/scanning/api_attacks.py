@@ -129,8 +129,10 @@ OBJECT_REMOVE_REQUESTS = 6
 # lists and its object read, then for each property the write, the object
 # read, the write that puts it back and the object read once more.
 # Accounts one run registers to see whether a registration takes a property
-# it does not offer (app/scanning/api_registration.py): they stay.
-MAX_REGISTRATIONS = 3
+# it does not offer, and a password shorter than eight characters
+# (app/scanning/api_registration.py): they stay.
+MAX_REGISTRATIONS = 4
+REGISTRATION_PROPERTIES = MAX_REGISTRATIONS - 2
 REGISTRATION_REQUESTS = MAX_REGISTRATIONS * 6
 MAX_PROPERTY_FUNCTIONS = 6
 MAX_PROPERTIES_PER_FUNCTION = 3
@@ -238,8 +240,9 @@ EFFECTS: dict[DestructiveClass, str] = {
         "to a text), read back, and sent back what they held: FOR A MOMENT THAT ACCOUNT HOLDS "
         "WHAT IT WAS GIVEN, and the run says so if it could not be taken back. Where a "
         "function registers an account and the scan signs in with a form: an account is "
-        "registered as specified and up to "
-        f"{MAX_REGISTRATIONS - 1} more with a property the registration does not offer "
+        "registered as specified, one more with a made-up password of seven characters "
+        "(made only where the registration takes it), and up to "
+        f"{REGISTRATION_PROPERTIES} more with a property the registration does not offer "
         f"(admin, role) — UP TO {MAX_REGISTRATIONS} ACCOUNTS ARE MADE AND STAY ON THE "
         "TARGET, ONE OF THEM AN ADMINISTRATOR IF THE PROPERTY IS TAKEN; the run cannot "
         "remove them, and names each. Where the target has accounts of different rank: a "
@@ -791,10 +794,12 @@ def check_brute_force(
             endpoint=fn.path,
             param="username",
             evidence=(
-                f"POST {fn.path} with the user name {user!r} and the password {password!r} "
+                f"POST {fn.path} with the user name {user!r} and "
+                f"{attacks.default_entry(user, password)} "
                 f"-> HTTP {resp.status} and a session; a wrong password before and after it "
                 f"-> HTTP {refused.status} and none"
             ),
+            check="brute_force.default_credentials",
         )
         return
     if not understood:
@@ -828,6 +833,7 @@ def check_brute_force(
                 f"{tried + 2} POSTs to {fn.path} with wrong passwords (the default list, none "
                 f"accepted) -> each answered HTTP {refused.status}"
             ),
+            check="brute_force.no_attempt_limit",
         )
 
 
@@ -1136,6 +1142,7 @@ def _written_by_nobody(
             "resource's write methods by itself has to be told which of them are open."
         ),
         proof=proof,
+        check="api_access_control.write_without_session",
     )
 
 
@@ -1182,6 +1189,7 @@ def _open_function(
         endpoint=fn.path,
         param="",
         evidence=seen + (f"\nfields of the answer: {_names(fields)}" if fields else ""),
+        check="api_access_control.function_without_authentication",
     )
 
 
@@ -1258,6 +1266,7 @@ def _neighbours(
             f"fields of each: {_names(fields)}"
             + (f"\nfields that differ and say whose it is: {', '.join(owners)}" if owners else "")
         ),
+        check="api_access_control.objects_by_number",
     )
 
 
@@ -1340,6 +1349,7 @@ def _forged_token(
                 f"GET {fn.path} with the scan's token -> HTTP {mine.status}; with no token -> "
                 f"refused; with the token and {what} -> HTTP {resp.status} and the same answer"
             ),
+            check="api_access_control.token_forged",
         )
     return None
 
@@ -1727,6 +1737,7 @@ def _accepted_finding(
         param=f.name,
         evidence="\n".join(evidence)[:4000],
         remediation=_CHECK_THE_BODY,
+        check="api_input_validation.forbidden_value_accepted",
     )
 
 
@@ -1763,6 +1774,7 @@ def _failed_finding(
                     "Pass every value to the database as a bound parameter of a prepared "
                     "statement; never build the text of a query from input. " + _CHECK_THE_BODY
                 ),
+                check="api_input_validation.sql_error",
             )
     return RawFinding(
         title=f"Parameter '{f.name}' triggers a server error",
@@ -1780,6 +1792,7 @@ def _failed_finding(
         param=f.name,
         evidence="\n".join(lines)[:4000],
         remediation=_CHECK_THE_BODY,
+        check="api_input_validation.server_error",
     )
 
 

@@ -1,0 +1,60 @@
+name: Audit
+
+# The components RiftScope is built from, asked of the vulnerability databases
+# every day, whether or not anything was pushed: an advisory is published on
+# its own day, not on the day of a commit. The two jobs run the commands of
+# the CI workflow's jobs of the same names (api/tests/test_static_checks.py
+# holds them together):
+#
+#   audit    the locked Python packages the image installs, and what the web
+#            app ships to the browser
+#   images   both images built from main and scanned (deploy/image-scan.sh):
+#            the operating system's packages and the engines inside
+#
+# A failed run is a finding to triage within the times SECURITY.md gives.
+# GitHub tells whoever last changed this schedule, and everyone who watches
+# the repository's Actions; a failure here stops no merge by itself.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependencies with known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+      - name: API (the locked packages the image installs)
+        working-directory: api
+        run: |
+          uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 22
+      - name: Web (what is shipped to the browser)
+        working-directory: web
+        run: pnpm audit --prod
+
+  images:
+    name: Images with a known high or critical vulnerability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Build the two images an installation runs
+        run: |
+          docker build -f deploy/Dockerfile.api -t riftscope/api:offline .
+          docker build -f deploy/Dockerfile.web -t riftscope/web:offline .
+      - name: Scan them
+        run: |
+          # Fails on one rated high or critical for which a fixed version
+          # exists and deploy/image-scan-exceptions.yaml does not list.
+          deploy/image-scan.sh riftscope/api:offline riftscope/web:offline

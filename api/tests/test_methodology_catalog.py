@@ -36,7 +36,7 @@ def test_the_97_and_10_identifiers_and_their_order_are_unchanged() -> None:
     wstg = [f"WSTG-{area}-{n:02d}" for area, count in _AREAS for n in range(1, count + 1)]
     api = [f"API{n}:2023" for n in range(1, 11)]
     assert len(wstg) == 97
-    assert [i.id for i in m.CATALOG] == wstg + api
+    assert [i.id for i in m.catalog()] == wstg + api
 
 
 # ── The cases of the audit's tables ──────────────────────────────────────────
@@ -131,10 +131,17 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "attack:brute_force:partly",
         "attack:api_access_control/forged_token:partly:347",
         "check:session_management:partly:347,321,613",
+        "check:session_management:partly:636",
     ),
     # The cases a class stood for whatever part of it ran (fault 1).
     "WSTG-IDNT-04": (
         "attack:brute_force/wrong_passwords:partly:204,208",
+        "attack:brute_force/reset_form:partly:204",
+    ),
+    # The guide's "Determine whether the application's error messages permit
+    # account enumeration": the same two tests, for what their answers show.
+    "WSTG-IDNT-05": (
+        "attack:brute_force/wrong_passwords:partly:204",
         "attack:brute_force/reset_form:partly:204",
     ),
     "WSTG-ATHN-03": (
@@ -147,6 +154,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "check:access_matrix:partly:306",
         "check:session_management:partly:304",
         "attack:brute_force/code_step:partly:304",
+        "check:session_management:partly:636",
     ),
     "WSTG-BUSL-07": (
         "attack:brute_force/lockout:partly:307",
@@ -198,12 +206,12 @@ EXPECTED: dict[str, tuple[str, ...]] = {
 
 @pytest.mark.parametrize("case", sorted(EXPECTED))
 def test_a_case_of_the_audit_names_what_the_engine_does(case: str) -> None:
-    assert tuple(_sig(s) for s in m.BY_ID[case].sources) == EXPECTED[case]
+    assert tuple(_sig(s) for s in m.by_id()[case].sources) == EXPECTED[case]
 
 
 def test_the_cases_whose_sources_are_longer_lists() -> None:
     def of(case: str) -> set[str]:
-        return {_sig(s) for s in m.BY_ID[case].sources}
+        return {_sig(s) for s in m.by_id()[case].sources}
 
     # Integrity checks: what a visitor is not meant to change, three ways.
     assert {
@@ -219,7 +227,7 @@ def test_the_cases_whose_sources_are_longer_lists() -> None:
         "model:sql:partly:89",
         "model:query_operator:partly:943",
     } <= of("WSTG-INPV-05")
-    assert "CWE-943" in m.BY_ID["WSTG-INPV-05"].cwes
+    assert "CWE-943" in m.by_id()["WSTG-INPV-05"].cwes
     # Error handling rests on one request and on what other tests provoke.
     assert "check:verbose_errors:partly" in of("WSTG-ERRH-01")
     assert of("WSTG-ERRH-02") == {
@@ -229,21 +237,18 @@ def test_the_cases_whose_sources_are_longer_lists() -> None:
 
 
 def test_four_cases_are_covered_in_full_and_no_other() -> None:
-    full = [i.id for i in m.CATALOG if any(s.depth == m.FULL for s in i.sources)]
+    full = [i.id for i in m.catalog() if any(s.depth == m.FULL for s in i.sources)]
     assert full == ["WSTG-INFO-03", "WSTG-CONF-07", "WSTG-ATHN-06", "WSTG-CLNT-07"]
 
 
 def test_the_cases_nothing_tests_are_a_persons() -> None:
-    nobody = {i.id for i in m.CATALOG if not i.sources}
+    nobody = {i.id for i in m.catalog() if not i.sources}
     assert nobody == {
         f"WSTG-{c}"
         for c in [
             "INFO-01",
             "INFO-10",
             "CONF-09",
-            "IDNT-02",
-            "IDNT-05",
-            "ATHN-07",
             "ATHN-08",
             "ATHN-10",
             "SESS-08",
@@ -252,11 +257,35 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INPV-16",
             "CLNT-05",
             "CLNT-08",
-            "CLNT-10",
-            "CLNT-11",
             "CLNT-13",
         ]
     } | {"API10:2023"}
+
+
+def test_the_cases_the_web_and_api_work_leaves_to_a_person_say_why() -> None:
+    """Version 2 of the table writes down why no check was written for the
+    cases the web and API work (P1-6) leaves to a person, and the person's
+    text says it to the reader."""
+    cases = m.crosswalk().document["cases"]
+    for case in (
+        "WSTG-INFO-01",
+        "WSTG-INFO-10",
+        "WSTG-ATHN-08",
+        "WSTG-ATHN-10",
+        "WSTG-CLNT-05",
+        "WSTG-CLNT-08",
+        "WSTG-CLNT-13",
+    ):
+        assert not m.by_id()[case].sources and cases[case]["note"].strip(), case
+        # …and the reader is told what a scan does or does not do there.
+        assert "scan" in words.LEFT[case]["en"].lower(), case
+        assert "pemindaian" in words.LEFT[case]["id"].lower(), case
+    # The parts of a case a check does not reach say so where the case is tested in part.
+    assert "is a person's" in cases["API3:2023"]["note"]
+    assert "load on the target" in cases["API4:2023"]["note"]
+    # What a scan cannot see of the supply chain is said on a case of A03:2025.
+    assert "WSTG-INFO-08" in m.cases_of_top10("2025")["A03:2025"]
+    assert "how the application is built" in words.LEFT["WSTG-INFO-08"]["en"]
 
 
 # ── Fault 1: a class that ran while the part that asks the case did not ──────
@@ -306,6 +335,9 @@ def test_a_class_does_not_stand_for_a_part_of_it_that_never_ran(db, make_target)
         "brute_force (reset_form)": m.NOT_RUN,
     }
     assert rows["WSTG-IDNT-04"]["status"] == m.PARTLY_TESTED
+    # The same two tests stand for what the user-name policy's error messages show.
+    assert states("WSTG-IDNT-05") == states("WSTG-IDNT-04")
+    assert rows["WSTG-IDNT-05"]["status"] == m.PARTLY_TESTED
     # No code step: nothing of this run asked whether a code can be skipped.
     assert rows["WSTG-ATHN-04"]["status"] == m.PARTLY_TESTED  # the function without a session
     assert states("WSTG-ATHN-04")["brute_force (code_step)"] == m.NOT_RUN
@@ -360,7 +392,7 @@ def test_an_entry_that_names_no_parts_is_read_as_it_always_was(db, make_target) 
         **_both_keys(D.API_ACCESS_CONTROL),
     )
     entry = {"subtests": {"unauthenticated": "ran"}}
-    token = next(s for s in m.BY_ID["WSTG-SESS-01"].sources if s.subtest == "forged_token")
+    token = next(s for s in m.by_id()["WSTG-SESS-01"].sources if s.subtest == "forged_token")
     assert m.subtest_ran(token, entry) == (False, "the run does not say that it ran")
     assert m.subtest_ran(token, {"subtests": {"forged_token": "not_run: no token"}}) == (
         False,
@@ -601,9 +633,9 @@ def test_the_weaknesses_the_engine_files_have_a_case(db, make_target) -> None:
     scan = _scan(db, target, {"injection_probes": _ok()})
     _finding(db, target, scan, cwe="CWE-943", test_class="injection_probes")
     assert _rows(db, target)["WSTG-INPV-05"]["status"] == m.FINDING
-    assert "CWE-915" in m.BY_ID["WSTG-ATHZ-03"].cwes
+    assert "CWE-915" in m.by_id()["WSTG-ATHZ-03"].cwes
     # Request smuggling is a person's or an engine's finding: no source claims it.
-    item = m.BY_ID["WSTG-INPV-15"]
+    item = m.by_id()["WSTG-INPV-15"]
     assert "CWE-444" in item.cwes and all("CWE-444" not in s.cwes for s in item.sources)
 
 
@@ -730,13 +762,15 @@ _WRITTEN_IN = {
     "follows as an address": "reflection.py",
     "strict-transport-security": "header_rules.py",
     "x-frame-options": "header_rules.py",
+    "older-version": "api_versions.py",
+    "Registration takes a property": "api_registration.py",
 }
 
 
 def test_the_words_a_source_is_narrowed_by_are_the_engines_own() -> None:
     """A finding is told apart by words the engine writes into it: a check
     that is reworded has to be reworded here too."""
-    used = {mark for item in m.CATALOG for s in item.sources for mark in s.marks}
+    used = {mark for item in m.catalog() for s in item.sources for mark in s.marks}
     assert used == set(_WRITTEN_IN)
     for mark, module in _WRITTEN_IN.items():
         assert mark in (_SCANNING / module).read_text(encoding="utf-8"), (mark, module)
@@ -765,7 +799,7 @@ def test_what_is_left_to_a_person_does_not_contradict_the_engine() -> None:
     assert "sets a password for one account as the other" in words.LEFT["WSTG-ATHN-09"]["en"]
     assert "menetapkan kata sandi" in words.LEFT["WSTG-ATHN-09"]["id"]
     # A case that was "in full" and carried a text is covered in part now.
-    assert all(s.depth == m.PARTLY for s in m.BY_ID["WSTG-SESS-03"].sources)
+    assert all(s.depth == m.PARTLY for s in m.by_id()["WSTG-SESS-03"].sources)
     assert "hands out a token" in words.LEFT["WSTG-SESS-03"]["en"]
     # Every case that names ZAP's attack alone says so to the person.
     for case in _ZAP_ONLY:

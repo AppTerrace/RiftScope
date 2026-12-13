@@ -30,7 +30,9 @@ export function FindingMarkers({
               tone={m.key === "gone" ? "accent" : m.key === "exploited" ? "danger" : "outline"}
               // Nobody has decided about it: a dashed edge, not a colour.
               // Nor has anything seen one the feed filed.
-              className={m.key === "lead" || m.key === "feed" ? "border-dashed !border-fg-subtle" : undefined}
+              className={
+                ["lead", "feed", "unsigned", "bare"].includes(m.key) ? "border-dashed !border-fg-subtle" : undefined
+              }
             >
               {m.label}
             </Badge>

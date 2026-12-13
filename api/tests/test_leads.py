@@ -20,6 +20,7 @@ from app.reporting import docx_report, machine, tracker
 from app.reporting import html as html_r
 from app.reporting.dataset import build_dataset
 from app.reporting.i18n import closure_summary
+from tests import export_check
 
 
 def _finding(db, target, title: str, confidence=Confidence.MEDIUM, **over) -> Finding:
@@ -29,6 +30,7 @@ def _finding(db, target, title: str, confidence=Confidence.MEDIUM, **over) -> Fi
         "fingerprint": "fp-" + uuid.uuid4().hex[:12],
         "title": title,
         "description": "What the check saw.",
+        "evidence": "What the check kept of it.",
         "severity": Severity.HIGH,
         "confidence": confidence,
         "engine": ScanEngine.ZAP,
@@ -50,9 +52,13 @@ def test_what_makes_a_lead() -> None:
     # Reported without certainty, and looked at by nobody.
     assert lead(FindingStatus.OPEN, Confidence.MEDIUM)
     assert lead(FindingStatus.OPEN, Confidence.LOW)
-    # The engine was sure; or a person wrote it down; or a person decided.
+    # The engine was sure; or a person vouched for it (app/signoff.py); or a
+    # person decided.
     assert not lead(FindingStatus.OPEN, Confidence.HIGH)
-    assert not lead(FindingStatus.OPEN, Confidence.LOW, manual=True)
+    assert not lead(FindingStatus.OPEN, Confidence.LOW, manual=True, signed_off=True)
+    # What did not come from an engine, and nobody vouched for: an imported
+    # finding, or one written with nothing behind it.
+    assert lead(FindingStatus.OPEN, Confidence.HIGH, manual=True)
     for status in FindingStatus:
         if status != FindingStatus.OPEN:
             assert not lead(status, Confidence.LOW), status
@@ -66,7 +72,15 @@ def _five(db, target) -> dict[str, Finding]:
         "confirmed": _finding(
             db, target, "Looked at and confirmed", status=FindingStatus.CONFIRMED
         ),
-        "by hand": _finding(db, target, "Written down by a tester", is_manual=True),
+        # A person wrote it with its evidence, which is their sign-off.
+        "by hand": _finding(
+            db,
+            target,
+            "Written down by a tester",
+            is_manual=True,
+            signed_off_at=datetime.now(UTC),
+            signed_off_origin="person",
+        ),
     }
 
 
@@ -124,7 +138,7 @@ def test_a_report_carries_what_is_established_and_lists_the_leads_apart(
     assert {row[1] for row in rows[1:]} == in_body
     # The JSON export carries them under their own name; SARIF as results to
     # be reviewed, which fail no build.
-    exported = json.loads(machine.json_bytes(data))
+    exported = json.loads(machine.json_bytes(export_check.whole(data)))
     assert len(exported["findings"]) == 3 and len(exported["leads"]) == 2
     results = json.loads(machine.sarif_bytes(data))["runs"][0]["results"]
     assert [(r.get("kind"), r["level"]) for r in results] == [

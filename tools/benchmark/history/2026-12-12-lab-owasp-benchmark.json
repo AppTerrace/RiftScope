@@ -1,0 +1,210 @@
+{
+ "design": false,
+ "engines": [
+  "RiftScope's own checks",
+  "ZAP"
+ ],
+ "model_requests": false,
+ "model_tokens": {},
+ "not_run": [],
+ "targets": [
+  {
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-324",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "certificate-expired",
+     "severity": "medium",
+     "test_class": "tls_certificate",
+     "title": "TLS certificate has expired"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-297",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "hostname-mismatch",
+     "severity": "medium",
+     "test_class": "tls_certificate",
+     "title": "TLS certificate does not match the host name"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-295",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "untrusted-chain",
+     "severity": "medium",
+     "test_class": "tls_certificate",
+     "title": "TLS certificate is not trusted (self-signed)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "content-security-policy (weak value)",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Weak security header: content-security-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1395",
+     "endpoint": "/benchmark/js/jquery.min.js",
+     "engine": "baseline",
+     "param": "js-library:jquery",
+     "severity": "medium",
+     "test_class": "client_scripts",
+     "title": "Known-vulnerable JavaScript library: jQuery 2.1.4"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-352",
+     "endpoint": "/benchmark/cmdi-00/BenchmarkTest00006.html?BenchmarkTest00006=SafeText",
+     "engine": "zap",
+     "param": "zap-10202",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Absence of Anti-CSRF Tokens"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/benchmark/cmdi-Index.html",
+     "engine": "zap",
+     "param": "zap-10055-5",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "CSP: script-src unsafe-inline"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-345",
+     "endpoint": "/benchmark",
+     "engine": "zap",
+     "param": "zap-90003",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Sub Resource Integrity Attribute Missing"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1395",
+     "endpoint": "/benchmark/js/jquery.min.js",
+     "engine": "zap",
+     "param": "zap-10003",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Vulnerable JS Library"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-540",
+     "endpoint": "/benchmark/js/jquery.min.map",
+     "engine": "baseline",
+     "param": "source-map",
+     "severity": "low",
+     "test_class": "client_scripts",
+     "title": "Source map exposed: /benchmark/js/jquery.min.map"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-353",
+     "endpoint": "/benchmark",
+     "engine": "baseline",
+     "param": "subresource-integrity",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Cross-origin scripts or styles loaded without Subresource Integrity"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-352",
+     "endpoint": "/benchmark/cmdi-00/BenchmarkTest00006.html",
+     "engine": "baseline",
+     "param": "anti-csrf-token",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Form submits without an anti-CSRF token"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1004",
+     "endpoint": "/benchmark/cmdi-00/BenchmarkTest00077",
+     "engine": "zap",
+     "param": "zap-10010",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Cookie No HttpOnly Flag"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "image": "owasp/benchmark@sha256:a05b4659d3b489222cc1552c58497171819cc541a22568895c9134cfbf725908",
+   "name": "owasp-benchmark",
+   "rounds": [
+    "1 (Reconnaissance: completed, 1519 requests)",
+    "2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: cancelled, 353 requests)",
+    "3 (SQL injection, Command injection, Default passwords, File upload, ZAP active scan: cancelled, 31 requests)",
+    "4 (ZAP passive scan: completed, 0 requests)"
+   ],
+   "title": "OWASP Benchmark 1.2",
+   "truth": "owasp-benchmark",
+   "twin": false,
+   "version": "at commit 06da9bd"
+  }
+ ],
+ "version": "at commit 06da9bd",
+ "when": "2026-12-12"
+}

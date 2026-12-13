@@ -31,6 +31,16 @@ what the target takes: port scans for a network range, private addresses for
 a target at one) is asked four times: when the plan is made, when it is
 approved, when it starts, and every few seconds while it runs.
 
+"RoE on file" is a record, not only a file (`api/app/authorization.py`,
+`docs/adr/0005-authorization-record.md`). Activating a project records
+version 1 of its authorization: the signatory, the window, the targets in
+scope, the hosts out of scope, the hours of the day, the techniques
+permitted, and the signed document with its hash. The gate refuses when the
+project's own window or switches reach beyond the version in force, when the
+target is not in its scope or is on its exclude list, outside its hours, and
+when the document on file is not the one it was recorded with. The
+document's stored bytes are hashed again at approval and at start.
+
 ```mermaid
 stateDiagram-v2
     direction LR
@@ -103,10 +113,17 @@ flowchart TD
 
 A plan that asks for a **port scan** has one more check among the built-in
 ones, *network services*: the target's host is asked on the plan's list of TCP
-ports through the same client — a connection opened, listened to and closed,
-nothing sent. A target that is a **network range** has only two stages before
-*store*: *host discovery* over the range, then *network services* on each host
-found; no login, crawl, web check or engine. Both need the project's
+ports through the same client — a connection opened and listened to; a service
+that says nothing is sent a short greeting to learn what it is, and a short
+list of UDP services is sent one query each (`api/app/scanning/netprobe.py`).
+None of these carries a credential. In a plan that also holds both keys of the
+destructive authorization, a short fixed list of default credentials is then
+tried at FTP, Telnet, Redis, PostgreSQL and SNMP
+(`api/app/scanning/netcreds.py`). A target that is a **network range** has
+only two stages before *store*: *host discovery* over the range (TCP
+connections, three UDP queries and, where the scanner's host permits it, an
+ICMP echo), then *network services* on each host found; no application login,
+crawl, web check or engine. Both need the project's
 **Allow port scans**, asked when the plan is made, at approval (the plan's
 fingerprint carries it) and when the stage is about to run.
 
@@ -415,8 +432,12 @@ the request log.
 A TCP connection attempt of a port scan passes the same chain, with two
 differences: the port must be on the plan's list (or one the scan may reach
 anyway), and it is counted against the plan's own bound of attempts instead of
-the request budget. In a sweep, an attempt the policy refuses is logged and the
-sweep goes on — a range may hold addresses the project is not authorized for.
+the request budget. A greeting, a UDP query, an ICMP echo and a sign-in at a
+network service pass it too (`tcp_dialogue`, `udp_query` and `icmp_sweep` in
+`api/app/scanning/transport.py`); a sign-in is refused there unless the run
+carries the destructive authorization. In a sweep, an attempt the policy
+refuses is logged and the sweep goes on — a range may hold addresses the
+project is not authorized for.
 
 Two things are kept from one request to the next, so that a request costs one
 round trip to the target rather than several:
@@ -837,6 +858,17 @@ says so. No other account's page is ever asked for under such a name.
 
 Evidence names cookies, flags and lengths, never a value.
 
+### A session that cannot be read
+
+`api/app/scanning/session_malformed.py` — part of session handling, GET only.
+
+| What | How it is asked | A finding |
+|---|---|---|
+| A malformed session (CWE-636, OWASP Top 10:2025 A10) | for the first account whose logged-in check refuses a request with no session: the check asked once with the session, then with every cookie, bearer token or header of the session replaced by nothing, by a made-up value (three parts that are not base64 for a token of three parts) and by 8,192 characters, in that order, stopping at the first served | the signed-in page — the account's marker text where its login names one, the session's own answer where it names none — and, asked once more with no session, the check still refuses it. A check that serves a request with no session as well says so and reports nothing. Six requests at most; a key in the address is left alone |
+
+Evidence names the cookies and headers that were replaced and says what
+replaced them, never a value of the session's.
+
 ### The same, for the objects of an API
 
 `api/app/scanning/api_objects.py`
@@ -1034,13 +1066,18 @@ control*, both keys, in a scan scoped to a function that registers.
 |---|---|---|
 | 1 | A registration as the specification says, for a made-up name | one account |
 | 2 | That account is signed in, and the page that says who is signed in is read | nothing |
+| 2a | A registration with a made-up password of seven characters, one of each kind, which is then signed in | one account, where it is taken |
 | 3 | Up to two more registrations, each with one property the registration does not offer — what the first account shows of itself that says what it may do, failing that `admin` and `role` | one account each |
 | 4 | Each of those is signed in and its own page read | nothing |
+
+A registration that takes the short password, and an account then signed in
+with it, is a finding (WSTG-ATHN-07, CWE-521); where no new account can be
+signed in, an answer like the first one's is a lead for a person.
 
 An account that shows the property as it was sent, where the first shows it
 otherwise, was given it: the finding. The run stops there.
 
-A registration cannot be put back. Three accounts at most are made and stay
+A registration cannot be put back. Four accounts at most are made and stay
 on the target; the run names each, and names in the finding the one that was
 given what it asked for, so that a person removes it. The plan says all of
 this in capitals. An answer that only hands the body back is not proof.

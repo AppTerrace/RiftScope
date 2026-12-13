@@ -337,23 +337,37 @@ LEFT: dict[str, dict[str, str]] = {
         "bukan tujuan.",
     ),
     "WSTG-INFO-08": _t(
-        "Frameworks that announce nothing in a header or a script's name.",
-        "Kerangka kerja yang tidak menyebut dirinya di header atau nama skrip.",
+        "Frameworks that announce nothing in a header or a script's name, and the "
+        "components the server runs and how the application is built: those are not seen "
+        "from outside, and are a person's to read from the build and its list of "
+        "components.",
+        "Kerangka kerja yang tidak menyebut dirinya di header atau nama skrip, serta "
+        "komponen yang dijalankan server dan cara aplikasi dibangun: semua itu tidak "
+        "terlihat dari luar, dan menjadi pekerjaan orang untuk dibaca dari proses build dan "
+        "daftar komponennya.",
     ),
     "WSTG-INFO-09": _t(
         "Products the template library has no template for.",
         "Produk yang tidak memiliki template di pustaka template.",
     ),
     "WSTG-INFO-10": _t(
-        "Ask the owner, and read what the answers imply: proxies, firewalls, where data is kept.",
+        "Ask the owner, and read what the answers imply: proxies, firewalls, where data is "
+        "kept. A map is drawn from what is said and what every test shows, not from a "
+        "request, so no scan draws it.",
         "Tanyakan kepada pemilik, dan baca apa yang tersirat dari jawaban: proxy, firewall, "
-        "tempat data disimpan.",
+        "tempat data disimpan. Peta disusun dari apa yang dikatakan dan apa yang ditunjukkan "
+        "setiap pengujian, bukan dari satu permintaan, jadi tidak ada pemindaian yang "
+        "menyusunnya.",
     ),
     "WSTG-CONF-01": _t(
-        "UDP services, and whether an open service asks for a password: a scan opens a "
-        "connection and reads what is said first.",
-        "Layanan UDP, dan apakah layanan terbuka meminta kata sandi: pemindaian hanya membuka "
-        "koneksi dan membaca apa yang pertama dikatakan.",
+        "Ports outside the plan's list and UDP services outside the few a scan asks; a service "
+        "that answers only inside TLS, which is named by its port; and sign-in beyond a short "
+        "list of default credentials, tried only where state-changing tests are authorized and "
+        "not at SSH, MySQL, SMB or remote desktop.",
+        "Port di luar daftar rencana dan layanan UDP di luar beberapa yang ditanyai pemindaian; "
+        "layanan yang hanya menjawab di dalam TLS, yang dinamai menurut port-nya; dan masuk di "
+        "luar daftar pendek kredensial bawaan, yang hanya dicoba bila pengujian yang mengubah "
+        "keadaan diizinkan, dan tidak pada SSH, MySQL, SMB, atau desktop jarak jauh.",
     ),
     "WSTG-CONF-02": _t(
         "Sample applications, debug switches and settings that show only on the server itself.",
@@ -396,9 +410,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya, untuk peran dan fungsi yang tidak disebut aturan desain mana pun dan untuk fungsi yang menulis: pemindaian menanyakan aturan izin dari dokumen desain yang disetujui sebagai tiap akun, dengan GET, dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "WSTG-IDNT-02": _t(
-        "Register as a person would: who may, with what identity, and what is checked.",
+        "Register as a person would: who may, with what identity, and what is checked. A "
+        "scan registers only through an API function, as its specification says and with a "
+        "property it does not offer (admin, role).",
         "Mendaftar seperti orang biasa: siapa yang boleh, dengan identitas apa, dan apa yang "
-        "diperiksa.",
+        "diperiksa. Pemindaian hanya mendaftar melalui fungsi API, sesuai spesifikasinya dan "
+        "dengan properti yang tidak ditawarkannya (admin, role).",
     ),
     "WSTG-IDNT-03": _t(
         "Who can create, change and remove accounts, and whether that is checked: with the "
@@ -430,8 +447,17 @@ LEFT: dict[str, dict[str, str]] = {
         "kali, yang hanya merupakan petunjuk.",
     ),
     "WSTG-IDNT-05": _t(
-        "How user names are formed, and whether they can be guessed from one another.",
-        "Bagaimana nama pengguna dibentuk, dan apakah dapat ditebak satu dari yang lain.",
+        "How user names are formed, and whether one can be guessed from another: that is "
+        "read from the names the target uses. A scan compares what the sign-in and the reset "
+        "form answer for a name that exists and one that does not, and tries no list of "
+        "names: each would be a wrong sign-in, and a name that exists is someone's account, "
+        "which wrong sign-ins can lock.",
+        "Bagaimana nama pengguna dibentuk, dan apakah satu dapat ditebak dari yang lain: hal "
+        "itu dibaca dari nama-nama yang dipakai target. Pemindaian membandingkan jawaban "
+        "proses masuk dan formulir pengaturan ulang untuk nama yang ada dan nama yang tidak "
+        "ada, dan tidak mencoba daftar nama: setiap nama akan menjadi upaya masuk yang salah, "
+        "dan nama yang ada adalah akun seseorang, yang dapat terkunci oleh upaya masuk yang "
+        "salah.",
     ),
     "WSTG-ATHN-01": _t(
         "Follow the sign-in itself: where the form posts, and every step after it.",
@@ -462,22 +488,38 @@ LEFT: dict[str, dict[str, str]] = {
         "Apa yang dapat dilakukan orang yang mengambil cookie 'ingat saya': bila formulir masuk menawarkan kotaknya, pemindaian masuk sekali lagi dengan kotak dicentang dan membaca apakah cookie memuat kata sandi atau nama akun, dan apakah cookie tidak memiliki tanda yang dimiliki cookie sesi.",
     ),
     "WSTG-ATHN-07": _t(
-        "Try weak passwords where one is set: a scan never sets a password.",
-        "Coba kata sandi lemah di tempat kata sandi ditetapkan: pemindaian tidak pernah "
-        "menetapkan kata sandi.",
+        "Common and breached passwords, the account's own name, reuse, ageing and the "
+        "longest password taken, at registration and at every change of password: a scan "
+        "sends one registration with a password of seven characters, through an API "
+        "function that registers, and tries nothing else.",
+        "Kata sandi umum dan yang pernah bocor, nama akun itu sendiri, penggunaan ulang, "
+        "masa berlaku, dan kata sandi terpanjang yang diterima, saat pendaftaran dan setiap "
+        "penggantian kata sandi: pemindaian mengirim satu pendaftaran dengan kata sandi "
+        "tujuh karakter, melalui fungsi API yang mendaftarkan akun, dan tidak mencoba yang "
+        "lain.",
     ),
     "WSTG-ATHN-08": _t(
-        "Whether the questions can be guessed or looked up.",
-        "Apakah pertanyaan dapat ditebak atau dicari jawabannya.",
+        "Whether the questions can be guessed or looked up: that turns on the people who "
+        "answer them, and finding out means trying answers for an account, which guesses at "
+        "someone's secret and can lock the account. No scan does it.",
+        "Apakah pertanyaan dapat ditebak atau dicari jawabannya: hal itu bergantung pada "
+        "orang yang menjawabnya, dan untuk mengetahuinya harus mencoba jawaban untuk sebuah "
+        "akun, yang berarti menebak rahasia seseorang dan dapat mengunci akun itu. Tidak ada "
+        "pemindaian yang melakukannya.",
     ),
     "WSTG-ATHN-09": _t(
         "Walk the change and reset flows: tokens, links, what the old password is asked for. A scan reads no mail: of a reset it sees only whether the form tells an account that exists from one that does not, which is the case of account enumeration. With the destructive authorization and two accounts that sign in through a form, it sends an approved function that sets a password for one account as the other, and asks whether a session opened before the change is still signed in.",
         "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi akun. Dengan otorisasi destruktif dan dua akun yang masuk melalui formulir, pemindaian mengirim fungsi yang disetujui yang menetapkan kata sandi satu akun sebagai akun lainnya, dan menanyakan apakah sesi yang dibuka sebelum penggantian masih masuk.",
     ),
     "WSTG-ATHN-10": _t(
-        "Mobile sites, apps, call centres and older interfaces that sign the same users in.",
+        "Mobile sites, apps, call centres and older interfaces that sign the same users in: "
+        "they are other hosts, other applications or no application at all, and a scan asks "
+        "only the target it was given. Where the scope does not allow testing them, the "
+        "guide asks that their existence be written down.",
         "Situs seluler, aplikasi, pusat panggilan, dan antarmuka lama yang memasukkan "
-        "pengguna yang sama.",
+        "pengguna yang sama: semuanya adalah host lain, aplikasi lain, atau sama sekali "
+        "bukan aplikasi, dan pemindaian hanya menanyai target yang diberikan kepadanya. Jika "
+        "cakupan tidak mengizinkan pengujiannya, panduan meminta agar keberadaannya dicatat.",
     ),
     "WSTG-ATHZ-01": _t(
         "Parameters that name a file in the body of a request that writes, and encodings a filter lets through: a scan writes its two proof paths into query parameters, the path, cookies and a few headers, by GET.",
@@ -732,16 +774,25 @@ LEFT: dict[str, dict[str, str]] = {
         "Skrip halaman itu sendiri yang membaca alamat lalu mengarahkan pengunjung: pemindaian membaca ke mana jawaban server mengarahkan, dan tidak memuat skrip untuk itu.",
     ),
     "WSTG-CLNT-05": _t(
-        "Inputs that reach a style sheet or a style attribute.",
-        "Masukan yang sampai ke lembar gaya atau atribut style.",
+        "Inputs that reach a style sheet or a style attribute, and what the rules they add "
+        "can do there: a scan reports a value there only where it can leave the style (a raw "
+        "< and >, or the attribute's quote), and does not judge the style rules it could "
+        "add, which a browser shows.",
+        "Masukan yang sampai ke lembar gaya atau atribut style, dan apa yang dapat dilakukan "
+        "aturan yang ditambahkannya di sana: pemindaian melaporkan nilai di sana hanya jika "
+        "nilai itu dapat keluar dari gaya (< dan > mentah, atau tanda kutip atribut), dan "
+        "tidak menilai aturan gaya yang dapat ditambahkannya, yang terlihat di peramban.",
     ),
     "WSTG-CLNT-06": _t(
         "Inputs that choose what a page loads through its script — a request, a style sheet, an object: a scan reports a value the server writes at the start of the address a script, a frame or a link loads.",
         "Masukan yang menentukan apa yang dimuat halaman melalui skripnya — permintaan, lembar gaya, objek: pemindaian melaporkan nilai yang ditulis server di awal alamat yang dimuat skrip, frame, atau tautan.",
     ),
     "WSTG-CLNT-08": _t(
-        "Applies only where the site still serves Flash files.",
-        "Hanya berlaku jika situs masih menyajikan berkas Flash.",
+        "Applies only where the site still serves Flash files, which current browsers no "
+        "longer run; testing one means decompiling it, which a scan does not do.",
+        "Hanya berlaku jika situs masih menyajikan berkas Flash, yang tidak lagi dijalankan "
+        "peramban saat ini; mengujinya berarti mendekompilasi berkas itu, yang tidak "
+        "dilakukan pemindaian.",
     ),
     "WSTG-CLNT-09": _t(
         "Frame the page in a browser and see whether it can be used there: a scan reads the "
@@ -750,20 +801,40 @@ LEFT: dict[str, dict[str, str]] = {
         "membaca header.",
     ),
     "WSTG-CLNT-10": _t(
-        "The application's WebSocket messages: origin check, authorization, input handling.",
-        "Pesan WebSocket aplikasi: pemeriksaan asal, otorisasi, penanganan masukan.",
+        "The application's WebSocket messages: authentication, authorization and input "
+        "handling inside the socket. A scan reads the addresses the scripts name and sends "
+        "each one opening handshake as the site and one with another site's origin; it "
+        "sends and reads no message.",
+        "Pesan WebSocket aplikasi: autentikasi, otorisasi, dan penanganan masukan di dalam "
+        "soket. Pemindaian membaca alamat yang disebut skrip dan mengirim ke masing-masing "
+        "satu handshake pembuka sebagai situs itu dan satu dengan origin situs lain; "
+        "pemindaian tidak mengirim atau membaca pesan apa pun.",
     ),
     "WSTG-CLNT-11": _t(
-        "Message handlers that trust any sender.",
-        "Penangan pesan yang memercayai pengirim mana pun.",
+        "What a message handler does with what it is sent, and handlers a reading of the "
+        "text cannot follow (packed files, a handler handed on to another function): a scan "
+        "reads the scripts for a message posted to any origin and a listener that does not "
+        "check the sender, and runs nothing.",
+        "Apa yang dilakukan penangan pesan dengan isi yang dikirim kepadanya, dan penangan "
+        "yang tidak dapat diikuti dengan membaca teks (berkas yang dipadatkan, penangan yang "
+        "diteruskan ke fungsi lain): pemindaian membaca skrip untuk pesan yang dikirim ke "
+        "origin mana pun dan listener yang tidak memeriksa pengirim, dan tidak menjalankan "
+        "apa pun.",
     ),
     "WSTG-CLNT-12": _t(
         "What else the application keeps in local and session storage: a scan reads, after its browser signed in, whether the session's token is kept there.",
         "Apa lagi yang disimpan aplikasi di local storage dan session storage: pemindaian membaca, setelah perambannya masuk, apakah token sesi disimpan di sana.",
     ),
     "WSTG-CLNT-13": _t(
-        "Scripts that carry a signed-in user's data and can be loaded from another site.",
-        "Skrip yang membawa data pengguna yang masuk dan dapat dimuat dari situs lain.",
+        "Scripts that carry a signed-in user's data and can be loaded from another site: "
+        "finding them means asking every script with a session and without one and reading "
+        "what differs, and whether another site gets one with a visitor's session turns on "
+        "the session cookie's SameSite setting and the browser. No scan does it yet.",
+        "Skrip yang membawa data pengguna yang masuk dan dapat dimuat dari situs lain: "
+        "menemukannya berarti meminta setiap skrip dengan sesi dan tanpa sesi lalu membaca "
+        "perbedaannya, dan apakah situs lain mendapatkannya dengan sesi pengunjung "
+        "bergantung pada pengaturan SameSite cookie sesi dan perambannya. Belum ada "
+        "pemindaian yang melakukannya.",
     ),
     "WSTG-APIT-01": _t(
         "Mutations, query depth and cost, and authorization field by field.",
@@ -836,8 +907,14 @@ LEFT: dict[str, dict[str, str]] = {
         "Pengaturan yang hanya terlihat di server atau gateway di depannya.",
     ),
     "API9:2023": _t(
-        "Older versions and hosts of the API that are still answered.",
-        "Versi dan host API lama yang masih dijawab.",
+        "Older hosts of the API, versions named other than in the address (a header, a "
+        "parameter), and whether every version is documented and owned: a scan asks the "
+        "versioned addresses it knows one version down and at version 1, and the usual "
+        "places of API documentation.",
+        "Host API lama, versi yang disebut selain di alamat (header, parameter), dan apakah "
+        "setiap versi terdokumentasi dan ada pemiliknya: pemindaian menanyakan alamat "
+        "berversi yang diketahuinya satu versi di bawahnya dan pada versi 1, serta tempat "
+        "dokumentasi API yang biasa.",
     ),
     "API10:2023": _t(
         "How the application treats what third-party services answer: read with the owner.",

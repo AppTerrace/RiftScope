@@ -97,15 +97,19 @@ export function useClientView(): boolean {
 }
 
 /** The people a finding can be assigned to. Only someone who can triage is
- *  given the list (the API refuses others). */
-export function useAssignees(enabled: boolean) {
+ *  given the list (the API refuses others). With a project: those who can
+ *  open it, which is whom the API lets a finding of it be given to. */
+export function useAssignees(enabled: boolean, projectId?: string) {
   return useQuery({
-    queryKey: ["assignees"],
-    queryFn: () => api.get<Assignee[]>("/assignees"),
+    queryKey: ["assignees", projectId ?? null],
+    queryFn: () => api.get<Assignee[]>(projectId ? `/assignees?project_id=${projectId}` : "/assignees"),
     enabled,
     staleTime: 60_000,
   });
 }
+
+/** Said when a retest was put on record as a request and not started. */
+const WAITS = "Nothing was sent. It starts when somebody else who may run scans asks for the same.";
 
 const failed = (title: string) => (e: unknown) =>
   toast(title, { tone: "error", description: (e as ApiError).message });
@@ -148,9 +152,12 @@ export function useFindingActions(f: Finding) {
   });
   const retest = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/retest`, {}),
-    onSuccess: () => {
+    onSuccess: (d) => {
       done();
-      toast("Retest started", { tone: "success", description: "Re-running only this check." });
+      // Not moved to "retest": the call was put on record as a request, and
+      // nothing is sent before somebody else approves it.
+      if (d.status !== "retest") toast("Retest asked for", { tone: "success", description: WAITS });
+      else toast("Retest started", { tone: "success", description: "Re-running only this check." });
     },
     onError: (e) => {
       // The target can no longer be scanned: the fix can still be verified by
@@ -161,9 +168,10 @@ export function useFindingActions(f: Finding) {
   });
   const verify = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/verify`, {}),
-    onSuccess: () => {
+    onSuccess: (d) => {
       done();
-      toast("Re-running this check", { tone: "success", description: "The finding stays open." });
+      if (d.status !== "retest") toast("Re-run asked for", { tone: "success", description: WAITS });
+      else toast("Re-running this check", { tone: "success", description: "The finding stays open." });
     },
     onError: failed("Couldn't re-run the check"),
   });
@@ -186,6 +194,17 @@ export function useFindingActions(f: Finding) {
       done();
       failed("Couldn't plan the retest")(e);
     },
+  });
+  // A person vouches for it. An open finding is confirmed by the same act
+  // (the Confirm step); this is for one that is past open and that nobody
+  // signed off: its risk was accepted, or a scan closed it, before anyone had.
+  const signOff = useMutation({
+    mutationFn: () => api.post<Finding>(`/findings/${f.id}/sign-off`, {}),
+    onSuccess: () => {
+      done();
+      toast("Signed off", { tone: "success" });
+    },
+    onError: failed("Couldn't sign it off"),
   });
   const riskAccept = useMutation({
     mutationFn: (v: { until: string; reason: string; on_behalf_of?: string }) =>
@@ -276,6 +295,7 @@ export function useFindingActions(f: Finding) {
     retest,
     verify,
     riskAccept,
+    signOff,
     rate,
     transition,
     claimNow,

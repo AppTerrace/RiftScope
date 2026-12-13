@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from app import audit
 from app.config import get_settings
 from app.db import get_engine, get_sessionmaker
 from app.models import AuditLog, DefinitionPackage, DefinitionUpdateState, LicenseRecord
@@ -89,7 +90,9 @@ def test_an_administrator_switches_automatic_on_and_it_is_audited(
     assert (out["mode"], out["interval_hours"]) == ("automatic", 12)
     assert out["changed_by"] == "admin@example.test" and out["next_check_at"]
     entry = db.query(AuditLog).filter(AuditLog.action == "updates.settings").one()
-    assert entry.actor_email == "admin@example.test"
+    # Named by account and a pseudonym of the address, not by the address.
+    assert entry.actor_id is not None and entry.actor_email == ""
+    assert entry.actor_pseudonym == audit.pseudonym("admin@example.test")
     assert entry.details == {
         "before": {"mode": "manual", "interval_hours": 6},
         "after": {"mode": "automatic", "interval_hours": 12},
@@ -448,7 +451,7 @@ def test_a_manual_check_that_fails_is_remembered_too(admin, db, online_on) -> No
     # Only automatic checks back off: the button is an administrator's to press.
     assert status["failures"] == 0
     entry = db.query(AuditLog).filter(AuditLog.action == "definitions.check").one()
-    assert entry.actor_email == "admin@example.test" and entry.details["outcome"] == "failed"
+    assert entry.actor_id is not None and entry.details["outcome"] == "failed"
 
 
 def test_a_manual_check_that_works_moves_the_next_automatic_one(admin, db, online_on) -> None:

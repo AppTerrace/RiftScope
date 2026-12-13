@@ -85,7 +85,29 @@ describe("TargetScanSettingsPanel", () => {
       reset_account: "",
       reset_json: false,
       idle_session_minutes: 0,
+      ai_application: false,
     });
+  });
+
+  it("declares the target an AI application, and says what that sends", async () => {
+    const calls = renderPanel(target());
+    const declared = screen.getByRole("switch", { name: "This target is an AI application" });
+    expect(declared).not.toBeChecked();
+    // What it changes on the target is on the page.
+    expect(screen.getByText("stores test notes in the target")).toBeInTheDocument();
+    await userEvent.click(declared);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({ ai_application: true });
+    // How it works is a click away.
+    expect(screen.queryByText(/Nothing is guessed from the target/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "What declaring an AI application does" }));
+    expect(await screen.findByText(/Nothing is guessed from the target/)).toBeInTheDocument();
+  });
+
+  it("shows a stored declaration", () => {
+    renderPanel(target({ ai_application: true }));
+    expect(screen.getByRole("switch", { name: "This target is an AI application" })).toBeChecked();
   });
 
   it("takes the wait of the idle-session test in whole minutes, an hour at most", async () => {

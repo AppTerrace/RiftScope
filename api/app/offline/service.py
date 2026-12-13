@@ -7,7 +7,6 @@ force the install runs as Community (docs/licensing.md).
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -26,8 +25,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import LicenseRecord, OfflineBundle, SystemState, User
 from app.offline import bundle as bundle_mod
+from app.offline import hierarchy, licensekey, trust
 from app.offline import license as lic_mod
-from app.offline import licensekey, trust
 
 
 class OfflineError(Exception):
@@ -56,20 +55,38 @@ NO_TRUSTED_KEY = (
 
 
 def verify_license(
-    raw: bytes, today: date, installation: str | None
+    raw: bytes, today: date, installation: str | None, *, taking: bool = False
 ) -> tuple[lic_mod.LicenseStatus, str]:
-    """Verify a license against the trusted vendor keys (app/offline/trust.py):
-    the status, and the id of the key that verified it ("" when none did)."""
-    hint = None
-    with contextlib.suppress(ValueError, UnicodeDecodeError, AttributeError):
-        hint = json.loads(raw.decode("utf-8")).get("key_id")
-    keys = trust.ordered(trust.trusted(), hint if isinstance(hint, str) else None)
-    status = lic_mod.LicenseStatus(lic_mod.LicenseState.INVALID, None, None, None, NO_TRUSTED_KEY)
-    for key in keys:
-        status = lic_mod.verify(raw, key.pem, today, installation)
-        if not status.bad_signature:
-            return status, key.key_id
-    return status, ""
+    """Verify a license against what this installation trusts: the status, and
+    the id of the key that verified it ("" when none did).
+
+    A license verifies when a trusted vendor key signed it (app/offline/trust.py),
+    or a key such a key endorsed for licenses, and neither is revoked
+    (app/offline/hierarchy.py). A license the vendor has withdrawn is not valid
+    whoever signed it. ``taking`` says the license is being installed now: then
+    a role key whose certificate has ended is refused as well, which it is not
+    for a license already in use."""
+    if not trust.trusted():
+        return (
+            lic_mod.LicenseStatus(lic_mod.LicenseState.INVALID, None, None, None, NO_TRUSTED_KEY),
+            "",
+        )
+    check = hierarchy.checker(hierarchy.LICENSE, at=today if taking else None)
+    status = lic_mod.verify(raw, check, today, installation)
+    if status.bad_signature:
+        return status, ""
+    if status.license is not None:
+        withdrawn = hierarchy.license_revoked(status.license.license_id)
+        if withdrawn is not None:
+            status = lic_mod.LicenseStatus(
+                lic_mod.LicenseState.INVALID,
+                status.license,
+                None,
+                None,
+                f"The vendor withdrew license {status.license.license_id} {withdrawn.why()}",
+                signed_by=status.signed_by,
+            )
+    return status, status.signed_by
 
 
 # ── Licenses ─────────────────────────────────────────────────────────────────
@@ -217,7 +234,7 @@ def install_license(db: Session, raw: bytes, actor: User | None) -> lic_mod.Lice
     already expired, or older than the one in force. ``actor`` is the
     administrator installing it; None when it arrived with an automatic check
     for definitions (app/offline/agent.py)."""
-    status, verified_by = verify_license(raw, observe_date(db), installation_id(db))
+    status, verified_by = verify_license(raw, observe_date(db), installation_id(db), taking=True)
     if status.state == lic_mod.LicenseState.INVALID or status.license is None:
         raise OfflineError(status.message)
     lic = status.license
@@ -331,6 +348,10 @@ def active_content_path(db: Session, kind: str) -> str | None:
     rec = active_bundle(db)
     if rec is None:
         return None
+    if hierarchy.key_revoked(rec.key_id) is not None:
+        # Signed with a key the vendor has since revoked: whoever held that
+        # key could have made it. The scan goes without, as with no bundle.
+        return None
     base = os.path.join(get_settings().offline_data_dir, rec.bundle_version)
     manifest_path = os.path.join(base, bundle_mod.INSTALLED_MANIFEST)
     if not os.path.exists(manifest_path):
@@ -422,21 +443,66 @@ def assert_content_entitled(db: Session, created_at: str) -> None:
         )
 
 
-def _verify_bundle(path: str, installed: str | None) -> bundle_mod.VerifiedBundle:
-    """Verify a bundle against the trusted vendor keys; the signature is checked
-    before anything is unpacked, so trying the next key costs little."""
-    keys = trust.trusted()
-    if not keys:
+def _verify_bundle(path: str, installed: str | None, today: date) -> bundle_mod.VerifiedBundle:
+    """Verify a bundle against what this installation trusts: a vendor key, or
+    a key one endorsed for bundles, neither of them revoked
+    (app/offline/hierarchy.py). The signature is checked before anything is
+    unpacked. ``today`` is the day the bundle's expiry and its signing key's
+    certificate are judged against."""
+    if not trust.trusted():
         raise OfflineError(NO_TRUSTED_KEY)
-    for n, key in enumerate(keys, start=1):
-        try:
-            return bundle_mod.verify(path, key.pem, installed_version=installed)
-        except bundle_mod.BadSignature as e:
-            if n == len(keys):
-                raise OfflineError(str(e)) from e
-        except bundle_mod.BundleError as e:
-            raise OfflineError(str(e)) from e
-    raise OfflineError(NO_TRUSTED_KEY)  # unreachable: keys is not empty
+    try:
+        return bundle_mod.verify(
+            path,
+            hierarchy.checker(hierarchy.BUNDLE, at=today),
+            installed_version=installed,
+            today=today,
+        )
+    except bundle_mod.BundleError as e:
+        raise OfflineError(str(e)) from e
+
+
+def take_revocations(
+    db: Session, document: dict, signed_by: str, actor: User | None, source: str
+) -> hierarchy.Taken | None:
+    """Take the revocation list a verified bundle carries (None when it carries
+    none), and write what it newly revoked to the audit log. The list is a
+    root's own signed document: it stands whatever becomes of the bundle
+    after this. Raises OfflineError when the list is not one to take, or when
+    it revokes the very key that signed the bundle it came in."""
+    from app import audit
+
+    wrapper = document.get(hierarchy.BUNDLE_FIELD)
+    if wrapper is None:
+        return None
+    try:
+        taken = hierarchy.take_revocations(wrapper)
+    except hierarchy.RevocationListError as e:
+        raise OfflineError(f"{e}; nothing was imported") from e
+    if taken.changed:
+        audit.record(
+            db,
+            actor=actor,
+            action="trust.revocations",
+            entity_type="revocation_list",
+            entity_id=str(taken.sequence),
+            details={
+                "sequence": taken.sequence,
+                "signed_by": taken.signed_by,
+                "keys": taken.keys,
+                "licenses": taken.licenses,
+                "source": source,
+            },
+        )
+        # Kept even if the bundle is refused after this: the list is stored
+        # already, and the log should say when it arrived.
+        db.commit()
+    said = hierarchy.key_revoked(signed_by)
+    if said is not None:
+        raise OfflineError(
+            f"Bundle was signed with key {signed_by}, which the vendor revoked {said.why()}"
+        )
+    return taken
 
 
 def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
@@ -444,9 +510,11 @@ def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
     or LicenseBlock when the license does not entitle it."""
     current = active_bundle(db)
     installed = current.bundle_version if current else None
-    verified = _verify_bundle(path, installed)
+    verified = _verify_bundle(path, installed, observe_date(db))
     with verified:
         manifest = verified.manifest
+        # Before the license is asked: the list may withdraw it.
+        take_revocations(db, manifest, verified.signed_by, actor, "bundle")
         assert_content_entitled(db, manifest["created_at"])
         _install_content(
             verified, os.path.join(get_settings().offline_data_dir, verified.bundle_version)
@@ -456,7 +524,8 @@ def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
         rec = OfflineBundle(
             bundle_version=verified.bundle_version,
             bundle_date=date.fromisoformat(manifest["created_at"]),
-            key_id=manifest["key_id"],
+            # The key whose signature verified, not the one the manifest names.
+            key_id=verified.signed_by,
             sha256=_file_sha256(path),
             counts=manifest.get("counts", {}),
             kinds=sorted({c["kind"] for c in manifest["contents"]}),

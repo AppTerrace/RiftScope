@@ -9,7 +9,10 @@ tests and emergencies. docs/licensing.md describes the format.
   riftlicense issue --key priv.pem --org "Acme Corp" --cap 50 \\
       --modules scanning,focus,reporting --expires 2027-01-01 -o legacy.riftlicense
   riftlicense verify --pub pub.pem acme.riftlicense
+  riftlicense issue --key priv.pem --key ml-dsa-priv.pem --org "Acme Corp" …   # two signatures
+  riftlicense verify --pub both-pubs.pem --schemes ed25519,ml-dsa-65 acme.riftlicense
   riftlicense key acme.riftlicense                       # the same license as a key to paste
+                                                         # (its Ed25519 signature only)
   riftlicense activate --key priv.pem --license acme.riftlicense \\
       --request RSR1-… -o acme-bound.riftlicense         # offline activation by hand
 """
@@ -21,10 +24,13 @@ import uuid
 from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import signers  # noqa: E402
 
 from app.entitlements import EDITION_FEATURES, EDITION_LIMITS, Edition, Limit  # noqa: E402
+from app.offline import hierarchy, licensekey  # noqa: E402
 from app.offline import license as lic_mod  # noqa: E402
-from app.offline import licensekey, signing  # noqa: E402
 
 
 def _csv(value: str | None) -> list[str]:
@@ -66,8 +72,7 @@ def _edition_fields(args: argparse.Namespace) -> dict:
 
 
 def _issue(args: argparse.Namespace) -> int:
-    with open(args.key, "rb") as fh:
-        signer = signing.LocalSigner.from_pem(fh.read())
+    signer = signers.load(args)
     if args.edition:
         fields = _edition_fields(args)
     else:
@@ -90,7 +95,7 @@ def _issue(args: argparse.Namespace) -> int:
         f"Issued {args.out}  id={lic.license_id} org={lic.org!r} "
         f"edition={lic.edition or 'none (v1)'} term={lic.term} limits={lic.limits or '-'} "
         f"cap={lic.target_cap} modules={lic.modules or 'all'} expires={lic.expires_at} "
-        f"key_id={signer.key_id()}"
+        f"key_id={signers.key_ids(signer)}"
     )
     return 0
 
@@ -105,8 +110,7 @@ def _activate(args: argparse.Namespace) -> int:
     """Bind a license to the installation an activation request names: the same
     payload with ``instance`` set, signed again. The Update Server does this and
     counts the seat; this is for development and emergencies."""
-    with open(args.key, "rb") as fh:
-        signer = signing.LocalSigner.from_pem(fh.read())
+    signer = signers.load(args)
     with open(args.license, "rb") as fh:
         document = fh.read()
     text = args.request
@@ -114,7 +118,7 @@ def _activate(args: argparse.Namespace) -> int:
         with open(text[1:], encoding="utf-8") as fh:
             text = fh.read()
     request = licensekey.decode_request(text)
-    status = lic_mod.verify(document, signer.public_key_pem())
+    status = lic_mod.verify(document, signers.own_keys_check(signer))
     lic = status.license
     if lic is None:
         raise SystemExit(f"Cannot activate: {status.message}")
@@ -132,12 +136,17 @@ def _activate(args: argparse.Namespace) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
-    with open(args.pub, "rb") as fh:
-        pub = fh.read()
+    with open(args.pub, encoding="utf-8") as fh:
+        pub = signers.check_against(
+            fh.read(), hierarchy.LICENSE, signers.required_schemes(args.schemes)
+        )
     with open(args.license, "rb") as fh:
         data = fh.read()
     status = lic_mod.verify(data, pub)
-    print(f"state={status.state.value}  {status.message}")
+    print(
+        f"state={status.state.value}  signed_by={status.signed_by or '-'}  "
+        f"signatures={pub.said() or '-'}  {status.message}"
+    )
     return 0 if status.state != lic_mod.LicenseState.INVALID else 1
 
 
@@ -146,7 +155,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     i = sub.add_parser("issue", help="issue and sign a license")
-    i.add_argument("--key", required=True, help="Ed25519 private key PEM")
+    signers.add_arguments(i)
     i.add_argument("--org", required=True)
     i.add_argument("--edition", choices=["standard", "professional", "enterprise"])
     i.add_argument(
@@ -180,19 +189,27 @@ def main() -> int:
     k.set_defaults(fn=_key)
 
     a = sub.add_parser("activate", help="bind a license to an activation request")
-    a.add_argument("--key", required=True, help="Ed25519 private key PEM")
+    signers.add_arguments(a)
     a.add_argument("--license", required=True, help="the .riftlicense to bind")
     a.add_argument("--request", required=True, help="the RSR1-… text, or @file")
     a.add_argument("-o", "--out", required=True)
     a.set_defaults(fn=_activate)
 
     v = sub.add_parser("verify", help="verify a license")
-    v.add_argument("--pub", required=True)
+    v.add_argument("--pub", required=True, help="the vendor's public key(s), PEM")
+    v.add_argument(
+        "--schemes",
+        help="schemes the license must be signed with, as RS_SIGNATURE_SCHEMES would ask",
+    )
     v.add_argument("license")
     v.set_defaults(fn=_verify)
 
     args = ap.parse_args()
-    return int(args.fn(args))
+    try:
+        return int(args.fn(args))
+    except signers.SignerError as e:
+        print(str(e), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -57,6 +57,9 @@ import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
+import { RestrictedBadge } from "./RestrictedBadge";
+import { outsideRecord } from "./authorization";
+import { HaltBanner, HaltButton } from "./ProjectHalt";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { ProjectFindingsPanel } from "./ProjectFindingsPanel";
 import { ActivateButton, BeforeFirstScanPanel, ToActivatePanel } from "./ProjectReadiness";
@@ -187,6 +190,7 @@ export function ProjectDetailPage() {
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{e.name}</h1>
               {sample && <SampleBadge />}
+              {e.restricted && <RestrictedBadge />}
               <StatusDot tone={st.tone} label={st.label} pulse={e.status === "active" && e.window_open} />
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -204,33 +208,36 @@ export function ProjectDetailPage() {
               <Trash2 /> Remove the sample
             </Button>
           )}
-          {!sample && (editable || canDelete) && (
+          {!sample && (editable || canDelete || can("scans:run")) && (
             <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" aria-label="More actions">
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {editable && (
-                    <DropdownMenuItem onSelect={() => setDialog("edit")}>
-                      <SquarePen /> Edit details…
-                    </DropdownMenuItem>
-                  )}
-                  {canClose && (
-                    <DropdownMenuItem onSelect={() => setDialog("close")}>
-                      <Flag /> Close project…
-                    </DropdownMenuItem>
-                  )}
-                  {editable && canDelete && <DropdownMenuSeparator />}
-                  {canDelete && (
-                    <DropdownMenuItem destructive onSelect={() => setDialog("delete")}>
-                      <Trash2 /> Delete project…
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <HaltButton project={e} />
+              {(editable || canDelete) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" aria-label="More actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {editable && (
+                      <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                        <SquarePen /> Edit details…
+                      </DropdownMenuItem>
+                    )}
+                    {canClose && (
+                      <DropdownMenuItem onSelect={() => setDialog("close")}>
+                        <Flag /> Close project…
+                      </DropdownMenuItem>
+                    )}
+                    {editable && canDelete && <DropdownMenuSeparator />}
+                    {canDelete && (
+                      <DropdownMenuItem destructive onSelect={() => setDialog("delete")}>
+                        <Trash2 /> Delete project…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {canManage && e.status === "draft" && <ActivateButton project={e} />}
             </div>
           )}
@@ -271,6 +278,7 @@ export function ProjectDetailPage() {
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
         </TabsList>
       </div>
+      <HaltBanner project={e} />
 
       {/* Only the open tab is mounted, so only it asks the API for anything more. */}
       <TabsContent value="overview">
@@ -296,7 +304,11 @@ export function ProjectDetailPage() {
               <PracticePanel />
             ) : (
               e.status !== "draft" && (
-                <RoeStatusPanel project={e} onSettings={editable ? () => setParams({ tab: "settings" }) : undefined} />
+                <RoeStatusPanel
+                  project={e}
+                  outside={outsideRecord(e.authorization, targetRows ?? []).length}
+                  onSettings={editable ? () => setParams({ tab: "settings" }) : undefined}
+                />
               )
             )}
           </div>
@@ -487,15 +499,29 @@ function PracticePanel() {
 
 /** The Rules of Engagement at a glance: on file or not, who signed them, and
  *  what is missing. A Lead or Admin changes them under Settings. */
-function RoeStatusPanel({ project: e, onSettings }: { project: Project; onSettings?: () => void }) {
+function RoeStatusPanel({
+  project: e,
+  outside,
+  onSettings,
+}: {
+  project: Project;
+  /** Targets the authorization on record does not cover. */
+  outside: number;
+  onSettings?: () => void;
+}) {
   const missing = roeParts(e);
+  const record = e.authorization ?? null;
   return (
     <Panel>
       <PanelHeader
         eyebrow="Authorization"
         title="Rules of Engagement"
         actions={
-          e.roe_document ? (
+          record ? (
+            <Badge tone="accent" mono>
+              version {record.version}
+            </Badge>
+          ) : e.roe_document ? (
             <Badge tone="accent" mono>
               <CircleCheck /> on file
             </Badge>
@@ -527,13 +553,18 @@ function RoeStatusPanel({ project: e, onSettings }: { project: Project; onSettin
         {missing.length > 0 && e.roe_document && (
           <p className="text-[var(--sev-medium)]">Missing: {roeMissingWords(e)}.</p>
         )}
+        {outside > 0 && (
+          <p className="text-[var(--sev-medium)]">
+            {outside === 1 ? "1 target is" : `${outside} targets are`} not in the authorization on record.
+          </p>
+        )}
         {onSettings && (
           <button
             type="button"
             onClick={onSettings}
             className="text-xs font-medium text-accent-text underline-offset-2 hover:text-fg hover:underline"
           >
-            Change in Settings
+            {record ? "Amend in Settings" : "Change in Settings"}
           </button>
         )}
       </PanelBody>

@@ -159,6 +159,11 @@ export interface ScanStage {
   seconds: number | null;
   requests: number;
   detail: string;
+  /** Its impact class in this plan (features/scans/impact.ts); absent on a
+   *  stage that sends nothing and on older runs. */
+  impact?: string;
+  /** What was sent under each impact class while it ran: {class: requests}. */
+  sent?: Record<string, number>;
 }
 
 export type ScanExecutorState = "alive" | "late" | "lost" | "stopped";

@@ -1,0 +1,698 @@
+{
+ "id": "riftscope_test_sources",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Test cases to the checks that test them (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-12",
+ "written_for": {
+  "owasp_wstg": "4.2",
+  "owasp_api_top10": "2023"
+ },
+ "frameworks": [
+  {
+   "key": "wstg",
+   "standard": "owasp_wstg"
+  },
+  {
+   "key": "api_top10",
+   "standard": "owasp_api_top10",
+   "area": "API"
+  }
+ ],
+ "note": "Neither list says which check of a tool tests which of its cases, so this table is this product's reading and no publisher's. Per case: the sources that test it (a built-in check, a destructive class, an input test, an engine, the crawl, a claim an oracle judges for a model, a kind of design rule), each in full or partly; the weaknesses (CWE) a finding of which is the case's whoever filed it; and whether only a scan that carried a session tested it. A case with no source is a person's to test. 'full' means the check asks what the case asks, of the places a scan reaches, not that a person could find nothing more. A source of kind 'input' with a group stands for every input test the engine keeps in that group. The weakness of a 'model' source is its claim's own and is not repeated here. A note is the reason a source was placed as it is.",
+ "cases": {
+  "WSTG-INFO-01": {},
+  "WSTG-INFO-02": {
+   "sources": [
+    {"kind": "check", "key": "banner_disclosure", "depth": "partly"}
+   ],
+   "note": "Four headers of one page: a server that names itself nowhere reads clean."
+  },
+  "WSTG-INFO-03": {
+   "sources": [
+    {"kind": "check", "key": "well_known_files", "depth": "full"}
+   ]
+  },
+  "WSTG-INFO-04": {
+   "sources": [
+    {"kind": "check", "key": "network_services", "depth": "partly"},
+    {"kind": "check", "key": "host_discovery", "depth": "partly"}
+   ]
+  },
+  "WSTG-INFO-05": {
+   "sources": [
+    {"kind": "check", "key": "client_scripts", "depth": "partly", "cwes": ["CWE-798", "CWE-540"]},
+    {"kind": "engine", "key": "zap", "depth": "partly"}
+   ],
+   "cwes": ["CWE-540", "CWE-615"]
+  },
+  "WSTG-INFO-06": {
+   "sources": [
+    {"kind": "crawl", "key": "crawl", "depth": "partly"}
+   ]
+  },
+  "WSTG-INFO-07": {
+   "sources": [
+    {"kind": "crawl", "key": "crawl", "depth": "partly"}
+   ]
+  },
+  "WSTG-INFO-08": {
+   "sources": [
+    {"kind": "check", "key": "banner_disclosure", "depth": "partly"},
+    {"kind": "check", "key": "client_scripts", "depth": "partly", "cwes": ["CWE-1395"]}
+   ]
+  },
+  "WSTG-INFO-09": {
+   "sources": [
+    {"kind": "engine", "key": "nuclei", "depth": "partly"}
+   ]
+  },
+  "WSTG-INFO-10": {},
+  "WSTG-CONF-01": {
+   "sources": [
+    {"kind": "check", "key": "network_services", "depth": "partly"}
+   ],
+   "cwes": ["CWE-668"]
+  },
+  "WSTG-CONF-02": {
+   "sources": [
+    {"kind": "check", "key": "security_headers", "depth": "partly"},
+    {"kind": "check", "key": "verbose_errors", "depth": "partly"},
+    {"kind": "engine", "key": "nuclei", "depth": "partly"},
+    {"kind": "engine", "key": "zap", "depth": "partly"}
+   ],
+   "cwes": ["CWE-16", "CWE-1395"]
+  },
+  "WSTG-CONF-03": {
+   "sources": [
+    {"kind": "check", "key": "sensitive_files", "depth": "partly"}
+   ]
+  },
+  "WSTG-CONF-04": {
+   "sources": [
+    {"kind": "check", "key": "sensitive_files", "depth": "partly"},
+    {"kind": "check", "key": "directory_listing", "depth": "partly"}
+   ],
+   "cwes": ["CWE-538", "CWE-548", "CWE-530"]
+  },
+  "WSTG-CONF-05": {
+   "sources": [
+    {"kind": "engine", "key": "nuclei", "depth": "partly"},
+    {"kind": "crawl", "key": "crawl", "depth": "partly"},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-862"]}
+   ],
+   "note": "The paths a page's scripts name (the crawl reads them, an administration first), and the pages of a higher account asked for as a lower one."
+  },
+  "WSTG-CONF-06": {
+   "sources": [
+    {"kind": "check", "key": "http_methods", "depth": "partly"}
+   ],
+   "cwes": ["CWE-650"],
+   "note": "One OPTIONS request and the Allow header: no other method is sent."
+  },
+  "WSTG-CONF-07": {
+   "sources": [
+    {"kind": "check", "key": "transport_security", "depth": "partly"},
+    {"kind": "check", "key": "security_headers", "depth": "full", "subtest": "hsts", "marks": ["strict-transport-security"]}
+   ],
+   "note": "The header is read by the header check; the transport check asks only whether the site answers in cleartext."
+  },
+  "WSTG-CONF-08": {
+   "sources": [
+    {"kind": "check", "key": "well_known_files", "depth": "partly", "cwes": ["CWE-942"]},
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-264"], "subtest": "20016"}
+   ],
+   "cwes": ["CWE-942"],
+   "note": "Both policy files read, and one that lets any domain read reported; ZAP's attack asks for them as well."
+  },
+  "WSTG-CONF-09": {},
+  "WSTG-CONF-10": {
+   "sources": [
+    {"kind": "check", "key": "client_scripts", "depth": "partly", "cwes": ["CWE-610"]}
+   ],
+   "cwes": ["CWE-610"],
+   "note": "Names under the target's own domain that the pages and scripts lead to, looked up (scanning/storage_names.py)."
+  },
+  "WSTG-CONF-11": {
+   "sources": [
+    {"kind": "check", "key": "client_scripts", "depth": "partly", "cwes": ["CWE-200"], "marks": ["cloud storage"]}
+   ],
+   "note": "The cloud storage addresses they name: listed, nothing asked of them."
+  },
+  "WSTG-IDNT-01": {
+   "sources": [
+    {"kind": "design", "key": "permission", "depth": "partly", "cwes": ["CWE-285", "CWE-306"]},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-862"]}
+   ],
+   "note": "What a design document says each role may reach, asked as each account (scanning/design_checks.py), and what a higher account is shown, asked for as a lower one."
+  },
+  "WSTG-IDNT-02": {},
+  "WSTG-IDNT-03": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-269"], "subtest": "function_writes"}
+   ],
+   "note": "Who may make an account: a function that makes accounts, sent as a lower account asking for a higher role (scanning/function_writes.py)."
+  },
+  "WSTG-IDNT-04": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-204", "CWE-208"], "subtest": "wrong_passwords"},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-204"], "subtest": "reset_form"}
+   ],
+   "cwes": ["CWE-203", "CWE-204", "CWE-208"],
+   "note": "The target's own sign-in, sent wrong passwords for a name that exists and one that does not, and the reset form its settings name (scanning/signin_tests.py)."
+  },
+  "WSTG-IDNT-05": {},
+  "WSTG-ATHN-01": {
+   "sources": [
+    {"kind": "check", "key": "transport_security", "depth": "partly"},
+    {"kind": "check", "key": "page_content", "depth": "partly", "cwes": ["CWE-319"]}
+   ],
+   "cwes": ["CWE-523"]
+  },
+  "WSTG-ATHN-02": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-1392"], "subtest": "default_passwords"},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-1392"], "note": "…and the login the scan itself was given, read offline."}
+   ],
+   "cwes": ["CWE-1392", "CWE-798"]
+  },
+  "WSTG-ATHN-03": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-307"], "subtest": "lockout"},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-307"], "subtest": "code_step"},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-307"], "subtest": "default_passwords"}
+   ],
+   "cwes": ["CWE-307"]
+  },
+  "WSTG-ATHN-04": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-306"], "subtest": "unauthenticated"},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-306"], "note": "Pages behind the login asked for with no session, and the signed-in page asked for before the one-time code."},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-304"]},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-304"], "subtest": "code_step", "note": "…and a one-time code that was made up, sent to the code step."}
+   ],
+   "cwes": ["CWE-287", "CWE-304", "CWE-306"]
+  },
+  "WSTG-ATHN-05": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-539"], "subtest": "remember_me"},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-1004", "CWE-614"], "subtest": "remember_me", "marks": ["remember-me"]}
+   ],
+   "cwes": ["CWE-539"],
+   "note": "What a remember-me cookie holds, and the flags it lacks beside the session cookie's (scanning/session_lifetime.py), where the login offers one."
+  },
+  "WSTG-ATHN-06": {
+   "sources": [
+    {"kind": "check", "key": "page_content", "depth": "full", "cwes": ["CWE-525"]},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-524"], "note": "Cache deception, at the end of the access matrix."}
+   ],
+   "cwes": ["CWE-525", "CWE-524"],
+   "needs_session": true
+  },
+  "WSTG-ATHN-07": {
+   "cwes": ["CWE-521"]
+  },
+  "WSTG-ATHN-08": {},
+  "WSTG-ATHN-09": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639"], "subtest": "object_writes", "marks": ["another account's password"]},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-613"], "subtest": "object_writes", "marks": ["password is changed"]}
+   ],
+   "cwes": ["CWE-640", "CWE-620"],
+   "note": "A function that sets a password, sent for one account by another (scanning/api_objects.py). Of the class's findings only that one is this case's."
+  },
+  "WSTG-ATHN-10": {},
+  "WSTG-ATHZ-01": {
+   "sources": [
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-22"]},
+    {"kind": "model", "key": "traversal", "depth": "partly"}
+   ],
+   "cwes": ["CWE-22"]
+  },
+  "WSTG-ATHZ-02": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-306"], "subtest": "unauthenticated"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-862"], "subtest": "object_writes", "note": "A function that writes to a higher account's object, sent as a lower one."},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-862", "CWE-306"], "subtest": "function_writes", "note": "A higher account's function that makes or removes one, sent as a lower one."},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-862"], "note": "What a higher account is shown, asked for as a lower one."},
+    {"kind": "design", "key": "permission", "depth": "partly", "cwes": ["CWE-285", "CWE-306"]}
+   ],
+   "cwes": ["CWE-285", "CWE-862", "CWE-863"]
+  },
+  "WSTG-ATHZ-03": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "registration"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-269"], "subtest": "function_writes", "note": "A lower account that makes an account with a higher role."},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "properties"},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-862"]},
+    {"kind": "model", "key": "property_not_offered", "depth": "partly"}
+   ],
+   "cwes": ["CWE-269", "CWE-915"],
+   "note": "A property an account should not set: at registration, and one an object shows and its write does not offer."
+  },
+  "WSTG-ATHZ-04": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639"], "subtest": "object_numbers"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639"], "subtest": "object_writes"},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-639"], "note": "What one account is shown, asked for as another of the same rank."},
+    {"kind": "design", "key": "ownership", "depth": "partly", "cwes": ["CWE-639", "CWE-862"]},
+    {"kind": "model", "key": "object_of_another", "depth": "partly"},
+    {"kind": "model", "key": "write_of_another", "depth": "partly"}
+   ],
+   "cwes": ["CWE-639"]
+  },
+  "WSTG-SESS-01": {
+   "sources": [
+    {"kind": "check", "key": "insecure_cookies", "depth": "partly"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-347"], "subtest": "forged_token"},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-347", "CWE-321"], "note": "A token read offline: no signature, or a well-known secret."},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-330"], "note": "How the identifiers of two sign-ins are made, and a session that an account's later sign-in leaves standing (scanning/session_lifetime.py)."},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-613"], "marks": ["after another sign-in"]}
+   ],
+   "cwes": ["CWE-321", "CWE-347", "CWE-330"]
+  },
+  "WSTG-SESS-02": {
+   "sources": [
+    {"kind": "check", "key": "insecure_cookies", "depth": "partly"}
+   ],
+   "cwes": ["CWE-614", "CWE-1004", "CWE-1275"],
+   "note": "Four attributes, of the cookies the first pages and the sign-in set."
+  },
+  "WSTG-SESS-03": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-384"]}
+   ],
+   "cwes": ["CWE-384"],
+   "note": "Whether signing in issues anything new: no identifier is planted."
+  },
+  "WSTG-SESS-04": {
+   "sources": [
+    {"kind": "check", "key": "page_content", "depth": "partly", "cwes": ["CWE-525"]}
+   ],
+   "needs_session": true
+  },
+  "WSTG-SESS-05": {
+   "sources": [
+    {"kind": "check", "key": "page_content", "depth": "partly", "cwes": ["CWE-352"]},
+    {"kind": "input", "group": "form", "depth": "partly"},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-352"], "subtest": "sign_in_flow", "note": "An authorization request of the sign-in with neither state nor a code challenge, where the scan's browser traced the sign-in."}
+   ],
+   "cwes": ["CWE-352"]
+  },
+  "WSTG-SESS-06": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-613"], "marks": ["after logout"]}
+   ],
+   "cwes": ["CWE-613"]
+  },
+  "WSTG-SESS-07": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-613"], "marks": ["no expiry", "valid for a long time", "without a request"]},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-613"], "subtest": "forged_token", "marks": ["has expired"], "note": "A token whose expiry is past, taken (scanning/token_attacks.py)."}
+   ],
+   "note": "A token that carries no expiry, or one good for longer than a day, read offline: no session is left idle."
+  },
+  "WSTG-SESS-08": {},
+  "WSTG-SESS-09": {
+   "sources": [
+    {"kind": "check", "key": "insecure_cookies", "depth": "partly"},
+    {"kind": "check", "key": "transport_security", "depth": "partly"}
+   ]
+  },
+  "WSTG-INPV-01": {
+   "sources": [
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"]},
+    {"kind": "input", "key": "special_characters", "depth": "partly"},
+    {"kind": "model", "key": "script", "depth": "partly"},
+    {"kind": "model", "key": "reflection", "depth": "partly"}
+   ],
+   "cwes": ["CWE-79"]
+  },
+  "WSTG-INPV-02": {
+   "sources": [
+    {"kind": "input", "key": "special_characters", "depth": "partly"},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-79"], "subtest": "mutations", "note": "Markup written through a mutation and read back where it is shown."}
+   ]
+  },
+  "WSTG-INPV-03": {
+   "sources": [
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-650"]},
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-16"], "subtest": "10058"},
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-348"], "subtest": "40038"}
+   ],
+   "note": "A page refused to one account asked again by HEAD (the access matrix, with two accounts), and ZAP's attack."
+  },
+  "WSTG-INPV-04": {
+   "sources": [
+    {"kind": "input", "key": "duplicate_parameter", "depth": "partly"}
+   ],
+   "cwes": ["CWE-235"]
+  },
+  "WSTG-INPV-05": {
+   "sources": [
+    {"kind": "attack", "key": "active_sql_injection", "depth": "partly"},
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-89"]},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-89"], "subtest": "endpoint"},
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-943"], "note": "An operator of a document database, sent in a query parameter."},
+    {"kind": "input", "key": "special_characters", "depth": "partly"},
+    {"kind": "model", "key": "sql", "depth": "partly"},
+    {"kind": "model", "key": "query_operator", "depth": "partly"}
+   ],
+   "cwes": ["CWE-89", "CWE-943"]
+  },
+  "WSTG-INPV-06": {
+   "sources": [
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-90"], "subtest": "40015"}
+   ],
+   "cwes": ["CWE-90"]
+  },
+  "WSTG-INPV-07": {
+   "sources": [
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-611"], "subtest": "90023"},
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-91"], "subtest": "90017"}
+   ],
+   "cwes": ["CWE-611", "CWE-91"]
+  },
+  "WSTG-INPV-08": {
+   "sources": [
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-97"], "subtest": "40009"}
+   ],
+   "cwes": ["CWE-97"]
+  },
+  "WSTG-INPV-09": {
+   "sources": [
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-643"], "subtest": "90021"}
+   ],
+   "cwes": ["CWE-643"]
+  },
+  "WSTG-INPV-10": {},
+  "WSTG-INPV-11": {
+   "sources": [
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-22"]},
+    {"kind": "model", "key": "traversal", "depth": "partly"}
+   ],
+   "cwes": ["CWE-94", "CWE-98"]
+  },
+  "WSTG-INPV-12": {
+   "sources": [
+    {"kind": "attack", "key": "command_injection", "depth": "partly"},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-78"], "subtest": "mutations"},
+    {"kind": "model", "key": "command", "depth": "partly"}
+   ],
+   "cwes": ["CWE-78"]
+  },
+  "WSTG-INPV-13": {
+   "cwes": ["CWE-134"]
+  },
+  "WSTG-INPV-14": {
+   "sources": [
+    {"kind": "attack", "key": "file_upload_abuse", "depth": "partly"}
+   ]
+  },
+  "WSTG-INPV-15": {
+   "sources": [
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-113"]}
+   ],
+   "cwes": ["CWE-113", "CWE-444"],
+   "note": "CWE-444 (smuggling) is here for a finding a person or an engine files: no check of ours files it."
+  },
+  "WSTG-INPV-16": {},
+  "WSTG-INPV-17": {
+   "sources": [
+    {"kind": "check", "key": "host_header", "depth": "partly"}
+   ],
+   "cwes": ["CWE-644"],
+   "note": "Forwarding headers on one GET: the Host header itself is never changed."
+  },
+  "WSTG-INPV-18": {
+   "sources": [
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-1336"]},
+    {"kind": "model", "key": "template", "depth": "partly"}
+   ],
+   "cwes": ["CWE-1336"],
+   "note": "By GET: query parameters, the path, a few headers, cookies. A body's fields only for a function a person marked as one that reads."
+  },
+  "WSTG-INPV-19": {
+   "sources": [
+    {"kind": "check", "key": "out_of_band", "depth": "partly"},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-918"], "subtest": "mutations", "note": "An address handed to a mutation, and fetched."},
+    {"kind": "model", "key": "fetch", "depth": "partly"}
+   ],
+   "cwes": ["CWE-918"]
+  },
+  "WSTG-ERRH-01": {
+   "sources": [
+    {"kind": "check", "key": "verbose_errors", "depth": "partly"},
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-209", "CWE-20"]},
+    {"kind": "input", "key": "oversized", "depth": "partly"},
+    {"kind": "input", "key": "unicode_text", "depth": "partly"},
+    {"kind": "input", "key": "nul_byte", "depth": "partly"},
+    {"kind": "input", "key": "array_parameter", "depth": "partly"}
+   ],
+   "cwes": ["CWE-209"],
+   "note": "One request for a path that is not there, and what other tests provoke."
+  },
+  "WSTG-ERRH-02": {
+   "sources": [
+    {"kind": "check", "key": "verbose_errors", "depth": "partly"},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-209"], "subtest": "endpoint"}
+   ],
+   "cwes": ["CWE-209"]
+  },
+  "WSTG-CRYP-01": {
+   "sources": [
+    {"kind": "check", "key": "tls_certificate", "depth": "partly"}
+   ],
+   "cwes": ["CWE-295", "CWE-297", "CWE-324", "CWE-326", "CWE-327", "CWE-328"]
+  },
+  "WSTG-CRYP-02": {
+   "sources": [
+    {"kind": "engine", "key": "zap_active", "depth": "partly", "cwes": ["CWE-209"], "subtest": "90024"}
+   ],
+   "note": "ZAP files its padding-oracle alert as an error message that says too much."
+  },
+  "WSTG-CRYP-03": {
+   "sources": [
+    {"kind": "check", "key": "transport_security", "depth": "partly"},
+    {"kind": "check", "key": "page_content", "depth": "partly", "cwes": ["CWE-319"]}
+   ],
+   "cwes": ["CWE-319"]
+  },
+  "WSTG-CRYP-04": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-347", "CWE-321"]}
+   ],
+   "note": "A token with no signature, or signed with a secret from a public list."
+  },
+  "WSTG-BUSL-01": {
+   "sources": [
+    {"kind": "input", "key": "required_empty", "depth": "partly", "note": "…with the rules only a page's script knows, where a scan could ask."},
+    {"kind": "input", "key": "too_long", "depth": "partly"},
+    {"kind": "input", "key": "too_short", "depth": "partly"},
+    {"kind": "input", "key": "pattern_mismatch", "depth": "partly"},
+    {"kind": "input", "key": "wrong_type", "depth": "partly"},
+    {"kind": "input", "key": "below_min", "depth": "partly"},
+    {"kind": "input", "key": "above_max", "depth": "partly"},
+    {"kind": "input", "key": "negative_number", "depth": "partly"},
+    {"kind": "input", "key": "not_an_option", "depth": "partly"},
+    {"kind": "input", "key": "zero_amount", "depth": "partly"},
+    {"kind": "input", "key": "huge_number", "depth": "partly"},
+    {"kind": "input", "key": "decimal_places", "depth": "partly"},
+    {"kind": "input", "key": "exponent_number", "depth": "partly"},
+    {"kind": "input", "key": "impossible_date", "depth": "partly"},
+    {"kind": "input", "group": "asked", "depth": "partly"},
+    {"kind": "attack", "key": "api_input_validation", "depth": "partly", "cwes": ["CWE-1284", "CWE-1287"], "note": "…and what an API's specification states of a body, asked of the function."},
+    {"kind": "model", "key": "value_out_of_range", "depth": "partly"}
+   ],
+   "cwes": ["CWE-602", "CWE-1284", "CWE-1287"]
+  },
+  "WSTG-BUSL-02": {
+   "sources": [
+    {"kind": "input", "group": "kept", "depth": "partly"},
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-472"]}
+   ],
+   "cwes": ["CWE-472"],
+   "note": "A recorded flow, run again with one thing wrong each time (app/scanning/flows.py): a settled value changed, a step sent twice — one after the other and at the same instant — and a step left out."
+  },
+  "WSTG-BUSL-03": {
+   "sources": [
+    {"kind": "input", "group": "kept", "depth": "partly"},
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-472"]},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "properties"}
+   ],
+   "note": "What the application relies on and a visitor is not meant to change: a hidden, read-only or disabled field, a value an earlier step settled, a property a write does not offer."
+  },
+  "WSTG-BUSL-04": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-208"], "subtest": "wrong_passwords"},
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-362"]}
+   ],
+   "note": "A sign-in that answers later for a name that exists, and a step sent twice at the same instant."
+  },
+  "WSTG-BUSL-05": {
+   "sources": [
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-837", "CWE-362"]}
+   ],
+   "cwes": ["CWE-837"]
+  },
+  "WSTG-BUSL-06": {
+   "sources": [
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-841"]}
+   ],
+   "cwes": ["CWE-841"]
+  },
+  "WSTG-BUSL-07": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-307"], "subtest": "lockout"},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-307"], "subtest": "default_passwords"}
+   ]
+  },
+  "WSTG-BUSL-08": {
+   "sources": [
+    {"kind": "attack", "key": "file_upload_abuse", "depth": "partly"}
+   ],
+   "cwes": ["CWE-434"],
+   "note": "Two upload forms, five files, and a finding only for a file served again."
+  },
+  "WSTG-BUSL-09": {
+   "sources": [
+    {"kind": "attack", "key": "file_upload_abuse", "depth": "partly"}
+   ]
+  },
+  "WSTG-CLNT-01": {
+   "sources": [
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"], "subtest": "browser", "marks": ["own script writes"]}
+   ],
+   "note": "The scan's browser, asked whether a page's own script writes a parameter into the page (scanning/dom_xss.py): only where one ran."
+  },
+  "WSTG-CLNT-02": {
+   "sources": [
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"], "subtest": "browser", "marks": ["(confirmed in a browser)", "own script writes"]}
+   ],
+   "note": "…and whether a script placed in a reflecting parameter runs there. A reflection no browser confirmed is the reflection case's, not this one's."
+  },
+  "WSTG-CLNT-03": {
+   "sources": [
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"]}
+   ]
+  },
+  "WSTG-CLNT-04": {
+   "sources": [
+    {"kind": "check", "key": "open_redirect", "depth": "partly"},
+    {"kind": "model", "key": "redirect", "depth": "partly"}
+   ],
+   "cwes": ["CWE-601"],
+   "note": "What the server writes: a page's script that reads the address and navigates is not loaded."
+  },
+  "WSTG-CLNT-05": {},
+  "WSTG-CLNT-06": {
+   "sources": [
+    {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"], "marks": ["follows as an address"]}
+   ],
+   "note": "A value at the start of the address a script, a frame or a link loads."
+  },
+  "WSTG-CLNT-07": {
+   "sources": [
+    {"kind": "check", "key": "cors_misconfig", "depth": "full"}
+   ],
+   "cwes": ["CWE-942", "CWE-346"]
+  },
+  "WSTG-CLNT-08": {},
+  "WSTG-CLNT-09": {
+   "sources": [
+    {"kind": "check", "key": "security_headers", "depth": "partly", "cwes": ["CWE-1021"], "subtest": "frame_options", "marks": ["x-frame-options"]}
+   ],
+   "cwes": ["CWE-1021"],
+   "note": "Of the headers filed under CWE-1021, the one that says who may frame the page: a missing content policy or opener policy is another case's."
+  },
+  "WSTG-CLNT-10": {},
+  "WSTG-CLNT-11": {},
+  "WSTG-CLNT-12": {
+   "sources": [
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-922"], "subtest": "storage"}
+   ],
+   "cwes": ["CWE-922"],
+   "note": "Whether the session's token is kept in the page's storage, read where the scan's browser signed in."
+  },
+  "WSTG-CLNT-13": {},
+  "WSTG-APIT-01": {
+   "sources": [
+    {"kind": "check", "key": "graphql", "depth": "partly"},
+    {"kind": "check", "key": "api_exposure", "depth": "partly"}
+   ]
+  },
+  "API1:2023": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639"], "subtest": "object_numbers"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639", "CWE-862", "CWE-306"], "subtest": "object_writes"},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-639"], "note": "An object of one account under an approved function, asked for as another account and as nobody (scanning/api_objects.py)."},
+    {"kind": "design", "key": "ownership", "depth": "partly", "cwes": ["CWE-639", "CWE-862"]},
+    {"kind": "model", "key": "object_of_another", "depth": "partly"},
+    {"kind": "model", "key": "write_of_another", "depth": "partly"}
+   ],
+   "cwes": ["CWE-639"]
+  },
+  "API2:2023": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-347"], "subtest": "forged_token"},
+    {"kind": "check", "key": "session_management", "depth": "partly", "cwes": ["CWE-347", "CWE-321", "CWE-613"], "note": "The token the scan holds, read offline: its signature, its secret, its expiry."}
+   ],
+   "cwes": ["CWE-287", "CWE-347", "CWE-1392", "CWE-307", "CWE-321", "CWE-613"]
+  },
+  "API3:2023": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "properties"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-915"], "subtest": "registration"},
+    {"kind": "model", "key": "property_not_offered", "depth": "partly"}
+   ],
+   "cwes": ["CWE-915"],
+   "note": "A property an object shows and its write does not offer, noted by one run and sent back changed by a later one (scanning/api_properties.py)."
+  },
+  "API4:2023": {
+   "sources": [
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-799", "CWE-770"], "subtest": "endpoint"},
+    {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-770"], "note": "A list's page-size parameter asked for far more (scanning/resource_limits.py)."}
+   ],
+   "cwes": ["CWE-770", "CWE-799"],
+   "note": "Batched queries at a GraphQL endpoint: an API that has none is not asked."
+  },
+  "API5:2023": {
+   "sources": [
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-306"], "subtest": "unauthenticated"},
+    {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-269", "CWE-862", "CWE-306"], "subtest": "function_writes", "note": "A higher account's function that makes or removes accounts, sent as a lower account (scanning/function_writes.py)."},
+    {"kind": "check", "key": "access_matrix", "depth": "partly", "cwes": ["CWE-862"]},
+    {"kind": "design", "key": "permission", "depth": "partly", "cwes": ["CWE-285", "CWE-306"]}
+   ],
+   "cwes": ["CWE-285", "CWE-306", "CWE-862", "CWE-269"]
+  },
+  "API6:2023": {
+   "sources": [
+    {"kind": "attack", "key": "business_flow", "depth": "partly", "cwes": ["CWE-841", "CWE-837", "CWE-362"]}
+   ]
+  },
+  "API7:2023": {
+   "sources": [
+    {"kind": "check", "key": "out_of_band", "depth": "partly"},
+    {"kind": "check", "key": "graphql", "depth": "partly", "cwes": ["CWE-918"], "subtest": "mutations"},
+    {"kind": "model", "key": "fetch", "depth": "partly"}
+   ],
+   "cwes": ["CWE-918"]
+  },
+  "API8:2023": {
+   "sources": [
+    {"kind": "check", "key": "security_headers", "depth": "partly"},
+    {"kind": "check", "key": "cors_misconfig", "depth": "partly"},
+    {"kind": "check", "key": "verbose_errors", "depth": "partly"},
+    {"kind": "check", "key": "tls_certificate", "depth": "partly"}
+   ]
+  },
+  "API9:2023": {
+   "sources": [
+    {"kind": "check", "key": "api_exposure", "depth": "partly"}
+   ]
+  },
+  "API10:2023": {}
+ }
+}

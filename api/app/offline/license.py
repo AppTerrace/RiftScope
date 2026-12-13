@@ -1,7 +1,10 @@
 """Signed license files.
 
 A license is a small payload — org, edition, limits, issue/expiry dates —
-signed with the vendor's Ed25519 key and verified fully offline. An expired
+signed with the vendor's key and verified fully offline. The ``signature``
+field is the Ed25519 signature every build reads; a license signed with
+another scheme, or with two, carries them in ``riftsig``
+(app/offline/signing.py, docs/adr/0030-crypto-agility.md). An expired
 license keeps working for a grace period (14 days by default) so a key rotation
 or a clock skew does not halt an air-gapped assessment. What a license allows is
 decided in app/entitlements.py; docs/licensing.md is the contract with the
@@ -13,15 +16,13 @@ license issued for a newer build still installs here.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import StrEnum
 
-from app.offline import signing
+from app.offline import schemes, signing
 
 GRACE_DAYS = 14
 # A license is a few hundred bytes; anything much larger is not one.
@@ -109,6 +110,8 @@ class LicenseStatus:
     # The signature did not verify against the key it was checked with (another
     # trusted key may still verify it).
     bad_signature: bool = False
+    # The id of the key whose signature verified ("" when none did).
+    signed_by: str = ""
 
     @property
     def allows_mutations(self) -> bool:
@@ -120,15 +123,70 @@ def _canon(obj: dict) -> bytes:
 
 
 def issue(lic: License, signer: signing.Signer) -> bytes:
-    """Vendor-side: produce a signed .riftlicense file."""
+    """Vendor-side: produce a signed .riftlicense file. A role key's
+    certificate goes in the wrapper beside its signature
+    (app/offline/hierarchy.py); a build from before role keys reads past it
+    and refuses the license, as it would any key it does not know.
+
+    A signer of one Ed25519 key writes what was always written. With a key of
+    another scheme, or several keys, the wrapper gains ``riftsig``: every
+    signature with its scheme. ``signature`` stays the Ed25519 one, so a build
+    from before schemes had identifiers still reads the license by it."""
     payload = _canon(lic.payload())
-    signature = signer.sign(payload)
-    wrapper = {
+    fields = signing.wrapper_fields(signer.signatures(payload))
+    wrapper: dict = {
         "payload": payload.decode("utf-8"),
-        "signature": base64.b64encode(signature).decode("ascii"),
+        **({"signature": fields.pop("signature")} if "signature" in fields else {}),
         "key_id": signer.key_id(),
+        **fields,
     }
     return json.dumps(wrapper, indent=2).encode("utf-8")
+
+
+def same_license(a: bytes, b: bytes) -> bool:
+    """True iff two license files are one license from the same keys: the
+    same bytes, or bytes that differ only in a signature of a scheme that
+    signs anew each time.
+
+    ML-DSA-65 is such a scheme: its signature of the same payload is
+    different at every signing (docs/adr/0030-crypto-agility.md). The
+    vendor's server signs a license bound to an installation when it is
+    asked for it, so with a second key it answers two update checks with
+    two files that are one license; installing the second would add a
+    license record and an audit entry at every check. Anything else that
+    differs (the payload, the key, a certificate, which schemes signed, the
+    Ed25519 signature, which one key always makes the same for the same
+    payload) makes them two licenses.
+
+    Neither file is verified here: a caller that goes on to install the
+    second one has it verified then."""
+    if a.strip() == b.strip():
+        return True
+    left = _without_randomized_signatures(a)
+    return left is not None and left == _without_randomized_signatures(b)
+
+
+def _without_randomized_signatures(document: bytes) -> dict | None:
+    """A license file's wrapper with the bytes of every signature of a scheme
+    other than Ed25519 left out; None for what is not a license file."""
+    if len(document) > MAX_LICENSE_BYTES:
+        return None
+    try:
+        wrapper = json.loads(document.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(wrapper, dict):
+        return None
+    held = wrapper.get(signing.WRAPPER_FIELD)
+    if isinstance(held, dict) and isinstance(held.get("signatures"), list):
+        entries = [
+            {k: v for k, v in e.items() if k != "signature" or e.get("alg") == schemes.DEFAULT}
+            if isinstance(e, dict)
+            else e
+            for e in held["signatures"]
+        ]
+        wrapper[signing.WRAPPER_FIELD] = {**held, "signatures": entries}
+    return wrapper
 
 
 def _invalid(message: str) -> LicenseStatus:
@@ -234,11 +292,16 @@ def _grace_end(expires: date, grace_days: int) -> date:
 
 def verify(
     data: bytes,
-    public_key_pem: bytes,
+    public_key_pem: bytes | signing.Check,
     today: date | None = None,
     installation_id: str | None = None,
 ) -> LicenseStatus:
     """Verify a license's signature and compute its state (valid/grace/expired).
+
+    ``public_key_pem`` is one public key, whose own signature the license must
+    carry, or a check that knows every key the installation trusts, the role
+    keys a root endorsed and what the vendor has revoked
+    (app/offline/hierarchy.py).
 
     ``today`` is the date expiry is judged against. The running service passes
     the later of the wall clock and the latest date it has ever observed (see
@@ -255,22 +318,49 @@ def verify(
         return _invalid("License file is malformed")
     if not isinstance(wrapper, dict):
         return _invalid("License file is malformed")
-    payload_str, signature_b64 = wrapper.get("payload"), wrapper.get("signature")
-    if not isinstance(payload_str, str) or not isinstance(signature_b64, str):
+    payload_str = wrapper.get("payload")
+    if not isinstance(payload_str, str):
         return _invalid("License file is malformed")
     try:
-        signature = base64.b64decode(signature_b64, validate=True)
-    except (binascii.Error, ValueError):
+        # The ``riftsig`` envelope where the license has one (each signature
+        # with its scheme), otherwise its ``signature``: Ed25519.
+        signature = signing.sealed_in(wrapper)
+    except ValueError:
         return _invalid("License file is malformed")
 
-    if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
-        status = _invalid("License signature does not verify against the trusted vendor key")
+    not_trusted = "License signature does not verify against the trusted vendor key"
+    if isinstance(public_key_pem, bytes):
+        ok = signing.verify_sealed(public_key_pem, payload_str.encode("utf-8"), signature)
+        signed_by, refusal = (signing.key_id(public_key_pem) if ok else ""), not_trusted
+    else:
+        hint = wrapper.get("key_id")
+        try:
+            signed_by = public_key_pem(
+                payload_str.encode("utf-8"),
+                signature,
+                wrapper.get("certificate"),
+                hint if isinstance(hint, str) else None,
+            )
+        except signing.SignatureRefused as e:
+            signed_by = ""
+            refusal = not_trusted if e.code == "signature" else f"This license {e.reason}"
+    if not signed_by:
+        status = _invalid(refusal)
         status.bad_signature = True
         return status
     try:
         lic = _parse_payload(payload_str)
     except (ValueError, TypeError):
-        return _invalid("License payload is invalid")
+        status = _invalid("License payload is invalid")
+        status.signed_by = signed_by
+        return status
+    status = _state(lic, today, installation_id)
+    status.signed_by = signed_by
+    return status
+
+
+def _state(lic: License, today: date, installation_id: str | None) -> LicenseStatus:
+    """Where a license whose signature verified stands on ``today``."""
     if lic.instance and installation_id and lic.instance != installation_id:
         return LicenseStatus(
             LicenseState.INVALID,

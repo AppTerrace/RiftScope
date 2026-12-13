@@ -706,9 +706,24 @@ def test_the_plan_says_what_zap_cannot_promise() -> None:
         [{"function_id": "f1", "path": "/api/users", "method": "GET", "name": "Users"}],
         use_zap=True,
         zap_available=True,
+        # Told not to stay on its functions: ZAP runs, over what it is handed.
+        focus_only=False,
     )
     note = next(n for n in focus.notes if n.startswith("ZAP:"))
     assert "no spider" in note and "requested once (GET)" in note
+    # A Focus scan that stays on its functions does not run ZAP, and says so:
+    # ZAP asks the base address too, and over TLS its proxy sees no path.
+    stays = build_plan(
+        ScanProfile.FOCUS,
+        ScanIntensity.ACTIVE,
+        _target(),
+        [{"function_id": "f1", "path": "/api/users", "method": "GET", "name": "Users"}],
+        use_zap=True,
+        zap_available=True,
+    )
+    assert _TC.ZAP not in stays.test_classes
+    assert not any(n.startswith("ZAP:") for n in stays.notes)
+    assert any(n.startswith("Focus:") and "ZAP" in n for n in stays.notes)
 
 
 def test_scan_engines_endpoint_says_whether_zap_can_run(client, make_user, login, monkeypatch):

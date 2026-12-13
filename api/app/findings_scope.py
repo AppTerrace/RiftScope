@@ -336,6 +336,24 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         port = netscan.port_of(f.param or "")
         if port is not None and port not in set((scan.plan or {}).get("ports") or ()):
             return False
+        udp = netscan.udp_port_of(f.param or "")
+        if udp is not None and udp not in set((scan.plan or {}).get("udp_ports") or ()):
+            return False
+        # What only a greeting or a sign-in shows was not looked for by a run
+        # whose plan had none. A service that let a sign-in through without a
+        # valid password (``tcp/21:no-login:anonymous``) was found by the
+        # sign-in, not by the greeting (netcreds._open_door).
+        plan = scan.plan or {}
+        parts = (f.param or "").split(":", 2)
+        what = parts[1] if len(parts) > 1 else ""
+        signed_in = what.startswith("default-c") or (what == "no-login" and len(parts) > 2)
+        if signed_in and not plan.get("network_logins"):
+            return False
+        greeted = what == "no-login" and (f.param or "").startswith("tcp/")
+        if greeted and not signed_in and not plan.get("service_probes"):
+            return False
+        if f.param == "udp/services" and not plan.get("udp_ports"):
+            return False
         if (scan.plan or {}).get("network") and tc == TestClass.NETWORK_SERVICES.value:
             host = netscan.host_of(f.endpoint or "")
             if host not in set(entry.get("hosts") or ()):

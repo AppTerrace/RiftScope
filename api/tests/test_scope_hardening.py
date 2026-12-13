@@ -248,9 +248,17 @@ class _Echo(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = _answer
 
 
+class _EchoServer(http.server.ThreadingHTTPServer):
+    # The default backlog is 5. A test that opens twenty connections at once
+    # overflowed it on a busy machine: the kernel dropped a connection the
+    # proxy had been allowed to make, and the test failed on its own server
+    # (the full gate of 12 December 2026, on a machine running four shards).
+    request_queue_size = 128
+
+
 @pytest.fixture
 def echo_server():
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Echo)
+    server = _EchoServer(("127.0.0.1", 0), _Echo)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield server.server_address[1]

@@ -66,6 +66,19 @@ def _known_zone(name: str) -> str:
 ZoneName = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_known_zone)]
 
 
+def _installed_edition(value: str) -> str:
+    from app import top10
+
+    if value not in top10.editions():
+        raise ValueError(f"not an edition of the Top 10 that is installed: {value}")
+    return value
+
+
+# An edition of the OWASP Top 10: one of those the registry holds
+# (app/standards_registry.py), so that a list that was added can be chosen.
+Top10Edition = Annotated[str, Field(max_length=4), AfterValidator(_installed_edition)]
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,6 +103,12 @@ class MeOut(UserOut):
     # The installation requires a second factor and this account has not set
     # one up: it can do nothing else until it has (app/second_factor.py).
     must_enrol_second_factor: bool = False
+    # Not required, but this account runs scans or manages the installation
+    # and has no second factor: the web app suggests one.
+    second_factor_suggested: bool = False
+    # The password was made for this account by someone else: it can do
+    # nothing but change it until it has (POST /api/auth/password).
+    must_change_password: bool = False
     recovery_codes_left: int = 0
 
 
@@ -131,12 +150,39 @@ class RecoveryCodesOut(BaseModel):
     recovery_codes: list[str]
 
 
+class StepUpIn(BaseModel):
+    """Confirming who is signed in, before an action that asks for it: a code
+    (from the app, or a recovery code) where the account has a second
+    factor, its password where it has none."""
+
+    code: str | None = Field(default=None, min_length=1, max_length=64)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
+
+
 class SecondFactorChangeIn(BaseModel):
     """Turning the factor off or making new recovery codes: the password and
     a code (from the app, or a recovery code)."""
 
     password: str = Field(min_length=1, max_length=1024)
     code: str = Field(min_length=1, max_length=64)
+
+
+class SessionOut(BaseModel):
+    """One open session of an account: how and where it began, when it was
+    last used, when it ends at the latest, and whether it is the one asking."""
+
+    id: uuid.UUID
+    method: str
+    ip: str
+    user_agent: str
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+    current: bool = False
+
+
+class SessionsEndedOut(BaseModel):
+    ended: int
 
 
 class PasswordChangeIn(BaseModel):
@@ -240,6 +286,103 @@ class DocumentOut(BaseModel):
     uploaded_at: datetime
 
 
+class DailyHoursIO(BaseModel):
+    """The hours of the day testing is allowed in, in the project's time
+    zone. A period that runs past midnight belongs to the day it starts on.
+    ``days``: ISO weekdays, 1 (Monday) to 7; empty means every day."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    start: str = Field(alias="from", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(alias="to", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: list[int] = Field(default_factory=list, max_length=7)
+
+
+class AuthorizationScopeOut(BaseModel):
+    target_id: str
+    type: str = ""
+    hostname: str = ""
+    base_url: str = ""
+
+
+class AuthorizationOut(BaseModel):
+    """One version of a project's authorization record (app/authorization.py):
+    what the client's signatory permitted, and the document that says so."""
+
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    version: int
+    # "activation", "amendment", or "migration" for a version made from the
+    # project's own fields when records were introduced.
+    origin: str
+    in_force: bool = False
+    project_name: str = ""
+    organization_name: str = ""
+    # False once the project has been deleted: the record is what remains.
+    project_exists: bool = True
+    approver_name: str
+    approver_title: str
+    approver_organization: str
+    approver_contact: str
+    signed_on: date | None
+    window_start: datetime
+    window_end: datetime
+    timezone: str
+    daily_hours: DailyHoursIO | None = None
+    scope: list[AuthorizationScopeOut]
+    out_of_scope: list[str]
+    sign_in_hosts: list[str]
+    techniques: dict[str, bool]
+    rate_ceiling: int | None
+    emergency_contact: str
+    data_handling: str
+    document_id: _uuid.UUID | None
+    document_sha256: str
+    document_filename: str
+    note: str
+    created_by_name: str
+    created_at: datetime
+
+
+class AuthorizationTermsIn(BaseModel):
+    """What an activation records beside the project's own fields. Every
+    field is optional: what is not said is recorded as empty, and the
+    project's page lists it as missing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approver_name: str | None = Field(default=None, max_length=200)
+    approver_title: str | None = Field(default=None, max_length=200)
+    approver_organization: str | None = Field(default=None, max_length=200)
+    approver_contact: str | None = Field(default=None, max_length=200)
+    signed_on: date | None = None
+    out_of_scope: list[str] | None = Field(default=None, max_length=200)
+    sign_in_hosts: list[str] | None = Field(default=None, max_length=50)
+    daily_hours: DailyHoursIO | None = None
+    rate_ceiling: int | None = Field(default=None, ge=1, le=1000)
+    emergency_contact: str | None = Field(default=None, max_length=400)
+    data_handling: str | None = Field(default=None, max_length=5000)
+    # What the document permits, by technique (the keys of
+    # ``app.authorization.TECHNIQUES``). Not named: as the project's switch
+    # stands (activation), or as the version before had it (amendment).
+    techniques: dict[str, bool] = Field(default_factory=dict)
+
+
+class AuthorizationAmendIn(AuthorizationTermsIn):
+    """An amendment: the next version. What it does not name stays as the
+    version in force has it. ``note`` says what changed and why, and the
+    upload beside it is the signatory's written permission."""
+
+    note: str = Field(min_length=3, max_length=2000)
+    window_start: Instant | None = None
+    window_end: Instant | None = None
+    # The targets the new version puts in scope: all of the project's, unless
+    # named.
+    target_ids: list[_uuid.UUID] | None = Field(default=None, max_length=2000)
+    clear_daily_hours: bool = False
+    clear_rate_ceiling: bool = False
+
+
 class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -257,6 +400,8 @@ class ProjectOut(BaseModel):
     # The sample project (app/practice.py): around the install's practice
     # target, with no RoE, no client and no report.
     is_sample: bool = False
+    # Only its named members and administrators open it (app/scoping.py).
+    restricted: bool = False
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
@@ -280,18 +425,58 @@ class ProjectOut(BaseModel):
     # order (the default four where it chose none), and every one there is.
     compliance_frameworks: list[str] = Field(default_factory=list)
     # The edition of the OWASP Top 10 its reports count findings by.
-    owasp_top10: Literal["2021", "2025"] = "2021"
+    owasp_top10: str = "2021"
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
     window_open: bool
     created_at: datetime
+    # The version of its authorization record in force: none on a draft and
+    # on the sample project.
+    authorization: AuthorizationOut | None = None
+    # Set while the project's testing is halted: the gate opens for none of
+    # its targets until the halt is lifted.
+    halted_at: datetime | None = None
+    halted_by: uuid.UUID | None = None
+    halted_by_name: str = ""
+    halt_reason: str = ""
+
+
+class ProjectHaltIn(BaseModel):
+    """Why testing of the project stops now: read by everyone who finds its
+    scans stopped, and kept in the audit log."""
+
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class ProjectAiLevelIn(BaseModel):
     """A project's own AI level. Null follows the installation's."""
 
     level: Literal["none", "less", "half", "full"] | None = None
+
+
+class ProjectAccessIn(BaseModel):
+    """Who may open a project. ``member_ids`` is the whole list, not a change
+    to it; it is kept while the project is not restricted and means nothing
+    until it is."""
+
+    restricted: bool
+    member_ids: list[_uuid.UUID] = Field(default_factory=list, max_length=500)
+
+
+class ProjectPersonOut(BaseModel):
+    id: _uuid.UUID
+    name: str
+    email: str
+    role: Role
+
+
+class ProjectAccessOut(BaseModel):
+    restricted: bool
+    members: list[ProjectPersonOut]
+    # Every account that could be named: active, and not pinned to another
+    # client. Members included.
+    candidates: list[ProjectPersonOut]
 
 
 class ProjectCreateIn(BaseModel):
@@ -337,7 +522,7 @@ class ProjectUpdateIn(BaseModel):
     compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
     # The edition of the OWASP Top 10 its reports count findings by. A
     # finding shows its category of both whichever is chosen.
-    owasp_top10: Literal["2021", "2025"] | None = None
+    owasp_top10: Top10Edition | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -643,7 +828,14 @@ class AuditLogOut(BaseModel):
 
     id: int
     created_at: datetime
+    actor_id: _uuid.UUID | None = None
+    # The address the entry was written with (entries from before migration
+    # 0088), else the account's as it is now; "" for no actor, for an account
+    # that is gone and for one whose personal data was erased.
     actor_email: str
+    # A keyed pseudonym of the actor's address (app/audit.py); "" on the
+    # entries that carry the address itself.
+    actor_pseudonym: str = ""
     action: str
     entity_type: str
     entity_id: str
@@ -652,8 +844,9 @@ class AuditLogOut(BaseModel):
     details: dict
     hash: str
     # Names for the ids above, looked up when the log is read (``GET /audit``):
-    # the log itself keeps ids and the actor's email only. "" when unknown or
-    # gone (a deleted target keeps its entries, not its name).
+    # the log itself keeps ids. "" when unknown or gone (a deleted target
+    # keeps its entries, not its name); "Erased account" for an actor whose
+    # personal data was erased.
     actor_name: str = ""
     entity_name: str = ""
     target_name: str = ""
@@ -675,10 +868,57 @@ class AuditFacetsOut(BaseModel):
     actors: list[str]
 
 
-class AuditVerifyOut(BaseModel):
+class AuditGapOut(BaseModel):
+    """A stretch without a signed checkpoint."""
+
+    after: datetime
+    before: datetime
+
+
+class AuditCheckpointsOut(BaseModel):
+    """How the signed checkpoints stand against the log
+    (app/audit_checkpoints.py)."""
+
     ok: bool
+    count: int
+    newest_seq: int | None = None
+    newest_at: datetime | None = None
+    newest_through_id: int | None = None
+    # Entries after the newest checkpoint: the chain alone covers them.
+    entries_after: int = 0
+    # SHA-256 of the key checkpoints are signed with now.
+    key_fingerprint: str = ""
+    problems: list[str] = []
+    gaps: list[AuditGapOut] = []
+
+
+class AuditVerifyOut(BaseModel):
+    # The chain verifies and every checkpoint holds.
+    ok: bool
+    # The chain alone: every entry has the hash its content and the entry
+    # before it give.
+    chain_ok: bool = True
     entries: int
     first_bad_id: int | None
+    checkpoints: AuditCheckpointsOut | None = None
+
+
+class AuditCheckpointOut(BaseModel):
+    seq: int
+    created_at: datetime
+    through_id: int
+    scope: str
+    chain_ok: bool
+    key_fingerprint: str
+    # What was signed, exactly, and the signature (base64, Ed25519).
+    statement: str
+    signature: str
+
+
+class AuditCheckpointKeyOut(BaseModel):
+    alg: str
+    fingerprint: str
+    public_key_pem: str
 
 
 class TargetRowOut(TargetOut):
@@ -961,6 +1201,10 @@ class AiStepOut(BaseModel):
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    # Which version of the role's prompt asked ("" before versions were
+    # recorded), and the account that asked for the scan.
+    prompt_version: str = ""
+    triggered_by: _uuid.UUID | None = None
     created_at: datetime
 
 
@@ -987,6 +1231,10 @@ class AiDecisionOut(BaseModel):
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    # Which version of the role's prompt asked ("" before versions were
+    # recorded), and the account that asked for the scan.
+    prompt_version: str = ""
+    triggered_by: _uuid.UUID | None = None
     created_at: datetime
 
 
@@ -1137,6 +1385,9 @@ class ScanMonitorOut(BaseModel):
     executors: list[ScanExecutorOut]
     queue: dict[str, float | int | None]
     running: list[ScanMonitorRunningOut]
+    # Running scans of restricted projects the reader is not a member of:
+    # counted in ``concurrency``, not listed.
+    running_withheld: int = 0
     # Scans that ended in the last ``hours``, by how they ended.
     recent: dict[str, int]
     alerts: list[ScanMonitorAlertOut]
@@ -1407,24 +1658,98 @@ class AlsoReportedOut(BaseModel):
     at: str = ""
 
 
+class FindingEpssNowOut(BaseModel):
+    """What the vulnerability feed in use says of the finding's CVEs today,
+    given only where that is not what the finding keeps."""
+
+    # The CVE scored: the highest of those the finding names.
+    cve: str
+    score: float
+    percentile: float
+    scored_on: date | None = None
+    model_version: str = ""
+
+
 class FindingEpssOut(BaseModel):
-    """EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
-    use carries it (app/scanning/cve_feed.py). ``known`` is False when the feed
-    scores none of its CVEs, or there is no feed: "not known", not zero."""
+    """EPSS (FIRST) for a finding that names a CVE: the score the finding
+    keeps, as it stood when the finding was last stored (app/exploitation.py).
+    ``known`` is False when it keeps none — no feed scored its CVEs then:
+    "not known", not zero."""
 
     known: bool
-    # The CVE scored: the highest of those the finding names.
+    # The CVE scored: the one the finding names, or, of several, the one the
+    # feed in use gives that same score to. "" where the feed has moved on
+    # since: the score is the highest of theirs, and which is not on record.
     cve: str = ""
     # The probability of exploitation activity in the next 30 days, 0 to 1.
     score: float | None = None
     # The share of all scored CVEs at or below it, 0 to 1.
     percentile: float | None = None
-    # The day EPSS made the score, and how many days ago that was.
+    # The day of the scores it came from ("as of"), and how many days ago
+    # that was.
     scored_on: date | None = None
+    # The version of the EPSS model that made it ("v2026.06.15").
+    model_version: str = ""
     age_days: int | None = None
-    # Older than EPSS_STALE_DAYS: the feed in use has not been updated since.
+    # Older than EPSS_STALE_DAYS.
     stale: bool = False
     stale_after_days: int = 30
+    # The feed in use today, where it says something else; None where it says
+    # the same or nothing.
+    now: FindingEpssNowOut | None = None
+
+
+class FindingMappingOut(BaseModel):
+    """One mapping a finding was issued under (app/mappings.py)."""
+
+    standard: str
+    version: str
+    item: str
+    # filed, cwe, continued, ours, person, ai_approved, migration; or
+    # computed: not on record, worked out from today's tables.
+    origin: str
+    basis: str = ""
+    issued_at: str = ""
+    # An ATT&CK technique's name; "" for every other mapping.
+    title: str = ""
+    # For a Top 10 category that is not what the other edition would lead a
+    # reader to expect: why (app/top10.py, ``explain``). "" otherwise.
+    note: str = ""
+
+
+class MappingMoveOut(BaseModel):
+    """One finding today's tables file otherwise than it is on record."""
+
+    id: _uuid.UUID
+    title: str
+    before: list[str]
+    after: list[str]
+
+
+class MappingDriftOut(BaseModel):
+    """What today's mapping tables would move in a project, or did."""
+
+    findings: int = 0
+    moved: int = 0
+    # Findings with no mapping on record that today's tables give one.
+    never_issued: int = 0
+    # The first hundred of ``moved``.
+    moves: list[MappingMoveOut] = []
+
+
+class CweListedOut(BaseModel):
+    """A weakness identifier as the installed CWE list holds it."""
+
+    # The list's own name of it; "" where the list does not hold it.
+    name: str = ""
+    # none, malformed, unknown, grouping, view, deprecated, prohibited,
+    # discouraged, allowed_with_review or allowed.
+    state: str = ""
+    # Which version of the list said so.
+    list_version: str = ""
+    # Why it does not classify a vulnerability, in the list's words; "" where
+    # it does.
+    why_not: str = ""
 
 
 class FindingOut(BaseModel):
@@ -1440,6 +1765,9 @@ class FindingOut(BaseModel):
     confidence: Confidence
     cvss_vector: str
     cvss_score: float
+    # The CVSS version ``cvss_vector`` is written in ("3.1", "3.0", "2.0",
+    # "4.0"), as the vector declares it; "" with no vector.
+    cvss_version: str = ""
     owasp_category: str
     # Its category of the Top 10 of 2021 and of 2025, and — on a target that
     # is an API — of the API Security Top 10 of 2023 (app/top10.py): worked
@@ -1447,7 +1775,12 @@ class FindingOut(BaseModel):
     owasp_2021: str = ""
     owasp_2025: str = ""
     owasp_api: str = ""
+    # Every mapping it was issued under, with the standard's version and
+    # where each came from (app/mappings.py).
+    mappings: list[FindingMappingOut] = []
     cwe: str
+    # What the installed CWE list says of ``cwe`` (app/cwe.py).
+    cwe_listed: CweListedOut | None = None
     cve: str
     endpoint: str
     param: str
@@ -1472,16 +1805,28 @@ class FindingOut(BaseModel):
     priority: Priority | None
     # One of its CVEs is known to be exploited: why the priority is a band higher.
     known_exploited: bool = False
+    # Where the feed carried CISA's catalogue: the day CISA added the CVE (the
+    # earliest, of several), and the version and release day of the catalogue
+    # that was read. As of the last time the finding was stored.
+    kev_added_on: date | None = None
+    kev_catalog_version: str = ""
+    kev_catalog_date: date | None = None
     # When a newer CVE feed matched a version on record and filed it, with no
     # request sent (app/scanning/rematch.py); null once a scan, a build or a
     # retest has seen it, and for every finding that was observed.
     feed_matched_at: datetime | None = None
-    # EPSS for a finding that names a CVE, from the CVE feed in use; None when
+    # EPSS for a finding that names a CVE, as the finding keeps it; None when
     # it names none. It changes neither severity nor priority.
     epss: FindingEpssOut | None = None
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str
+    # The registered check that filed it, that check's version, and the
+    # version of the check registry it was filed under (docs/checks.md).
+    # "before registry" marks a finding older than the registry.
+    check_id: str = ""
+    check_version: str = ""
+    definitions_version: str = ""
     is_manual: bool
     last_retest_at: datetime | None
     retest_reproduced: bool | None
@@ -1502,6 +1847,17 @@ class FindingOut(BaseModel):
     suppressed_by_rule_id: _uuid.UUID | None = None
     # A lead, not yet a finding (app/triage.py, is_lead).
     lead: bool = False
+    # What stands behind it ("recorded", "described" or "none") and the person
+    # who vouched for it (app/signoff.py). ``signed_off_origin``: "person", or
+    # "migration" for a sign-off read from the audit log when sign-offs began
+    # to be recorded. ``awaiting``: why a report with this finding in its body
+    # is not released — "evidence", "sign_off" or "".
+    evidence_state: str = "none"
+    signed_off_at: datetime | None = None
+    signed_off_by: _uuid.UUID | None = None
+    signed_off_by_name: str = ""
+    signed_off_origin: str = ""
+    awaiting: str = ""
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
     # Where it is and which runs report it (GET /findings/{id} fills these).
     target_label: str = ""
@@ -1582,7 +1938,20 @@ class FindingExchangeOut(BaseModel):
     response_body_cut: bool
     elapsed_ms: int
     note: str
+    # When the row was stored, and when the request was sent (None: not
+    # recorded — an older row, an engine's own request, an import).
     created_at: datetime
+    sent_at: datetime | None = None
+    # SHA-256 of the stored record, the name of its canonical form, and where
+    # it was taken: "capture", or "migration" for a row older than digests.
+    digest: str = ""
+    digest_alg: str = ""
+    digest_origin: str = ""
+    # Whether the stored record still matches its digest, checked as this
+    # was read. None: it has no digest to be held to.
+    intact: bool | None = None
+    # Set on a record a newer scan or retest superseded.
+    superseded_at: datetime | None = None
     # The same request as a command to send it again. A session is masked in
     # it: whoever replays it puts their own in its place.
     curl: str = ""
@@ -1594,11 +1963,21 @@ class FindingScreenshotOut(BaseModel):
     content_type: str
     size: int
     created_at: datetime
+    digest: str = ""
+    digest_alg: str = ""
+    digest_origin: str = ""
+    intact: bool | None = None
 
 
 class FindingProofOut(BaseModel):
     exchanges: list[FindingExchangeOut]
     screenshot: FindingScreenshotOut | None = None
+    # What a newer scan or retest superseded, newest first: kept, not shown
+    # as the finding's proof.
+    earlier: list[FindingExchangeOut] = []
+    # How many of these records (the screenshot among them) no longer match
+    # the digest taken when they were stored.
+    changed: int = 0
 
 
 class FindingStepOut(BaseModel):
@@ -1646,6 +2025,10 @@ class FindingRowOut(BaseModel):
     # sure, and not yet looked at by a person. Reports list it apart from the
     # findings and count it in nothing until it is confirmed.
     lead: bool = False
+    # As on a finding (app/signoff.py).
+    evidence_state: str = "none"
+    signed_off: bool = False
+    awaiting: str = ""
     last_seen_at: datetime
     target_hostname: str
     # Still current as of its target's latest completed scan (or, for an app,
@@ -1828,6 +2211,12 @@ class FindingAttachmentOut(BaseModel):
     uploaded_by_name: str = ""
     # The retest by hand this file is evidence of (null: the finding's own).
     retest_id: _uuid.UUID | None = None
+    # "evidence" of the finding, or "acceptance": the client's signed
+    # acceptance of its risk, which is not evidence.
+    kind: str = "evidence"
+    # In the answer to an upload that asked for masking: how many values
+    # were masked in the file before it was stored. Null everywhere else.
+    masked: int | None = None
 
 
 class ImportExampleOut(BaseModel):
@@ -2140,6 +2529,12 @@ class ReportTargetOut(BaseModel):
     hostname: str
 
 
+class ReportHeldOut(BaseModel):
+    sign_off: int = 0
+    evidence: int = 0
+    regenerate: bool = False
+
+
 class ReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -2175,6 +2570,21 @@ class ReportOut(BaseModel):
     released_at: datetime | None = None
     released_by_name: str = ""
     releasable: bool = False
+    # SHA-256 of the file a download gets now: the document once released,
+    # the rendition marked "Draft" until then. ``digest_origin``: "capture"
+    # (taken when it was generated) or "migration" (a report older than
+    # digests, hashed at an upgrade). "" where there is none.
+    sha256: str = ""
+    digest_origin: str = ""
+    # Every standard and version the report used (app/mappings.py); null for
+    # a report generated before that was recorded.
+    standards: list[dict[str, Any]] | None = None
+    # What holds a draft back from release, as it was generated
+    # (app/reporting/release.py): how many findings of its body nobody had
+    # signed off, and how many had nothing on record behind them;
+    # ``regenerate`` for a draft generated before that was recorded. Null
+    # where nothing holds it, and for a released report.
+    held: ReportHeldOut | None = None
 
 
 class SignatoryIO(BaseModel):
@@ -2483,6 +2893,23 @@ class ActivationOut(BaseModel):
 class VendorKeyOut(BaseModel):
     key_id: str
     source: str  # built_in | configured | development (app/offline/trust.py)
+    # A revocation list this installation has seen names the key: nothing it
+    # signed is accepted any more (app/offline/hierarchy.py).
+    revoked: bool = False
+    # The signature scheme the key is of, read from the key
+    # (app/offline/schemes.py): ed25519 | ml-dsa-65.
+    scheme: str = "ed25519"
+
+
+class RoleKeyOut(BaseModel):
+    """A key a vendor key endorsed for some roles, seen here with something it signed."""
+
+    key_id: str
+    roles: list[str]  # license | bundle | package | catalog | release
+    endorsed_by: str
+    not_after: date | None = None
+    revoked: bool = False
+    scheme: str = "ed25519"  # its own and its root's: a root endorses its own scheme
 
 
 class UpdateSettingsIn(BaseModel):
@@ -2555,6 +2982,17 @@ class OfflineStatusOut(BaseModel):
     update_mode: Literal["off", "manual", "automatic"] = "off"
     # Hours between automatic checks.
     update_interval_hours: int = 6
+    # The vendor's revocation list (app/offline/hierarchy.py): the number of
+    # the newest one seen here (0: none), and what the lists revoke.
+    revocation_list: int = 0
+    revoked_keys: list[str] = Field(default_factory=list)
+    revoked_licenses: list[str] = Field(default_factory=list)
+    role_keys: list[RoleKeyOut] = Field(default_factory=list)
+    # The schemes a license, bundle or package must each carry a valid
+    # signature of (RS_SIGNATURE_SCHEMES), and those among them that no
+    # trusted vendor key is of: while there is one, nothing verifies.
+    signature_schemes: list[str] = Field(default_factory=list)
+    signature_schemes_without_key: list[str] = Field(default_factory=list)
 
 
 # ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────
@@ -2564,7 +3002,7 @@ from app.ai.types import AgentKind, ProposalStatus  # noqa: E402
 
 class AiStatusOut(BaseModel):
     enabled: bool
-    mode: str  # heuristic | self_hosted | anthropic | disabled | misconfigured
+    mode: str  # heuristic | self_hosted | hosted | disabled | misconfigured
     configured_mode: str
     model_label: str
     offline: bool
@@ -2613,6 +3051,11 @@ class AiMonthOut(BaseModel):
     cost_cap: float = 0
     unpriced: list[str] = Field(default_factory=list)
     reached: bool = False
+    # The caps one project is held to in a month (0 = none), set on the
+    # server (RS_AI_PROJECT_MONTHLY_TOKEN_CAP, RS_AI_PROJECT_MONTHLY_COST_CAP):
+    # every project the same figure.
+    project_cap: int = 0
+    project_cost_cap: float = 0
 
 
 class AiSeatOut(BaseModel):
@@ -2682,6 +3125,12 @@ class AiSettingsOut(BaseModel):
     models_licensed: bool
     modes: list[AiModeChoiceOut]
     hosted_models: list[str]
+    # The backend the hosted mode asks (a provider's name, as data), the
+    # version of the model catalog in force (app/ai/catalog.yaml) and
+    # whether it is the installation's own file (RS_AI_CATALOG_FILE).
+    hosted_backend: str = ""
+    catalog_version: str = ""
+    catalog_own: bool = False
     # How much of the layer's work a model does (app/ai/levels.py), where the
     # choice comes from, the second model for the roles that read findings
     # ("" = the one model answers all), the month's token cap (0 = none), and
@@ -2744,7 +3193,9 @@ class AiModelsIn(BaseModel):
 
 class AiSettingsIn(BaseModel):
     # None: the mode and the model follow the server's environment again.
-    mode: Literal["heuristic", "anthropic", "self_hosted", "disabled"] | None = None
+    # "anthropic" is the hosted mode's older name: still taken, stored as
+    # "hosted".
+    mode: Literal["heuristic", "hosted", "anthropic", "self_hosted", "disabled"] | None = None
     model: str | None = Field(default=None, max_length=120)
     # Omit (or null) to keep the saved key. Write-only. Its length is checked
     # where it is saved (app/ai/settings.py), not here: a validation error
@@ -2794,6 +3245,25 @@ class AiApproveAndStartIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class AiExchangeOut(BaseModel):
+    """What a model was sent for one proposal and what it answered
+    (``GET /ai/proposals/{id}/exchange``). ``prompt`` is the text after the
+    step that masks secrets and personal data; ``prompt_sha256`` is the
+    digest of the whole prompt, the rules included. ``held`` false: the
+    built-in form answered, the proposal is older than this record, or the
+    AI log's retention period has emptied the texts (``removed``)."""
+
+    held: bool
+    removed: bool = False
+    prompt: str = ""
+    answer: str = ""
+    prompt_sha256: str = ""
+    prompt_version: str = ""
+    mode: str = ""
+    model: str = ""
+    seat: str = ""
+
+
 class AiProposalOut(BaseModel):
     id: _uuid.UUID
     agent: AgentKind
@@ -2805,10 +3275,18 @@ class AiProposalOut(BaseModel):
     summary: str
     proposed: dict
     rationale: str
+    # As modes are named today: a proposal stored before the hosted mode was
+    # renamed still says its older name, and is shown under the current one.
     mode: str
     model: str
     # Which seat's model answered (planning, run, reading); "" where none did.
     seat: str = ""
+    # The version of the agent's prompt in force when it was made
+    # (app/ai/prompt_versions.py; "" before versions were recorded), and
+    # whether what the model was shown and what it answered are still held
+    # (they are read at ``GET /ai/proposals/{id}/exchange``).
+    prompt_version: str = ""
+    has_exchange: bool = False
     # The AI level in force when it was made ("" before levels existed), and
     # why the built-in form answered where a model is configured ("" where a
     # model did, or none is).
@@ -2845,7 +3323,8 @@ class AiPreviewOut(BaseModel):
     mode: str
     # False with the built-in proposer: it computes on this installation.
     model_called: bool
-    # True only for a hosted model.
+    # The model is outside the installation: a hosted one, or a self-hosted
+    # one at a public address.
     leaves_installation: bool
     system: str
     user: str
@@ -3122,9 +3601,12 @@ class TargetSummaryOut(TargetRowOut):
 
 class UserRowOut(UserOut):
     """A user as the Users page lists them. ``locked_until`` is set while too
-    many failed sign-ins keep the account locked, and null otherwise."""
+    many failed sign-ins keep the account locked, and null otherwise.
+    ``erased_at`` is set once the account's personal data was erased
+    (app/privacy.py): the row is then a placeholder."""
 
     locked_until: datetime | None = None
+    erased_at: datetime | None = None
 
 
 class PasswordResetOut(BaseModel):
@@ -3132,6 +3614,8 @@ class PasswordResetOut(BaseModel):
     stored only as a hash; the person's sessions were ended."""
 
     password: str
+    # It is temporary: refused at sign-in when not used within this many hours.
+    valid_hours: int = 0
 
 
 class AboutEngineOut(BaseModel):
@@ -3469,6 +3953,13 @@ class RetestOptionsOut(BaseModel):
     reason: str = ""
     # The finding's retest plan that has not ended, where it has one.
     pending_scan_id: _uuid.UUID | None = None
+    # An engine retest that was asked for and waits for its approval: when
+    # it was asked, by whom ("" for a client viewer), whether only to look
+    # again (verify), and what it waits for. Nothing was sent.
+    requested_at: datetime | None = None
+    requested_by_name: str = ""
+    requested_verify: bool = False
+    waits_for: str = ""
     # Whether a retest by hand may close it, and reopen it, from where it is.
     can_close: bool = False
     can_reopen: bool = False
@@ -3560,6 +4051,10 @@ class RetestRoundRowOut(BaseModel):
     over: bool = False
     # When the last of its findings was settled, once nothing is left to do.
     ended_at: datetime | None = None
+    # Whether the engine's part waits for its approval: a round an API token
+    # started, or one started where the approval policy asks for a second
+    # person. Nothing is sent before a person takes it up (``/resume``).
+    awaiting_approval: bool = False
 
 
 class RetestRoundOut(RetestRoundRowOut):

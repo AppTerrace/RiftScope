@@ -79,6 +79,8 @@ class SamlSettingsOut(BaseModel):
 class SignInSettingsOut(BaseModel):
     password_login_enabled: bool
     require_second_factor: bool
+    # The roles a second factor is required of (RS_SECOND_FACTOR_ROLES).
+    second_factor_roles: list[str] = []
     max_failed_logins: int
     lockout_minutes: int
     # Accounts that have a password, and how many of them have a second factor.
@@ -129,6 +131,7 @@ def sign_in_settings_view(_: UserManager, db: DbSession) -> SignInSettingsOut:
     return SignInSettingsOut(
         password_login_enabled=s.password_login_enabled,
         require_second_factor=s.require_second_factor,
+        second_factor_roles=sorted(s.second_factor_role_names),
         max_failed_logins=s.max_failed_logins,
         lockout_minutes=s.lockout_minutes,
         local_accounts=local_accounts,

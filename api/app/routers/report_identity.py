@@ -73,6 +73,8 @@ async def set_logo(
         file,
         report_identity.MAX_LOGO_BYTES,
         f"The logo is larger than {report_identity.MAX_LOGO_BYTES // 1024} KB",
+        what="report logo",
+        actor=actor,
     )
     try:
         content_type = report_identity.check_logo(raw)

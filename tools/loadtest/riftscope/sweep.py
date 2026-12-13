@@ -312,11 +312,15 @@ def run(args) -> int:
              note="allow_private_ips lets the throwaway project use the 127.0.0.1 stub")
         call(admin, "PUT", "/api/projects/{project_id}/roe", pp={"project_id": P1},
              files={"file": ("roe.pdf", PDF, "application/pdf")})
-        call(admin, "POST", "/api/projects/{project_id}/activate", pp={"project_id": P1})
+        # Granted and revoked on the draft: an active project's switches are
+        # held inside its authorization record.
         call(admin, "POST", "/api/projects/{project_id}/destructive-authorization",
              pp={"project_id": P1})
         call(admin, "DELETE", "/api/projects/{project_id}/destructive-authorization",
              pp={"project_id": P1})
+        call(admin, "POST", "/api/projects/{project_id}/activate", pp={"project_id": P1},
+             json={"emergency_contact": "Sweep"},
+             note="records version 1 of the project's authorization")
         call(admin, "GET", "/api/documents/{document_id}", pp={"document_id": fx_doc})
 
         # ── targets (throwaway project, stub on loopback) ───────────────────
@@ -356,6 +360,12 @@ def run(args) -> int:
         letter_doc = shared[0].get("letter_document_id") if shared else None
         call(lead, "POST", "/api/projects/{project_id}/verify/letter/{document_id}/approve",
              pp={"project_id": P1, "document_id": letter_doc}, role="Lead")
+        call(admin, "POST", "/api/projects/{project_id}/authorization", pp={"project_id": P1},
+             files={"file": ("amendment.pdf", PDF, "application/pdf")},
+             data={"terms": json.dumps({"note": "The sweep's three targets are in scope."})},
+             note="targets added to an active project are in scope by amendment")
+        call(admin, "GET", "/api/projects/{project_id}/authorizations", pp={"project_id": P1})
+        call(admin, "GET", "/api/authorizations")
         for t in (T1, T2, T3):
             call(admin, "POST", "/api/targets/{target_id}/ready", pp={"target_id": t})
         call(admin, "GET", "/api/targets/{target_id}/gate", pp={"target_id": T1})

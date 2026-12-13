@@ -1,0 +1,80 @@
+{
+ "id": "bssn_spbe",
+ "version": "Peraturan BSSN 4/2021",
+ "kind": "controls",
+ "standard": "BSSN — government electronic systems (Peraturan BSSN 4/2021, web applications)",
+ "standard_id": "BSSN — Sistem Pemerintahan Berbasis Elektronik (Peraturan BSSN 4/2021, aplikasi berbasis web)",
+ "short": "BSSN",
+ "source": "https://wiki.pekalongankota.go.id/files/peraturan/salinan-peraturan-bssn-nomor-4-tahun-2021_bookmarked.pdf",
+ "retrieved": "2026-11-28",
+ "note": "Read on 27 and 28 November 2026 in a copy of the regulation as promulgated (bssn_4_2021.json says where, with the file's hash). Catalogued: the periodic security test of Pasal 25 ayat (4) and the thirteen security functions of Pasal 26 for web applications, whose procedures are in Pasal 27. A function is cited, not one of its procedures. Nobody who administers the regulation has read the mapping. Its standard for mobile applications (Pasal 28 and 29) is not catalogued.",
+ "titles": "ours",
+ "applies_to": "web",
+ "citation": [
+  [
+   "Peraturan BSSN Nomor 4 Tahun 2021 — Pedoman Manajemen Keamanan Informasi SPBE dan Standar Teknis dan Prosedur Keamanan SPBE (Berita Negara 2021 No. 541; read in a copy of the promulgated text)",
+   "https://wiki.pekalongankota.go.id/files/peraturan/salinan-peraturan-bssn-nomor-4-tahun-2021_bookmarked.pdf"
+  ]
+ ],
+ "testing": [
+  "Ps. 25(4)"
+ ],
+ "controls": {
+  "Ps. 25(4)": {
+   "en": "An application of a government electronic system is security-tested at set intervals: unmet minimum requirements identified, the code checked for weaknesses, an automated scan or a penetration test, vulnerabilities analysed",
+   "id": "Aplikasi SPBE diuji keamanannya setiap periode tertentu: persyaratan minimum yang belum diterapkan diidentifikasi, kode diperiksa dari kerawanan, pemindaian otomatis dan/atau pengujian penetrasi dilakukan, kerentanan dianalisis"
+  },
+  "Ps. 26(a)": {
+   "en": "Authentication: passwords managed and verified on the server, their length, composition and age set, wrong attempts limited, recovery, stored passwords kept secret, a secured channel (procedures: Ps. 27(1))",
+   "id": "Autentikasi: kata sandi dikelola dan diverifikasi di sisi server, panjang, kombinasi, dan masa berlakunya diatur, kesalahan pemasukan dibatasi, pemulihan, kata sandi tersimpan dirahasiakan, jalur komunikasi diamankan (prosedur: Ps. 27(1))"
+  },
+  "Ps. 26(b)": {
+   "en": "Session management: a session handler, tokens generated at random, when a session ends, where a token is kept and how it is sent (procedures: Ps. 27(2))",
+   "id": "Manajemen sesi: pengendali sesi, token dibuat secara acak, kapan sesi berakhir, di mana token disimpan dan bagaimana dikirim (prosedur: Ps. 27(2))"
+  },
+  "Ps. 26(c)": {
+   "en": "Access control: users authorized so that access is restricted, the administrator's interface, tokens verified for information that is not public (procedures: Ps. 27(3))",
+   "id": "Persyaratan kontrol akses: otorisasi pengguna ditetapkan untuk membatasi akses, antarmuka administrator diatur, token diverifikasi untuk informasi yang dikecualikan (prosedur: Ps. 27(3))"
+  },
+  "Ps. 26(d)": {
+   "en": "Input validation: on the server, invalid input refused, untrusted data filtered, protection against script content and database injection (procedures: Ps. 27(4))",
+   "id": "Validasi input: di sisi server, input yang tidak valid ditolak, data yang tidak dipercaya difilter, pelindungan dari konten skrip dan injeksi basis data (prosedur: Ps. 27(4))"
+  },
+  "Ps. 26(e)": {
+   "en": "Cryptography: algorithms, modules, protocols and keys as the law requires, encrypted data authenticated, keys managed, random numbers from a cryptographic generator (procedures: Ps. 27(5))",
+   "id": "Kriptografi: algoritma, modul, protokol, dan kunci sesuai ketentuan, data terenkripsi diautentikasi, kunci dikelola, angka acak dari generator kriptografi (prosedur: Ps. 27(5))"
+  },
+  "Ps. 26(f)": {
+   "en": "Error handling and logging: what an error message shows, exceptions handled, nothing that is not public in the logs, what is logged and how logs are protected (procedures: Ps. 27(6))",
+   "id": "Penanganan eror dan pencatatan log: isi pesan kesalahan, pengecualian ditangani, informasi yang dikecualikan tidak masuk log, cakupan dan pelindungan log (prosedur: Ps. 27(6))"
+  },
+  "Ps. 26(g)": {
+   "en": "Data protection: information that is not public identified, kept from unauthorized access and stored securely (procedures: Ps. 27(7))",
+   "id": "Proteksi data: informasi yang dikecualikan diidentifikasi, dilindungi dari akses tidak sah, dan disimpan dengan aman (prosedur: Ps. 27(7))"
+  },
+  "Ps. 26(h)": {
+   "en": "Communication security: encrypted communication, the algorithms used, electronic certificates from a certification provider (procedures: Ps. 27(8))",
+   "id": "Keamanan komunikasi: komunikasi terenkripsi, jenis algoritma yang digunakan, sertifikat elektronik dari penyelenggara sertifikasi elektronik (prosedur: Ps. 27(8))"
+  },
+  "Ps. 26(i)": {
+   "en": "Malicious code control: code analysed, source and libraries free of unwanted functions, integrity protected, the update mechanism (procedures: Ps. 27(9))",
+   "id": "Pengendalian kode berbahaya: analisis kode, kode sumber dan pustaka bebas dari fungsi yang tidak diinginkan, pelindungan integritas, mekanisme pembaruan (prosedur: Ps. 27(9))"
+  },
+  "Ps. 26(j)": {
+   "en": "Business logic: steps in a realistic order and time, limits and validation, unusual activity monitored, anti-automation (procedures: Ps. 27(10))",
+   "id": "Logika bisnis: langkah dalam urutan dan waktu yang realistis, batasan dan validasi, pemantauan aktivitas tidak biasa, antiotomatisasi (prosedur: Ps. 27(10))"
+  },
+  "Ps. 26(k)": {
+   "en": "Files: quotas on uploads, a file validated against the content type expected, file metadata protected, untrusted files scanned, downloads by extension (procedures: Ps. 27(11))",
+   "id": "File: kuota unggahan, validasi file sesuai tipe konten yang diharapkan, pelindungan metadata file, pemindaian file yang tidak dipercaya, pengunduhan sesuai ekstensi (prosedur: Ps. 27(11))"
+  },
+  "Ps. 26(l)": {
+   "en": "API and web service security: the service configured, addresses that give nothing away, authorization decided, input validated against a schema, anti-automation (procedures: Ps. 27(12))",
+   "id": "Keamanan API dan web service: konfigurasi layanan, alamat yang tidak membuka celah, keputusan otorisasi, validasi skema, antiotomatisasi (prosedur: Ps. 27(12))"
+  },
+  "Ps. 26(m)": {
+   "en": "Configuration security: the server configured as recommended, unneeded features, documentation and samples removed, the integrity of assets, secure responses and content (procedures: Ps. 27(13))",
+   "id": "Keamanan konfigurasi: server dikonfigurasi sesuai rekomendasi, fitur, dokumentasi, dan sampel yang tidak diperlukan dihapus, integritas aset, respons dan konten yang aman (prosedur: Ps. 27(13))"
+  }
+ }
+}

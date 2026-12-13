@@ -32,8 +32,18 @@ import { scanPath, targetPath } from "@/lib/nav";
 import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
-import { epssSummary } from "./epss";
-import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam, sightings } from "./lifecycle";
+import { CweListed } from "./CweListed";
+import { FiledUnder } from "./FiledUnder";
+import { epssNowSummary, epssSummary } from "./epss";
+import {
+  catalogueEntry,
+  isAutoRetestable,
+  isRequestParam,
+  runLabel,
+  scoreRating,
+  shownParam,
+  sightings,
+} from "./lifecycle";
 import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
 import { remediationQuery } from "./remediation";
@@ -110,11 +120,26 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
       ),
     );
   }
-  for (const id of [f.cwe, ...(f.cve ? f.cve.split(", ") : [])].filter(Boolean)) {
+  if (f.cwe) {
+    parts.push(
+      <span key={f.cwe} className="inline-flex items-center gap-1">
+        {f.cwe}
+        <CweListed finding={f} />
+      </span>,
+    );
+  }
+  for (const id of f.cve ? f.cve.split(", ").filter(Boolean) : []) {
     parts.push(<span key={id}>{id}</span>);
   }
   const owasp = owaspCategories(f);
-  if (owasp) parts.push(<span key="o">OWASP {owasp}</span>);
+  if (owasp) {
+    parts.push(
+      <span key="o" className="inline-flex items-center gap-1">
+        OWASP {owasp}
+        <FiledUnder finding={f} />
+      </span>,
+    );
+  }
   return (
     <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm text-fg-muted">
       {parts.map((p, i) => (
@@ -423,7 +448,41 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
     });
   }
   if (f.lead) {
-    items.push({ key: "lead", tone: "neutral", title: "Not confirmed yet", detail: "The engine was not sure of it" });
+    items.push({
+      key: "lead",
+      tone: "neutral",
+      title: "Not confirmed yet",
+      detail: f.source_tool
+        ? `Imported from ${toolName(f.source_tool)}: a lead until a person signs it off`
+        : f.is_manual
+          ? "Written with nothing on record behind it, or through an API token"
+          : "The engine was not sure of it",
+    });
+  }
+  if (f.signed_off_at) {
+    items.push({
+      key: "signed",
+      tone: "accent",
+      title: f.signed_off_by_name ? `Signed off by ${f.signed_off_by_name}` : "Signed off",
+      detail:
+        dateTime(f.signed_off_at) +
+        (f.signed_off_origin === "migration" ? " · confirmed before sign-offs were recorded; read from the audit log" : ""),
+    });
+  } else if (f.awaiting === "sign_off" && !f.lead) {
+    items.push({
+      key: "signed",
+      tone: "neutral",
+      title: "Not signed off",
+      detail: "A report with it in its body is not released until a person confirms it",
+    });
+  }
+  if (f.awaiting === "evidence") {
+    items.push({
+      key: "evidence",
+      tone: "neutral",
+      title: "Nothing on record behind it",
+      detail: "Attach a file or write the steps to reproduce it: it is not signed off without",
+    });
   }
   if (f.last_seen_by && f.found_by && f.last_seen_by.scan_id !== f.found_by.scan_id) {
     items.push({
@@ -486,7 +545,7 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
 /** Who fixes it, how urgent it is, and what was done to fix it. */
 export function WhoPanel({ a }: { a: FindingActions }) {
   const f = a.finding;
-  const people = useAssignees(a.canTriage);
+  const people = useAssignees(a.canTriage, f.project_id);
   const list = people.data ?? [];
   // Whoever has it stays a choice, even when no longer in the list.
   const options = f.assignee && !list.some((u) => u.id === f.assignee?.id) ? [f.assignee, ...list] : list;
@@ -592,7 +651,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
       />
       <dl className="divide-y divide-border px-3.5 text-sm">
         {team && (
-          <Row label="Engine score (CVSS 3.1)">
+          <Row label={f.cvss_version ? `Engine score (CVSS ${f.cvss_version})` : "Engine score"}>
             <span title={f.cvss_vector || undefined}>
               {f.cvss_score > 0 ? `${f.cvss_score.toFixed(1)} ${scoreRating(f.cvss_score)}` : "—"}
             </span>
@@ -639,7 +698,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
           </Row>
         )}
         <Row label="Confidence">{CONFIDENCE[f.confidence]}</Row>
-        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} />}
+        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} catalogue={catalogueEntry(f).trim()} />}
       </dl>
       {rating && <RateDialog a={a} onClose={() => setRating(false)} />}
       {rating31 && <Cvss31Dialog finding={f} onClose={() => setRating31(false)} />}
@@ -648,10 +707,11 @@ export function RatingPanel({ a }: { a: FindingActions }) {
 }
 
 /** EPSS beside the known-exploited mark, for a finding that names a CVE: the
- *  score and the day it was made, or "Not known" where the CVE feed in use
- *  scores none of its CVEs. */
-function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean }) {
+ *  score the finding keeps and the day it is of, or "Not known" where it keeps
+ *  none. What the feed in use says today stands apart, named as today's. */
+function EpssRow({ epss, exploited, catalogue }: { epss: FindingEpss; exploited: boolean; catalogue: string }) {
   const scored = epss.known && epss.score !== null;
+  const now = epss.now ?? null;
   return (
     <Row
       label={
@@ -663,26 +723,45 @@ function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean })
               and its percentile among all scored CVEs.
             </p>
             <p>
-              It comes with the CVE feed this installation has, scored on the day shown, and is never fetched to show
-              it. Without a feed, or for a CVE the feed does not score, it is not known.
+              The score is kept with the finding as it stood when the finding was last stored, with the day it is of
+              {epss.model_version ? ` and the model that made it (${epss.model_version})` : ""}. It comes with the CVE
+              feed this installation has and is never fetched. A finding that names several CVEs keeps the highest
+              score of theirs.
             </p>
+            {now && (
+              <p>
+                Now: what the feed in use says today
+                {now.scored_on ? `, scored ${calendarDate(now.scored_on)}` : ""}
+                {now.cve ? `, for ${now.cve}` : ""}. The finding takes it over the next time it is stored.
+              </p>
+            )}
+            {exploited && catalogue && <p>Known exploited: {catalogue}</p>}
             <p>It does not change the finding's severity or priority.</p>
           </InfoTip>
         </span>
       }
     >
       <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
-        {exploited && <Badge tone="danger">Known exploited</Badge>}
+        {exploited && (
+          <Badge tone="danger" title={catalogue || undefined}>
+            Known exploited
+          </Badge>
+        )}
         {scored ? (
           <>
             <span className="font-medium tabular-nums" title={epss.cve || undefined}>
               {epssSummary(epss)}
             </span>
-            {epss.scored_on && <span className="text-fg-muted">· {calendarDate(epss.scored_on)}</span>}
+            {epss.scored_on && <span className="text-fg-muted">· as of {calendarDate(epss.scored_on)}</span>}
             {epss.stale && epss.age_days !== null && <Badge tone="outline">{epss.age_days} days old</Badge>}
           </>
         ) : (
           <span className="text-fg-muted">Not known</span>
+        )}
+        {now && (
+          <span className="text-fg-muted tabular-nums" title={now.cve || undefined}>
+            · now {epssNowSummary(now)}
+          </span>
         )}
       </span>
     </Row>

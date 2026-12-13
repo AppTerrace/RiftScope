@@ -181,7 +181,8 @@ class RemediationAgent(Agent):
         Approving a proposal for one finding does not rewrite the shared
         resolution library (that is ``promote``, a separate, deliberate action),
         and it does not replace a fix note somebody already wrote: the proposal
-        is added underneath it, labelled.
+        is added underneath it. Either way the words are labelled as a
+        model's, with who approved them and when.
         """
         finding: Finding | None = lock_row(db, Finding, proposal.subject_id)
         if finding is None:
@@ -191,9 +192,11 @@ class RemediationAgent(Agent):
         existing = (finding.fix_note or "").strip()
         if not note or note in existing:
             return f"finding:{finding.id}"
+        # Said wherever the note is shown or printed: a model wrote these
+        # words and a person approved them (OWASP LLM Top 10 2026, LLM07).
+        who = actor.name or actor.email
+        label = f"[AI-proposed remediation, approved by {who} on {date.today().isoformat()}]"
         if existing:
-            who = actor.name or actor.email
-            label = f"[AI-proposed remediation, approved by {who} on {date.today().isoformat()}]"
             room = MAX_FIX_NOTE - len(existing) - len(label) - 3
             if room < 40:
                 raise AgentError(
@@ -202,7 +205,7 @@ class RemediationAgent(Agent):
             finding.fix_note = f"{existing}\n\n{label}\n{note[:room]}"
             ref = f"finding:{finding.id} (added below the existing fix note)"
         else:
-            finding.fix_note = note[:MAX_FIX_NOTE]
+            finding.fix_note = f"{label}\n{note[: MAX_FIX_NOTE - len(label) - 1]}"
             ref = f"finding:{finding.id}"
         db.flush()
         return ref
@@ -251,7 +254,11 @@ class RemediationAgent(Agent):
                 cwe=finding.cwe, stack=stack, title=f"{finding.cwe} — {stack.value}"[:200]
             )
             db.add(guide)
-        guide.summary = p.get("summary", "")
+        # The library's entry is read by every project and printed in every
+        # report: it says that a model wrote it, and who put it there.
+        who = actor.name or actor.email
+        label = f"[AI-proposed guidance, promoted by {who} on {date.today().isoformat()}]"
+        guide.summary = f"{label} {p.get('summary', '')}".strip()
         guide.short_term = p.get("short_term", "")
         guide.permanent_fix = p.get("permanent_fix", "")
         guide.code_example = p.get("code_example", "")

@@ -6,6 +6,8 @@ import { FINDING_STATUS, PRIORITY, REPORT_KIND, ROLE_LABEL, SCAN_PROFILE, auditA
 import { scanPath, targetPath } from "@/lib/nav";
 import type { FindingStatus, NamedAuditEntry, Priority, ReportKind, ScanProfile } from "@/lib/types";
 
+import { actorLabel } from "./actor";
+
 /** A piece of a sentence: words, or a name that links to its page. */
 export type Piece = string | { text: string; to?: string };
 
@@ -19,7 +21,56 @@ export interface AuditSentence {
 
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
+/** "owasp_top10 2025 A05:2025" as a person reads it, each of a list of them. */
+const filedUnder = (v: unknown): string =>
+  (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+    .map((x) => x.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 ").replace(/^owasp_llm_top10 /, "LLM Top 10 ").replace(/^owasp_agentic_top10 /, "Agentic Top 10 ").replace(/^owasp_aitg /, "AI Testing Guide "))
+    .join(", ") || "nothing";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const joined = (parts: string[]): string =>
+  parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+
+const RETENTION_CLASS: Record<string, string> = {
+  proof: "proof",
+  report: "reports",
+  finding: "findings",
+  ai_log: "AI logs",
+};
+/** {proof: 90, report: 0, …} as "proof 90 days, reports kept, …". */
+function retentionPeriods(to: unknown): string {
+  const days = (to && typeof to === "object" ? to : {}) as Record<string, unknown>;
+  return Object.entries(RETENTION_CLASS)
+    .map(([key, label]) => {
+      const n = Number(days[key]) || 0;
+      return n > 0 ? `${label} ${plural(n, "day")}` : `${label} kept`;
+    })
+    .join(", ");
+}
+
+const REMOVED_KIND: Record<string, [string, string?]> = {
+  exchanges: ["kept request"],
+  screenshots: ["screenshot"],
+  attachments: ["attached file"],
+  reports: ["report"],
+  findings: ["finding"],
+  decisions: ["AI decision"],
+  steps: ["AI step"],
+  conversations: ["AI conversation"],
+  messages: ["AI message"],
+  backups: ["backup"],
+};
+/** {exchanges: 2, screenshots: 0} as "2 kept requests". */
+function retentionRemoved(removed: unknown): string {
+  const counts = (removed && typeof removed === "object" ? removed : {}) as Record<string, unknown>;
+  const parts = Object.entries(counts)
+    .filter(([, n]) => Number(n) > 0)
+    .map(([kind, n]) => {
+      const [one, many] = REMOVED_KIND[kind] ?? [kind.replace(/s$/, "")];
+      return plural(Number(n), one, many);
+    });
+  return joined(parts) || "nothing";
+}
 /** A note a person typed, cut to a line and quoted. */
 const quote = (s: string, max = 120) => `“${s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s}”`;
 const status = (v: unknown) =>
@@ -75,7 +126,7 @@ function scan(e: NamedAuditEntry, article: "a" | "the"): Piece {
 
 export function auditSentence(e: NamedAuditEntry): AuditSentence {
   const d = e.details;
-  const who = e.actor_name || e.actor_email || "RiftScope";
+  const who = actorLabel(e) || "RiftScope";
   const it = entity(e);
   const thing: Piece[] = it ? [it] : [];
   const did = (...pieces: (Piece | Piece[] | null | false | undefined)[]): AuditSentence => ({
@@ -101,15 +152,41 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     }
     case "auth.logout":
       return did("signed out");
+    case "auth.sessions_end":
+      return did(
+        d.which === "others" ? "ended their other sessions" : "ended one of their other sessions",
+        typeof d.ended === "number" && d.ended > 1 ? ` (${d.ended})` : "",
+      );
+    case "upload.scan_refused":
+      // The operator's scanner reported an uploaded file; nothing was stored.
+      return did("uploaded a file the scanner reported: it was refused", str(d.what) ? ` (${str(d.what)})` : "");
+    case "upload.scan_failed":
+      // Written once an hour for the same person; uploads are refused while the scanner fails.
+      return did("could not upload: the scanner for uploaded files failed");
+    case "access.refused":
+      // A request the role does not allow, or one only a signed-in person may make that came with an API token.
+      // Written once an hour for the same account at the same route.
+      return did(
+        "was refused ",
+        str(d.route) || "a request",
+        d.why === "token" ? ": only a signed-in person may, and this came with an API token" : str(d.needs) ? `: it needs ${str(d.needs)}` : "",
+      );
     case "auth.login_failed":
-      return { who: str(d.email) || who, did: ["could not sign in: wrong password"] };
+      if (d.reason === "temporary_password_expired")
+        return { who: e.entity_name || who, did: ["could not sign in: the temporary password had expired"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["could not sign in: wrong password"] };
+    case "auth.client_throttled":
+      return {
+        who: "A client",
+        did: [`was held after ${num(d.failures)} failed sign-ins in ${num(d.window_minutes)} minutes`],
+      };
     case "auth.second_factor_failed":
-      return { who: str(d.email) || who, did: ["entered a wrong second-factor code"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["entered a wrong second-factor code"] };
     case "auth.lockout":
-      return { who: str(d.email) || who, did: ["was locked out after too many failed sign-ins"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["was locked out after too many failed sign-ins"] };
     case "auth.login_refused":
       return {
-        who: str(d.email) || who,
+        who: str(d.email) || e.entity_name || who,
         did: [
           d.reason === "sso_no_group"
             ? "was refused at sign-in: in none of the mapped groups"
@@ -150,9 +227,32 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "user.deactivate":
       return did("disabled ", thing);
     case "user.delete":
-      return did("deleted the account of ", str(d.email) || "someone");
+      // Entries written before addresses were left out of the log name it.
+      return did("deleted the account of ", str(d.email) || "someone who had done no work here");
+    case "user.erase":
+      return did("erased the personal data of an account");
+    case "user.personal_data_export":
+      return d.own
+        ? did("took the file of what is held about them")
+        : did("took the file of what is held about ", thing.length ? thing : "an account");
+    case "organization.delete":
+      return did(`deleted the organization ${str(d.name)} with ${plural(list(d.projects).length, "project")}`);
+    case "retention.set":
+      return did("set how long data is kept: ", retentionPeriods(d.to));
+    case "retention.sweep":
+      return did(
+        `removed ${retentionRemoved(d.removed)} past the retention period of ${plural(Number(d.days) || 0, "day")}`,
+        d.class === "backup" || !thing.length ? "" : " from ",
+        d.class === "backup" ? "" : thing,
+      );
     case "user.password_reset":
+      if (d.via === "command_line")
+        return { who: "Someone at the server's shell", did: ["made a new temporary password for ", ...thing] };
       return did("reset the password of ", thing, d.unlocked ? " and lifted its lock" : "");
+    case "user.sessions_end":
+      return did("ended the sessions of ", thing, ": they sign in again");
+    case "user.sessions_end_all":
+      return did("ended everyone's sessions: every account but theirs signs in again");
     case "api_token.create":
       return did("created an API token");
     case "api_token.revoke":
@@ -168,9 +268,17 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "project.update":
       return did("edited the details of ", thing);
     case "project.activate":
-      return did("activated ", thing);
+      return num(d.version)
+        ? did("activated ", thing, `, its authorization on record as version ${num(d.version)}`)
+        : did("activated ", thing);
+    case "project.authorization_amend":
+      return did("amended the authorization of ", thing, `: version ${num(d.version)} is in force`);
     case "project.close":
       return did("closed ", thing);
+    case "project.halt":
+      return did("halted the testing of ", thing, str(d.reason) ? `: “${str(d.reason)}”` : "");
+    case "project.resume":
+      return did("lifted the halt on the testing of ", thing);
     case "project.delete":
       return did("deleted the project ", str(d.name) || "");
     case "sample.create":
@@ -189,6 +297,20 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       const kind = REPORT_KIND[str(d.kind) as ReportKind]?.label.toLowerCase() ?? "report";
       return did(`generated ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} of `, project(e) ?? thing);
     }
+
+    // What holds the records to what they were (docs/adr/0011, 0012).
+    case "audit.checkpoint":
+      return did(
+        d.chain_ok === false
+          ? `found the audit log changed, and signed that as checkpoint ${num(d.seq)}`
+          : `verified the audit log up to entry #${num(d.through_id)} and signed checkpoint ${num(d.seq)}`,
+      );
+    case "report.changed":
+      return did("was refused a report that is no longer the file that was stored", project(e) && " · ", project(e));
+    case "report.manifest":
+      return did("took the signed manifest of a released report", project(e) && " of ", project(e));
+    case "evidence.changed":
+      return did("opened proof that was changed after it was stored", onTarget(e, "on"));
 
     // Targets.
     case "target.create":
@@ -283,7 +405,9 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("recorded ", str(d.title) ? `“${str(d.title)}”` : thing, onTarget(e, "on"));
     case "finding.update": {
       const changed = Array.isArray(d.changed) ? (d.changed as string[]) : [];
-      if (d.from !== d.to && d.to) return did("moved ", thing, ` from ${status(d.from)} to ${status(d.to)}`);
+      // Confirming is the person's sign-off; taking it back withdraws it.
+      const signed = d.sign_off === "given" ? " and signed it off" : d.sign_off === "withdrawn" ? ", which withdrew its sign-off" : "";
+      if (d.from !== d.to && d.to) return did("moved ", thing, ` from ${status(d.from)} to ${status(d.to)}${signed}`);
       if (changed.includes("assignee_id")) return did("assigned ", thing);
       if (changed.includes("priority")) return did("changed the priority of ", thing);
       if (changed.includes("fix_note")) return did("wrote the fix note of ", thing);
@@ -294,6 +418,8 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       const priority = PRIORITY[str(d.priority) as Priority]?.label;
       return did("confirmed the rating of ", thing, score, priority ? `, ${priority}` : "");
     }
+    case "finding.sign_off":
+      return did("signed off ", thing, d.from === d.to ? "" : `, which confirmed it`);
     case "finding.risk_accept":
       return did("accepted the risk of ", thing, str(d.reason).trim() ? `: ${quote(str(d.reason).trim())}` : "");
     case "finding.risk_acceptance_expired":
@@ -320,6 +446,22 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return { who: "The issue tracker", did: ["claimed a fix for ", ...thing] };
     case "finding.compliance_map":
       return did("mapped ", thing, " to compliance controls");
+    case "finding.mappings": {
+      // Filed again under the lists: by a scan that changed what it is, by a
+      // person who did, or because a person asked for this release's tables.
+      const why = str(d.why);
+      const how = why === "tables" ? " under this release's tables" : why === "edit" ? " after changing what it is" : "";
+      const moved = `: ${filedUnder(d.before)} → ${filedUnder(d.after)}`;
+      if (why === "scan") return { who: "A scan", did: ["filed ", ...thing, " again", moved] };
+      return did("filed ", thing, ` again${how}`, moved);
+    }
+    case "project.mappings_reissue":
+      return did(
+        `filed the findings of `,
+        project(e) ?? thing,
+        ` again under this release's tables: ${plural(num(d.moved), "finding")} moved`,
+        num(d.never_issued) ? `, ${plural(num(d.never_issued), "finding")} filed for the first time` : "",
+      );
     case "suppression_rule.create":
       return did("added the false-positive rule ", str(d.title) ? `“${str(d.title)}”` : "");
     case "suppression_rule.update":

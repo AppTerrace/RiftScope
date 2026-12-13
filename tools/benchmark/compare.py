@@ -60,21 +60,24 @@ CONDITIONS: tuple[tuple[str, str, bool], ...] = (
     ("full", "full", False),
     ("full-writes", "full", True),
 )
-MODEL_MODES = ("anthropic", "self_hosted")
+# ("anthropic" is the hosted mode's older name: an older RiftScope says it.)
+MODEL_MODES = ("hosted", "anthropic", "self_hosted")
 
 
 def summarize(paths: list[str]) -> dict[str, Any]:
     """The runs of one condition, added up: found and established as a
     range over the runs, false reports and tokens as totals."""
-    truth = keys()
+    runs = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            runs.append(json.load(fh))
+    truth = keys({entry["truth"] for run in runs for entry in run["targets"]})
     judgements = scoring.judgements_of(_yaml(os.path.join(HERE, "adjudicated.yaml")))
     found: list[int] = []
     established: list[int] = []
     false = false_established = tokens = 0
     in_reach = 0
-    for path in paths:
-        with open(path, encoding="utf-8") as fh:
-            run = json.load(fh)
+    for run in runs:
         run_found = run_established = run_reach = 0
         for entry in run["targets"]:
             weaknesses = truth[entry["truth"]][1]
@@ -176,7 +179,7 @@ def use_model(admin: riftscope.Api, args: argparse.Namespace, settings: dict) ->
     back afterwards (None: nothing was changed)."""
     if not args.model:
         return None
-    mode = "anthropic" if args.hosted else "self_hosted"
+    mode = "hosted" if args.hosted else "self_hosted"
     if mode == "self_hosted":
         if not (settings.get("environment") or {}).get("base_url_set"):
             raise SystemExit(

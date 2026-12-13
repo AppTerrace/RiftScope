@@ -1,0 +1,118 @@
+{
+ "id": "riftscope_engagement_provisions",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Provisions about the test itself to the records of an engagement (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-12",
+ "written_for": {
+  "pci_dss": "4.0.1",
+  "nist_csf": "2.0"
+ },
+ "note": "Some provisions of a framework are about the test and not about a weakness: that a penetration test is done, how, and that what it found is retested. No publisher says which record of a tool bears on such a provision, so this table is this product's reading. For each provision it names the records of an engagement that count toward it, how far the product goes (reach: whole, part, none, or person where only a person can state it), and what is left to the entity. A report says that the engagement's records bear on a provision; whether the entity meets the provision is an assessor's to judge. PCI DSS: the subjects given here are this product's own short descriptions of requirements 11.4.1 to 11.4.5, written from published reproductions; the standard's text is not freely readable and nobody who holds it has read this table against it. How often a test is due and what counts as a significant change are in the standard and are not restated here. Requirements 11.4.6 and 11.4.7 bind service providers only; whether the entity is one is not known to the product, and they are not listed. NIST CSF: the Subcategory's text is NIST's, read from the Core in the installed file.",
+ "records": {
+  "report": {
+   "en": "this report, which names its methods",
+   "id": "laporan ini, yang menyebut metodenya"
+  },
+  "cases_tested": {
+   "en": "test cases tested, tested in part or with a finding: {n}",
+   "id": "kasus uji yang diuji, diuji sebagian, atau dengan temuan: {n}"
+  },
+  "retests": {
+   "en": "retests of a finding with an outcome on record: {n}",
+   "id": "uji ulang temuan dengan hasil yang tercatat: {n}"
+  },
+  "findings_reported": {
+   "en": "findings reported, each with its remediation: {n}",
+   "id": "temuan yang dilaporkan, masing-masing dengan perbaikannya: {n}"
+  }
+ },
+ "provisions": {
+  "pci_dss": {
+   "11.4.1": {
+    "subject": {
+     "en": "A penetration testing methodology is defined, documented and implemented by the entity",
+     "id": "Metodologi pengujian penetrasi ditetapkan, didokumentasikan, dan diterapkan oleh entitas"
+    },
+    "subject_is": "ours",
+    "reach": "part",
+    "records": [
+     "report",
+     "cases_tested"
+    ],
+    "limit": {
+     "en": "The report names the methods it follows and what was and was not tested. The entity's own documented methodology, and whether this test followed it, are the entity's to show.",
+     "id": "Laporan menyebut metode yang diikutinya serta apa yang diuji dan tidak diuji. Metodologi terdokumentasi milik entitas, dan apakah pengujian ini mengikutinya, harus ditunjukkan oleh entitas."
+    }
+   },
+   "11.4.2": {
+    "subject": {
+     "en": "Internal penetration testing is performed periodically and after significant change",
+     "id": "Pengujian penetrasi internal dilakukan secara berkala dan setelah perubahan signifikan"
+    },
+    "subject_is": "ours",
+    "reach": "person",
+    "records": [],
+    "limit": {
+     "en": "The product does not record from where a target was reached. Whether this test was internal is for a person to state.",
+     "id": "Produk tidak mencatat dari mana suatu target dijangkau. Apakah pengujian ini bersifat internal harus dinyatakan oleh orang."
+    }
+   },
+   "11.4.3": {
+    "subject": {
+     "en": "External penetration testing is performed periodically and after significant change",
+     "id": "Pengujian penetrasi eksternal dilakukan secara berkala dan setelah perubahan signifikan"
+    },
+    "subject_is": "ours",
+    "reach": "person",
+    "records": [],
+    "limit": {
+     "en": "The product does not record from where a target was reached. Whether this test was external is for a person to state.",
+     "id": "Produk tidak mencatat dari mana suatu target dijangkau. Apakah pengujian ini bersifat eksternal harus dinyatakan oleh orang."
+    }
+   },
+   "11.4.4": {
+    "subject": {
+     "en": "Exploitable vulnerabilities and security weaknesses found by penetration testing are corrected, and the testing is repeated to verify the corrections",
+     "id": "Kerentanan yang dapat dieksploitasi dan kelemahan keamanan yang ditemukan pengujian penetrasi diperbaiki, dan pengujian diulang untuk memverifikasi perbaikannya"
+    },
+    "subject_is": "ours",
+    "reach": "part",
+    "records": [
+     "retests"
+    ],
+    "limit": {
+     "en": "The product records each retest of a finding and its outcome. Correcting a finding is the entity's, and a finding with no retest on record was not verified here.",
+     "id": "Produk mencatat setiap uji ulang temuan beserta hasilnya. Memperbaiki temuan adalah tugas entitas, dan temuan tanpa uji ulang yang tercatat tidak diverifikasi di sini."
+    }
+   },
+   "11.4.5": {
+    "subject": {
+     "en": "Where segmentation is used to isolate the cardholder data environment, penetration tests are performed on the segmentation controls",
+     "id": "Bila segmentasi digunakan untuk mengisolasi lingkungan data pemegang kartu, pengujian penetrasi dilakukan terhadap kontrol segmentasi"
+    },
+    "subject_is": "ours",
+    "reach": "none",
+    "records": [],
+    "limit": {
+     "en": "Not done. The product does not test whether network segmentation isolates the cardholder data environment.",
+     "id": "Tidak dilakukan. Produk tidak menguji apakah segmentasi jaringan mengisolasi lingkungan data pemegang kartu."
+    }
+   }
+  },
+  "nist_csf": {
+   "ID.IM-02": {
+    "subject_is": "publisher",
+    "reach": "part",
+    "records": [
+     "findings_reported"
+    ],
+    "limit": {
+     "en": "The report identifies improvements from this test: each finding carries its remediation. Whether the organization takes them up is not on record here.",
+     "id": "Laporan mengidentifikasi perbaikan dari pengujian ini: setiap temuan memuat perbaikannya. Apakah organisasi menindaklanjutinya tidak tercatat di sini."
+    }
+   }
+  }
+ }
+}

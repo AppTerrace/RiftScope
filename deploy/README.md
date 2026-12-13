@@ -40,11 +40,17 @@ database stay internal.
    [§8](#8-keys-in-a-kmshsm)).
 3. Deploy. Coolify generates the session secret, database credentials and the
    first admin password (`SERVICE_*` magic variables) and shows them in its UI.
-   Sign in as `RS_ADMIN_EMAIL` with that generated password.
+   Sign in as `RS_ADMIN_EMAIL` with that generated password. You are asked
+   for a password of your own before anything else.
 
 The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
-`self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
-a model. An administrator can also choose the mode, the model and the hosted
+`self_hosted` (with `RS_AI_BASE_URL`) or `hosted` (with `RS_AI_API_KEY`) to use
+a model. (`anthropic`, the hosted mode's older name, is still read and means
+`hosted`.) Which provider the hosted mode asks, the model a fresh installation
+starts on, the model names the settings screen suggests and their list prices
+are data: `api/app/ai/catalog.yaml`, or a file of your own in the same form
+named by `RS_AI_CATALOG_FILE` (read once at start; a file that cannot be
+taken stops the start and says why). An administrator can also choose the mode, the model and the hosted
 model's API key under **Admin → AI settings**; what is saved there is used in
 place of these variables, with no restart (`RS_AI_ENABLED=false`,
 `RS_AIR_GAPPED=true` and `RS_AI_BASE_URL` stay the server's). With a model set,
@@ -53,7 +59,14 @@ much of the agents' work it does, and so what it costs: at `less` a model
 plans and the built-in forms rate and map findings. `RS_AI_BULK_MODEL` names a
 smaller model for the agents that read findings, and `RS_AI_MONTHLY_TOKEN_CAP`
 the most tokens a month may spend. All three are also on **Admin → AI
-settings**. An air-gapped installation refuses a self-hosted address that is
+settings**. `RS_AI_PROJECT_MONTHLY_TOKEN_CAP` and
+`RS_AI_PROJECT_MONTHLY_COST_CAP` (US dollars) hold any one project to a figure
+of its own within the month: a project that reaches it is answered by the
+built-in forms until the month ends, and other projects go on. Each of the
+three seats can be given a self-hosted address of its own
+(`RS_AI_PLANNING_BASE_URL`, `RS_AI_RUN_BASE_URL`, `RS_AI_READING_BASE_URL`,
+each with its `…_API_KEY`); a seat with an address of its own needs a model
+of its own that the address serves. An air-gapped installation refuses a self-hosted address that is
 outside its network. The AI Console's *time saved* figure multiplies accepted proposals by
 minutes per agent; set your own with `RS_AI_MINUTES_SAVED` (JSON, by agent kind:
 `{"triage": 6, "remediation": 15}`). Install licenses and content bundles afterwards from **System →
@@ -84,20 +97,60 @@ On a **connected build host**, from the repo root:
 docker compose -f deploy/docker-compose.offline.yml build
 ```
 
-This produces `riftscope/api:offline` and `riftscope/web:offline`. Save them to
-a tarball for transfer to the air-gapped host:
+This produces `riftscope/api:offline` and `riftscope/web:offline`. Save them,
+with the database image, into one directory for transfer to the air-gapped
+host:
 
 ```bash
-docker save riftscope/api:offline riftscope/web:offline postgres:16 \
-  | gzip > riftscope-images.tar.gz
+RS_RELEASE_SIGNING_KEY=/path/to/release-private.pem \
+  deploy/save-images.sh --require-signature riftscope-images
 ```
 
-Carry `riftscope-images.tar.gz`, the `deploy/` directory, and your first content
-bundle + license across the gap on removable media. On the **air-gapped host**:
+The directory then holds `riftscope-images.tar.gz`, `IMAGES` (each image's
+name and a fingerprint of its layers), `SHA256SUMS` and `SHA256SUMS.sig`, an Ed25519 signature of the
+checksum file. The key is the vendor's and never belongs on the host that
+runs RiftScope. Where it is kept away from the build host, save without it
+(`deploy/save-images.sh riftscope-images`, which says the set is unsigned)
+and sign where the key is: `deploy/save-images.sh --sign-only riftscope-images`.
+A released version's set is an artifact of its release job, made the same way.
+
+Carry that directory, the `deploy/` directory, and your first content bundle +
+license across the gap on removable media. On the **air-gapped host**, check
+the file before loading it:
 
 ```bash
-docker load < riftscope-images.tar.gz
+deploy/verify-images.sh riftscope-images vendor-release-public.pem
+docker load < riftscope-images/riftscope-images.tar.gz
+deploy/verify-images.sh --loaded riftscope-images vendor-release-public.pem
 ```
+
+The first command ends 0 and prints `Verified:` only when the signature is that
+key's and both files match their checksums; anything else prints
+`NOT VERIFIED` and the file is not to be loaded. The third compares the
+layers of the images now on the host with the signed list, and prints
+`NOT THE VERIFIED IMAGES` when another image stands under one of the names. **The public key
+must reach you by another way than the media**: a key carried beside the file
+proves nothing. The script prints the key's identifier; compare it with the
+one the vendor publishes. It needs `sha256sum` and OpenSSL 3, and sends
+nothing anywhere.
+
+A released version also comes with a second, smaller directory: what the
+release is made of. It holds `RELEASE` (the version, the commit, and each
+image by the digest the registry holds it under), four CycloneDX 1.7 files
+(the API's and the web app's packages, and what each image holds),
+`SHA256SUMS` and `SHA256SUMS.sig`, signed with the same key. It is attached
+to the version's tag on GitHub, and a release job keeps it beside the image
+file. Check it the same way, on any machine:
+
+```bash
+deploy/verify-release.sh riftscope-1.2.3-release vendor-release-public.pem
+```
+
+It ends 0 and prints `Verified:` only when the signature is that key's and
+every file in the directory is one the signed list names, unchanged. Then it
+prints each image as `name@sha256:…`. On a host that pulls from the
+registry, pull by that digest: the registry cannot answer a digest with
+anything else, which a pull by version alone does not give you.
 
 ---
 
@@ -111,21 +164,41 @@ cp deploy/offline.env.example deploy/offline.env
 You must set:
 
 - **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
-  API and the worker refuse to start on the placeholder from the example
-  file, and outside development on anything shorter than 32 characters.
+  API refuses to start on the placeholder from the example file, and outside
+  development on anything shorter than 32 characters.
+- **`RS_DATA_KEY`** — the key the secrets kept in the database are encrypted
+  under (targets' sign-ins, notification and tracker secrets, second-factor
+  seeds). `openssl rand -hex 32`, a value of its own. Optional in this stack,
+  where scans run inside the API process: unset, that key is derived from
+  `RS_SECRET_KEY` as before, and the system check says that one secret does
+  more than one job. Required where a separate worker runs
+  ([Running scans in a separate worker](#running-scans-in-a-separate-worker));
+  which process holds which key, and how a key is changed, is in
+  `docs/guide/install.md`, *Keys*.
 - **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM; two
-  blocks while a key is rotated). The running system verifies every bundle and
-  license against it. It **refuses to start** on a placeholder or on the
-  development key. See **Which key is trusted** below: an image built with the
-  key inside ignores this variable.
+  blocks while a key is rotated, and one more for a key of a second signature
+  scheme). The running system verifies every bundle and license against it. It
+  **refuses to start** on a placeholder or on the development key. See **Which
+  key is trusted** below: an image built with the key inside ignores this
+  variable.
+- **`RS_SIGNATURE_SCHEMES`** — optional; the signature schemes everything the
+  vendor signs must carry here. The default, `ed25519`, is what every release
+  has asked for. See **Which signatures are required** below before changing
+  it: a stricter value refuses what was signed before, the installed license
+  included.
 - **`POSTGRES_PASSWORD`** — the database's password, set when the database is
   first created (`openssl rand -hex 24`). Compose does not start without it;
   see **Database password** below for an install that already has a database.
 - **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
-  `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
-  not used: a password is generated and printed once instead.
+  `false` only to overrule that. Where they are Secure their names begin
+  `__Host-` (`__Host-rs_session`): a browser keeps such a cookie only from
+  an https page, for this host name alone, so another host of the same
+  domain cannot plant one. On plain http the name stays `rs_session`, and
+  nothing protects the cookie in transit. A placeholder or short `RS_ADMIN_PASSWORD` is
+  not used, and no password is generated into the log: the api's log then
+  says that there is no administrator yet, and §4 says how to create one.
 
 `deploy/offline.env` holds secrets and is gitignored. Keep it `chmod 600`.
 
@@ -162,9 +235,21 @@ password is what stands between it and anything else on the compose network.
 docker compose -f deploy/docker-compose.offline.yml up -d
 ```
 
-The api container applies migrations, seeds the first admin + the resolution
-library, then serves. Reach the UI at `RS_PUBLIC_URL` (default
-`http://localhost:8080`). Sign in as the seeded admin.
+The api container applies migrations, seeds the resolution library, then
+serves. Reach the UI at `RS_PUBLIC_URL` (default `http://localhost:8080`).
+
+The first administrator is created from `RS_ADMIN_PASSWORD` when it holds a
+usable password (12 characters at least, not a placeholder or a common
+password): remove the setting again afterwards. You are asked for a
+password of your own at the first sign-in, which has to be within 72 hours
+(`RS_TEMPORARY_PASSWORD_HOURS`; `docs/guide/install.md`, *Passwords*). Without
+one, create the account by hand. The password is generated, shown once on
+your terminal and written nowhere, the log included:
+
+```bash
+docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml \
+  exec api python -m app.seed first-admin
+```
 
 Topology:
 
@@ -249,8 +334,15 @@ full model, the feature matrix and the license format are in
 
    ```bash
    cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
-   docker compose -f deploy/docker-compose.offline.yml build
+   docker compose -f deploy/docker-compose.offline.yml build --build-arg RS_RELEASE=1
    ```
+
+   `RS_RELEASE=1` makes the build stop unless the image carries a vendor
+   public key, no private key, not the development key, and none of the
+   signing tools (`python -m app.offline.trust release-check`, which also
+   runs on a built image). The release job builds this way. The signing tools
+   (`api/tools`) are kept out of every image built from the repository root
+   by `.dockerignore`.
 
 2. **`RS_VENDOR_PUBLIC_KEY`** — used only when nothing is built in (a build from
    source).
@@ -261,6 +353,56 @@ full model, the feature matrix and the license format are in
 With no key at all, nothing verifies: no license installs, no bundle imports, and
 RiftScope runs as Community. **System → Licensing & Offline** shows the trusted
 keys and where each comes from.
+
+### Which signatures are required
+
+A signature says which scheme it was made with, and `RS_SIGNATURE_SCHEMES`
+says which schemes a file must be signed with to be taken: a content bundle,
+a definition package, an update, the update catalog, a revocation list, a
+license. RiftScope knows two schemes:
+
+| Name | Algorithm | Provided by |
+|---|---|---|
+| `ed25519` | Ed25519 (RFC 8032) | the `cryptography` library the API is built with |
+| `ml-dsa-65` | ML-DSA-65 (FIPS 204), a post-quantum scheme | the same library |
+
+| `RS_SIGNATURE_SCHEMES` | What is taken |
+|---|---|
+| `ed25519` (the default) | What every release has taken. A file that also carries an ML-DSA-65 signature is taken too; that signature is checked when the installation trusts a key of that scheme, and never counts in place of the Ed25519 one |
+| `ed25519,ml-dsa-65` | Only what carries a valid signature of **each** scheme, by two keys, over the same bytes. Both must hold |
+| `ml-dsa-65` | Only what carries a valid ML-DSA-65 signature |
+
+Before a stricter value is set:
+
+1. The installation must trust a vendor key of each scheme named: a file in
+   `api/vendor-keys/` for a release image, or one more PEM block in
+   `RS_VENDOR_PUBLIC_KEY` for a build from source. `python -m
+   app.offline.hierarchy status`, run in the API container, prints each
+   trusted key with its scheme, the schemes required, and any required
+   scheme no trusted key is of. `GET /api/system/offline` answers the same
+   (`vendor_keys[].scheme`, `signature_schemes`,
+   `signature_schemes_without_key`); the *Licensing & Offline* page does not
+   show these yet.
+2. The vendor must have issued the license, and must issue bundles and
+   packages, signed with each scheme. What was signed with Ed25519 alone is
+   refused from then on, and the message says that the setting is the only
+   reason. The installed license is read again under the new setting: one
+   with fewer signatures stops being valid, and the installation runs as the
+   Community edition until a license with each signature is installed.
+3. A license goes in as a **file**. The pasted license key (`RSK1-…`) has
+   room for one Ed25519 signature and carries no other.
+4. Give the same value to every service that has `RS_VENDOR_PUBLIC_KEY` (the
+   API and, where one runs, the scan worker).
+
+A name RiftScope does not know, or an empty value, stops the API from
+starting, with the name in the message. A file signed with a scheme this
+version does not know is refused whole: upgrade RiftScope before the vendor
+starts signing with a newer scheme. A revocation list that was taken stays in
+force when the setting is made stricter later.
+
+Role keys follow their root: an ML-DSA-65 root endorses ML-DSA-65 role keys,
+an Ed25519 root Ed25519 ones, never one the other
+(`docs/adr/0030-crypto-agility.md`).
 
 ---
 
@@ -550,6 +692,24 @@ to pack bundles and issue licenses straight from the HSM. Export the matching
 **public** key once and ship it as `RS_VENDOR_PUBLIC_KEY`; the verifier
 (`signing.verify`) is pure-crypto and KMS-agnostic.
 
+The tools under `api/tools/` take the key either way (`--key`, or
+`--sign-command` with `--public-key`), of either scheme, and take one key
+per scheme to sign the same file twice:
+
+```bash
+python api/tools/riftbundle.py keygen --scheme ml-dsa-65 --out-dir keys
+python api/tools/riftbundle.py pack --version 2026.12.12 \
+    --key keys/vendor-private.pem --key keys/vendor-ml-dsa-65-private.pem \
+    --nvd nvd-cve.json -o riftscope-2026.12.12.riftbundle
+python api/tools/riftbundle.py verify --pub both-public-keys.pem \
+    --schemes ed25519,ml-dsa-65 riftscope-2026.12.12.riftbundle
+```
+
+A KMS or HSM signs ML-DSA-65 the same way it signs Ed25519 here: the program
+named by `--sign-command` answers with the signature (3,309 bytes, or their
+base64), and the tool checks it against `--public-key` before using it.
+Whether a given KMS or HSM offers ML-DSA-65 is that product's to say.
+
 Operational notes:
 
 - Rotation: trust the new key beside the old one (a second file in
@@ -575,18 +735,114 @@ the same lock as wrong passwords (`RS_MAX_FAILED_LOGINS`,
 `RS_LOCKOUT_MINUTES`). An account that has a factor is asked for its code
 after single sign-on too.
 
+**Limits on sign-in.** Failed attempts are counted twice, by account and by
+client.
+
+- **By account**: after `RS_MAX_FAILED_LOGINS` wrong passwords or codes
+  (default `10`) the account is locked for `RS_LOCKOUT_MINUTES` (default
+  `15`). It stops many guesses at one account.
+- **By client**: after `RS_SIGN_IN_CLIENT_FAILURES` failed sign-ins from one
+  address (default `30`) within `RS_SIGN_IN_CLIENT_WINDOW_MINUTES` (default
+  `15`), that address is answered "Too many failed sign-ins from this
+  network" until its oldest failure is older than the window. Every failure
+  counts, whatever account it named and whether or not there is such an
+  account, so one client that tries a common password against every account
+  is stopped as well. An IPv6 client is counted by its /64. Sessions that
+  are already open are not touched. An entry is written to the audit log
+  each time a client is held. A wrong password or code at an account is in
+  the audit log too; a failed sign-in at an address no account has, or at a
+  locked or disabled account, goes to the API's own log (`docker compose
+  logs api`) with the client's address, and is kept out of the audit log so
+  that nobody can fill it from the sign-in page. What was typed is written
+  nowhere.
+- The count by client is kept in the API's memory: restarting the API
+  forgets it. The address is the one the shipped web server saw: it writes
+  it into `X-Real-IP` over whatever the client sent, and `X-Forwarded-For`,
+  whose first entry the client writes, is not read. No shipped compose file
+  publishes the API's own port. Keep it so: a client that reaches the API
+  without passing the web server can name any address there and is not held
+  by this limit (the lock by account still holds). Where another proxy
+  stands in front and hands every request on from one address (some
+  platforms do), everyone shares one count: set
+  `RS_SIGN_IN_CLIENT_FAILURES=0` there, which switches this limit off, and
+  limit by client at that proxy.
+- **Someone locking a colleague out on purpose.** A person who knows an
+  address can still lock that account by typing ten wrong passwords; the
+  lock ends by itself after `RS_LOCKOUT_MINUTES`, and an open session keeps
+  working through it. The limit by client holds one address to three such
+  locks in a window with the defaults. Accounts that sign in through the
+  identity provider only (`RS_PASSWORD_LOGIN_ENABLED=false`) cannot be
+  locked this way.
+
+**The ways in.** Every way a person or a program gets into RiftScope, and
+what holds each:
+
+| Way in | What it takes | What limits guessing |
+|---|---|---|
+| Password (`POST /api/auth/login`) | The address and the password; then the code where the account has a second factor | The lock by account and the limit by client, above |
+| Second step (`POST /api/auth/login/second-factor`) | A six-digit code from the authenticator app, good once, or a recovery code, good once | The same two; the note between the two steps lasts five minutes |
+| OpenID Connect, SAML | The identity provider's answer, checked by signature; then the account's code where it has a factor here | The provider's own limits |
+| Personal API token (`Authorization: Bearer rs_…`) | A token of 256 random bits that a signed-in person made, shown once, kept as a hash, with an end date | Too long to guess; read-only unless made otherwise; refused on every route that needs a person |
+| Agent endpoint (`/api/mcp`) | A personal API token, and the switch on *Admin → Agent access* | The same token; a limit of calls a minute for each token |
+| Scan worker, callback listener | No sign-in to the API: each reaches the database with a role and password of its own | The database's own sign-in; not reachable from outside the stack |
+| The server's shell (`docker compose exec api python -m app.seed first-admin`, `python -m app.seed temporary-password`, `python -m app.second_factor reset`) | A shell on the host | Whoever can run Docker on the host owns the installation; a new temporary password and a reset factor made this way are written to the audit log |
+
+There is no self-service "forgot my password": an administrator sets a new
+one (*Admin → Users*). It is temporary: the person must change it at the
+first sign-in, and it is refused when it was not used within
+`RS_TEMPORARY_PASSWORD_HOURS` (default `72`).
+
 - **`RS_REQUIRE_SECOND_FACTOR=true`** — every account that has a password
   must set one up before it can do anything else. Accounts that sign in only
   through the identity provider are left to that provider's second factor.
   API tokens keep working; a new one is refused until the factor is set up.
+- **`RS_SECOND_FACTOR_ROLES`** — the same, for the accounts of the roles it
+  names only: a comma-separated list of `Admin`, `Lead`, `Tester`,
+  `Developer`, `ClientViewer`. `.env.example` and
+  `deploy/offline.env.example` name `Admin,Lead,Tester`, the accounts that
+  run scans, approve them and manage the installation, so a new
+  installation asks it of them from the first sign-in. The compose files
+  pass the variable through and default it to empty: an installation from
+  before this setting, and a Coolify deployment, require nothing until you
+  set it. *Admin → System check → Second factor* says which of the three
+  roles it is not required of and how many of their accounts have none. A
+  name that is no role stops the API at start-up, so that a misspelt role
+  is not an account left out silently.
+- **`RS_STEP_UP_MINUTES`** (default `10`, from 1 to 1440) — deleting a
+  project, granting the destructive-testing authorization and making an
+  API token ask the person to confirm who they are when their sign-in is
+  older than this: a code from the app or a recovery code; the password
+  where the account has no factor; signing in again where the account has
+  no password here. The confirmation gives that browser a new session and
+  ends the one it had; the account's other sessions are untouched. It is a
+  check that the person at the keyboard is the account's holder, and for an
+  account without a factor it is the password again, not a second factor.
+- **`RS_SESSION_TTL_MINUTES`** (default `480`) and
+  **`RS_SESSION_IDLE_MINUTES`** (default `60`, from 1 to 10080) — a session
+  ends eight hours after it began, and sooner when its holder has done
+  nothing for an hour; a page that refreshes itself does not count as use.
+  *Account menu → Sessions* lists a person's sessions and ends them; an
+  administrator ends another account's under *Admin → Users* → *Sessions*
+  (`docs/guide/install.md`, *Sessions*).
 - **A lost phone and lost recovery codes**: *Admin → Users* → *Reset second
   factor*. A new password does not take the factor away. For the last
   administrator, whom nobody else can reset, from the server's shell:
   `docker compose exec api python -m app.second_factor reset <email>`
   (written to the audit log too).
-- The factor's secret is encrypted with `RS_SECRET_KEY`. Changing the key
-  leaves recovery codes working and every app's codes refused until the
-  factor is reset.
+- The factor's secret is encrypted with the data key (`RS_DATA_KEY`; where
+  that is unset, a key derived from `RS_SECRET_KEY`). When the key is changed
+  with the earlier one listed in `RS_DATA_KEY_PREVIOUS`, the factors keep
+  working (`docs/guide/install.md`, *Keys*). Changed without that, recovery
+  codes still work and every app's codes are refused until the factor is
+  reset.
+
+**OpenID Connect.** On when `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID` and
+`RS_OIDC_CLIENT_SECRET` are set (authorization code flow with PKCE). The
+provider's ID token is taken only when it comes from `RS_OIDC_ISSUER` and
+is for `RS_OIDC_CLIENT_ID`; where it names several audiences, its
+authorized party (`azp`) must be this client. Otherwise the sign-in page
+says *Single sign-on returned an invalid token* and the API's log says
+which of the two was wrong.
 
 **SAML.** RiftScope is the service provider: it sends the browser to the
 provider (HTTP-Redirect) and takes the provider's signed answer posted back
@@ -630,11 +886,15 @@ groups"`), and Entra ID only once its application is set to emit them.
 What an installation holds is in two places: the **database** (everything
 RiftScope records) and the **content volume** (uploaded Nuclei templates,
 content bundles, uploaded apps waiting for analysis). A third thing is not
-data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
+data and matters as much: **the keys**. The data key (`RS_DATA_KEY`; where
+that is unset, the key derived from `RS_SECRET_KEY`) encrypts the stored
 credentials of targets, so a backup restored under another key has every
 target's login unreadable, and every second factor's codes refused (recovery
-codes still work). Keep the key with the backups, and not in the same
-place.
+codes still work). The key that signs the checkpoints of the audit log is
+derived from `RS_SECRET_KEY`: under another key the earlier checkpoints are
+reported as not signed here, until their key's fingerprint is listed in
+`RS_AUDIT_CHECKPOINT_KEYS`. Keep the keys with the backups, and not in the
+same place.
 
 ### Back up
 
@@ -644,12 +904,26 @@ From the directory the stack is started from:
 deploy/backup.sh /srv/backups
 ```
 
-It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump`
-(`pg_dump`, custom format), `content.tar.gz` and a `MANIFEST` (version,
-database revision, checksums), and checks that the dump can be read back.
+It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump.enc`
+(`pg_dump`, custom format), `content.tar.gz.enc` and a `MANIFEST` (version,
+database revision, the data key's identifier, checksums), and checks that
+both can be read back. The two files are encrypted by the api container
+under a key derived from the data key before they reach the backup
+directory; the checksums are of the encrypted files. `--plain` after the
+directory writes `database.dump` and `content.tar.gz` unencrypted, as
+before, for a destination that encrypts by itself.
 Scans may run meanwhile: the dump is one consistent moment, and a scan running
 at that moment is restored as one that was interrupted. Run it on a schedule
 (cron) and copy the directory off the host.
+
+`RS_BACKUP_KEEP_DAYS=<days>` in the script's environment makes it remove,
+after a good backup, the backups it made more than that many days ago from
+the same directory (default 0: every backup is kept). Which ones is written
+to the installation's audit log first; if that cannot be written, nothing is
+removed and the script ends with status 4, the new backup made. Only
+directories named `riftscope-<UTC time>` that hold a `MANIFEST` are touched.
+A value that is not a number ends the script with status 2 before anything
+is done. Copies kept off the host are yours to remove.
 
 For the offline or the Coolify stack, say how the stack is addressed:
 
@@ -660,16 +934,19 @@ RS_COMPOSE="docker compose --env-file deploy/offline.env -f deploy/docker-compos
 
 ### Restore
 
-Into a running stack whose `RS_SECRET_KEY` is the one the backup was taken
-under — the same installation, or a new one on another host:
+Into a running stack whose `RS_DATA_KEY` and `RS_SECRET_KEY` are the ones the
+backup was taken under — the same installation, or a new one on another host:
 
 ```bash
 deploy/restore.sh /srv/backups/riftscope-20261126T093516Z --yes
 ```
 
-It **replaces** what is there: it checks the checksums, stops the api (and the
-worker), empties the database and loads the dump, replaces the content volume,
-and starts them again. The api applies the migrations a newer version adds. A
+It **replaces** what is there: it checks the checksums and, for an encrypted
+backup, that this installation holds its data key and that both files
+decrypt from end to end; only then it stops the api (and the worker), empties
+the database and loads the dump, replaces the content volume, and starts
+them again. A backup from before backups were encrypted (`database.dump`,
+`content.tar.gz`) restores as it always did. The api applies the migrations a newer version adds. A
 backup from a *newer* version than the images that run is refused. Afterwards,
 sign in and open **Admin → System check**.
 
@@ -684,11 +961,13 @@ compose project (`-p`).
    used for a while.
 3. Get the new version: released images (`ghcr.io/<owner>/riftscope-api:<version>`
    and `riftscope-web:<version>`), or the new source and `docker compose build`.
-   Air-gapped: `docker load` the new tarball (§2).
+   Air-gapped: verify the new image file, then `docker load` it (§2).
 4. `docker compose up -d`. The api applies the database migrations when it
-   starts; the worker starts beside it and, if it is first, is started again
-   once the schema is there. Scans that were running are marked *interrupted*
-   and what they had found is kept; scans waiting in the queue start afterwards.
+   starts, then makes the scanner's and the callback listener's database
+   accounts where their passwords are set; the worker starts beside it and,
+   if it is first, is started again once the schema and its account are
+   there. Scans that were running are marked *interrupted* and what they had
+   found is kept; scans waiting in the queue start afterwards.
 5. **Admin → System check**, and *About RiftScope* for the version and build.
 
 To go back: start the previous version's images and `deploy/restore.sh` the
@@ -712,15 +991,26 @@ To keep scans running across api restarts, run them in a second process:
 
 1. Set **`RS_SCAN_WORKER=external`** on the api. It then only queues approved
    scans; it never executes one.
-2. Start a worker from the same image with the same database settings:
-   `python -m app.worker`.
-   The root `compose.yaml` has it as the `worker` service, to copy.
+2. Start a worker from the same image: `python -m app.worker`. Give it the
+   database account made for it and not the API's: set
+   `RS_WORKER_DB_PASSWORD` for the api, which then makes the role
+   `riftscope_worker` when it starts, and put that role and password in the
+   worker's `RS_DATABASE_URL`. What the account cannot do is in
+   `docs/guide/install.md`, *Database accounts for the scanner and the
+   listener*. The root `compose.yaml` has it as the `worker` service, to copy.
 3. If you use Nuclei templates or content bundles, mount the **same content
    volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
    upload, the worker reads it when it scans. The worker also needs the same
-   `RS_SECRET_KEY` (it decrypts stored target credentials) and the same network
-   reach to the authorized targets as the api had; the egress rules in
-   [Network posture](#network-posture) now apply to the worker's container.
+   **`RS_DATA_KEY`** as the api (it decrypts stored target credentials), and
+   `RS_OAST_KEY` where the callback listener is used. Do not give it
+   `RS_SECRET_KEY`: it works without, and code that ran in it could then not
+   sign anyone in; a worker that holds it says so in its log and in the
+   system check. Where the stack ran before with one secret, set
+   `RS_DATA_KEY` and run `python -m app.keys rotate` in the api's container
+   before the first scan (`docs/guide/install.md`, *Keys*). It needs the same
+   network reach to the authorized targets as the api had; the egress rules
+   in [Network posture](#network-posture) now apply to the worker's
+   container.
 4. If you switch **automatic updates** on (§6), the worker is the process that
    makes the scheduled check: give it the api's `RS_UPDATE_SERVER_URL` and
    `RS_AIR_GAPPED`, and a way out to the Update Server. With several workers,
@@ -744,13 +1034,17 @@ The two processes share only the database:
 | `RS_AUDIT_FORWARD_URL` | *(empty)* | A collector's HTTP input (a SIEM) to which the audit log is pushed once a minute, as lines of JSON with their hashes, oldest first; an entry is sent again until the collector answers 2xx. Empty: nothing is pushed. `docs/guide/install.md`, *Send the audit log to a SIEM*. |
 | `RS_AUDIT_FORWARD_AUTHORIZATION` | *(empty)* | The value of the header that carries the collector's key (`Bearer …`, `Splunk …`). Kept out of every log, answer and record. |
 | `RS_AUDIT_FORWARD_HEADER` | `Authorization` | The header that value goes in. |
+| `RS_AUDIT_CHECKPOINT_KEYS` | *(empty)* | Fingerprints (SHA-256, hex, comma-separated) of earlier keys whose signed checkpoints of the audit log are accepted. Needed only after `RS_SECRET_KEY` was changed: the key that signs checkpoints is derived from it. `docs/guide/install.md`, *Signed checkpoints of the audit log*. |
+| `RS_MIGRATION_DATABASE_URL` | *(empty)* | The owner's connection for the database migrations, where the application connects as a role of its own that cannot rewrite the audit log. Give it only to the step that runs the migrations. Empty: migrations use `RS_DATABASE_URL`. `docs/guide/install.md`, *A database role for the application*. |
 | `RS_AUDIT_FORWARD_BATCH` | `500` | Entries a request carries. One run of the minute's housekeeping sends at most twenty requests. |
 | `RS_AUDIT_FORWARD_ALLOW_HTTP` | `false` | Allow a collector over plain HTTP (one inside the network). |
 | `RS_AUDIT_FORWARD_CA_FILE` | *(empty)* | A CA bundle for a collector whose certificate a private CA signed. |
 | `RS_AUDIT_FORWARD_START` | `beginning` | Where a collector named for the first time (or a changed address) starts: `beginning`, the whole log, or `now`. |
-| `RS_SCAN_DENIED_NETWORKS` | *(empty)* | Networks no scan of this installation may reach, whatever a project's Rules of Engagement switches say: CIDR blocks separated by commas, e.g. `10.0.0.0/8, 192.168.50.0/24, fd00::/8`. The ownership check obeys it too. Set it to the installation's own networks when it tests other people's systems. A list that cannot be read refuses every address. |
+| `RS_SCAN_DENIED_NETWORKS` | `auto` | Networks no scan of this installation may reach, whatever a project's Rules of Engagement switches say. `auto`: the installation itself, that is the loopback addresses of the process that scans and, in a container, the networks it sits on (where the database and the other services are); outside a container, the machine's own addresses. A list: CIDR blocks separated by commas, e.g. `auto, 10.0.0.0/8, fd00::/8`; a list without `auto` is that list alone. `none` (or empty) denies nothing: only for a lab whose targets run on the installation's own machine or Docker network. The ownership check obeys it too. A list that cannot be read refuses every address. The sample project's practice target is exempt from what `auto` adds. Admin → System check shows what is in force. |
+| `RS_ENGINE_HOLD` | `auto` | Whether Nuclei and ZAP are held to the scope proxy by the kernel, not only told to use it. `auto`: each is started in a network namespace of its own that holds a loopback interface and nothing else, where the only way out is the scope proxy; a connection the engine opens by itself (IPv4 or IPv6) reaches nothing. This needs a host that lets an ordinary user make user namespaces, the same condition as the browser's sandbox (`RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`); where the host refuses, the engines run as before and Admin → System check and the log say so. `required`: never outside one; where the host refuses, Nuclei and ZAP do not run and the scan says why. `off`: told only. Set on the processes that scan (the worker, and the API for retests). |
 | `RS_SCAN_ALLOW_ENV_PROXY` | `false` | Whether a scan may go through an outbound proxy named in the environment of the process that scans (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`). Through one, a scan cannot hold its connection to the address it vetted — the proxy looks the name up again — so by default such a request is refused and the scan says so. Prefer `NO_PROXY` for the targets. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
+| `RS_SCAN_SSH_IDENTIFICATION` | `false` | A port scan sends nothing: it opens a connection, listens and closes. For the report's cryptographic inventory an SSH service is given one more connection, and the algorithm lists it sends unasked are read. A server that lists them only after the client's identification line (OpenSSH does) is listed as not read. `true` sends that one line (`SSH-2.0-RiftScope…`) to a service that announced itself as SSH and did not list them unasked; nothing follows it, no key exchange is begun and no login is tried. With it on, a plan with a port scan says so where it says what the connections send. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
 | `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60` | When the executor has not managed to read the kill switch and stop requests for this long (the database is unreachable, its loop is stuck), it ends the scans it is running itself; what they found is kept. `0` switches this off. |
 | `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `90` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted*, with what their finished stages had found, and their slots and targets are free again. Must stay above `RS_SCAN_SIGNAL_GRACE_SECONDS`. |
@@ -902,9 +1196,11 @@ Chromium for PDF reports; nothing is installed for this.
   | `off` | never tries the sandbox. `RS_RENDER_NO_SANDBOX=true`, the older switch, means the same. |
 
   Without the sandbox, a flaw in the browser is a flaw in that container —
-  which holds the database address and the secret key. Prefer the separate
-  worker (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh`
-  in place. **Admin → System check** says, for each process that starts a
+  which, where scans run inside the API process, holds the database's owner
+  account and every key. Prefer the separate worker
+  (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh` in
+  place: it holds the data key and a narrower database account, and not the
+  key that signs sessions. **Admin → System check** says, for each process that starts a
   browser, whether it starts and whether with its sandbox; so does
   `GET /api/system/checks`.
 - **Signing in.** A target whose login method is *Sign in with a browser*
@@ -1004,9 +1300,16 @@ docker compose --profile callback up -d
 | `RS_OAST_DNS_BIND_HOST` | `0.0.0.0` | Where the DNS responder binds. |
 
 - **It must be reachable from the targets**, not from the testers: put it on
-  the network the targets are on, and open that one port to them. It needs the
-  database and `RS_SECRET_KEY` (its tokens are signed with a key derived from
-  it), and no route to the targets itself.
+  the network the targets are on, and open that one port to them. It needs
+  the database and **`RS_OAST_KEY`** (its tokens are signed with it; the api
+  and the scanner hold the same value), and no route to the targets itself.
+  Give it nothing else: outside development it does not start if it finds
+  `RS_SECRET_KEY` or `RS_DATA_KEY` in its environment. Its database account
+  is `riftscope_callback`, which the api makes when
+  `RS_CALLBACK_DB_PASSWORD` is set and which reaches the three callback
+  tables only. Where `RS_OAST_KEY` is unset in the api and the scanner, the
+  tokens are signed with a key derived from `RS_SECRET_KEY` as before, which
+  a listener that must not hold that key cannot check: set `RS_OAST_KEY`.
 - **What it does.** Every request is answered with the same two bytes. A
   request whose path carries a token this installation made is written down
   (time, source address, method, path, User-Agent); anything else is answered
@@ -1088,7 +1391,7 @@ installation, including whether MobSF answers.
   bound them.
 - **The AI review and a hosted model.** With the built-in proposer or a
   self-hosted model, every upload is reviewed and the proposal waits in the AI
-  Console. With a hosted model (`RS_AI_MODE=anthropic`) decompiled code would
+  Console. With a hosted model (`RS_AI_MODE=hosted`) decompiled code would
   leave the installation, so it is not sent unless `RS_APK_REVIEW_HOSTED=true`;
   a person can still request a review of one build from the AI Console.
 - **A restart.** A job that was running when its executor stopped is started
@@ -1123,6 +1426,20 @@ Defense in depth on the host:
   **denies egress by default** and allows only the target hosts/IPs named in the
   active project's signed Rules of Engagement.
 - The `data` network is already `internal: true`; keep it that way.
+- **The engines are held to the scope proxy where the host allows it.** With
+  `RS_ENGINE_HOLD=auto` (the default) Nuclei and ZAP are each started in a
+  network namespace of their own: a loopback interface, no route, and one
+  port on which the scope proxy answers. What an engine sends past its proxy
+  setting then goes nowhere, over IPv4 and IPv6 alike, without a firewall
+  rule and without knowing the target's addresses. It needs what the
+  browser's sandbox needs (user namespaces: `RS_SECCOMP_PROFILE`, see "The
+  sandbox"). Admin → System check has a row, *Engines held to the scope
+  proxy*, that says whether it is in force on each process that scans, and a
+  scan's details say of each engine run that it was started that way. Set
+  `RS_ENGINE_HOLD=required` where an engine must never run without it. It
+  holds the engines' processes only: the built-in checks and the scan's
+  browser send through RiftScope's own client, which is the scope check. The
+  firewall below holds the whole container, and is still worth having.
 - **Hold the external engines to the scope proxy at the network layer.** Nuclei
   and ZAP are other people's programs. RiftScope hands Nuclei only templates
   that speak HTTP alone (a template with an `http:` and a `tcp:` block would
@@ -1148,7 +1465,14 @@ Defense in depth on the host:
   after anything that recreates it (the script's header says more), and name
   the Update Server's address too if this worker checks for updates by itself.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
-  `RS_COOKIE_SECURE=true`.
+  `RS_COOKIE_SECURE=true`; `web` then sends `Strict-Transport-Security`
+  whenever the proxy says the request came over https. Or let the stack end
+  TLS itself: `deploy/docker-compose.tls.yml`, an overlay for the root
+  `compose.yaml`, makes `web` listen with TLS 1.2 and 1.3 only and holds the
+  database to TLS connections whose certificate the api, the scanner and the
+  listener check (`docs/guide/install.md`, *TLS inside the stack*). The api
+  and the scanner still reach MobSF over plain HTTP, on a network that holds
+  only those services.
 - Content and entitlement never require egress, with these exceptions, all to
   `RS_UPDATE_SERVER_URL` over HTTPS when it is set and the install is not
   air-gapped: **Activate online** and **Check for updates**, which an

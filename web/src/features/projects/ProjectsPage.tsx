@@ -36,6 +36,7 @@ import { useNow } from "@/lib/useNow";
 import { usePagination, useStoredPageSize } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
+import { RestrictedBadge } from "./RestrictedBadge";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { projectNeeds, type Need } from "./readiness";
 
@@ -276,6 +277,7 @@ export function ProjectsPage() {
                             {e.name}
                           </Link>
                           {e.is_sample && <SampleBadge className="ml-1.5 align-middle" />}
+                          {e.restricted && <RestrictedBadge className="ml-1.5 align-middle" />}
                           <div className="text-xs text-fg-subtle">
                             {e.organization_name}
                             {/* The Window column folds in here when the table is narrow. */}

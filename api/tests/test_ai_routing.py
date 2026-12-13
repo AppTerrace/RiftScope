@@ -11,6 +11,7 @@ import types
 import pytest
 
 from app.ai import pricing, routing, service
+from app.ai.boundary import NO_PROJECT
 from app.ai.providers.base import AiMode, Generation, ModelRefused, Provider, ProviderInfo
 from app.ai.types import AgentKind
 from app.enums import Confidence, Severity
@@ -139,7 +140,7 @@ def test_the_planning_seat_is_given_longer_to_answer() -> None:
 
 def test_the_reading_seat_may_have_an_address_of_its_own() -> None:
     cfg = _cfg(
-        ai_mode="anthropic",
+        ai_mode="hosted",
         ai_api_key="hosted-key",
         ai_model="claude-opus-5-5",
         ai_reading_model="local-reader",
@@ -151,8 +152,8 @@ def test_the_reading_seat_may_have_an_address_of_its_own() -> None:
     # The hosted model's key is not sent to it.
     assert reading.settings.ai_api_key is None
     planning = routing.route(cfg, AgentKind.PLANNER.value)
-    assert (planning.settings.ai_mode, planning.settings.ai_api_key) == ("anthropic", "hosted-key")
-    assert cfg.ai_mode == "anthropic"  # the settings themselves are as they were
+    assert (planning.settings.ai_mode, planning.settings.ai_api_key) == ("hosted", "hosted-key")
+    assert cfg.ai_mode == "hosted"  # the settings themselves are as they were
 
 
 # ── a model that declines ────────────────────────────────────────────────────
@@ -170,7 +171,13 @@ def test_a_declined_request_goes_to_the_next_seat_up_once() -> None:
 
     log: list = []
     asked = routing.ask(
-        cfg, AgentKind.REMEDIATION.value, _build(log, {"small"}), "s", "u", max_tokens=100
+        cfg,
+        AgentKind.REMEDIATION.value,
+        _build(log, {"small"}),
+        "s",
+        "u",
+        boundary=NO_PROJECT,
+        max_tokens=100,
     )
     assert [m for m, _, _ in log] == ["small", "mid"]
     assert (asked.route.seat, asked.gen.model) == (routing.Seat.RUN, "mid")
@@ -190,6 +197,7 @@ def test_where_every_route_declines_the_refusal_is_raised_with_all_of_them() -> 
             _build(log, {"small", "mid", "big"}),
             "s",
             "u",
+            boundary=NO_PROJECT,
             max_tokens=9,
         )
     assert [m for m, _, _ in log] == ["small", "mid"]  # at most two
@@ -198,8 +206,9 @@ def test_where_every_route_declines_the_refusal_is_raised_with_all_of_them() -> 
 
 def test_a_call_is_bounded_by_the_time_its_caller_has_left() -> None:
     log: list = []
-    routing.ask(_cfg(), AgentKind.PLANNER.value, _build(log), "s", "u", max_tokens=9, timeout_s=20)
-    routing.ask(_cfg(), AgentKind.PLANNER.value, _build(log), "s", "u", max_tokens=9)
+    one = (_cfg(), AgentKind.PLANNER.value, _build(log), "s", "u")
+    routing.ask(*one, boundary=NO_PROJECT, max_tokens=9, timeout_s=20)
+    routing.ask(*one, boundary=NO_PROJECT, max_tokens=9)
     assert [t for _, _, t in log] == [20, 150]
 
 

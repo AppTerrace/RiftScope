@@ -192,4 +192,5 @@ def check(
                 "control(s) in it"
             ),
             test_class=TestClass.SECURITY_HEADERS.value,
+            check="security_headers.framed_in_browser",
         )

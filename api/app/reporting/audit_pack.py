@@ -23,7 +23,8 @@ them into one zip:
   ``04-coverage/``         the coverage matrix per target, with each mark a
                            person made
   ``05-findings/``         the tracker; each finding with its history from
-                           the audit log and its proof
+                           the audit log, its proof and the mappings it was
+                           issued under; the standards and versions used
   ``06-reports/``          the newest report of each kind, as generated
   ``07-audit-log/``        the project's audit entries with their hashes
 
@@ -60,7 +61,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, undefer
 
-from app import audit, compliance, target_identities
+from app import audit, compliance, evidence_integrity, target_identities
 from app.enums import TargetAuthKind
 from app.models import (
     AiProposal,
@@ -74,7 +75,7 @@ from app.models import (
     User,
     VerificationAttempt,
 )
-from app.reporting import pdf, tracker
+from app.reporting import manifest, pdf, tracker
 from app.reporting.dataset import build_dataset
 from app.reporting.i18n import t
 
@@ -137,11 +138,17 @@ def _document(doc: Document | None, who: _People) -> dict[str, Any] | None:
     }
 
 
-def _entry(row: AuditLog) -> dict[str, Any]:
+def _entry(row: AuditLog, people: dict[uuid.UUID, User]) -> dict[str, Any]:
+    """An entry as the pack hands it over. ``actor`` is the address the entry
+    was written with, else the account's as it is now, else what an erased
+    account is called; the account's id and the pseudonym the entry carries
+    are given beside it (app/audit.py)."""
     return {
         "id": row.id,
         "at": _when(row.created_at),
-        "actor": row.actor_email,
+        "actor": audit.actor_address(row, people) or audit.actor_name(row, people),
+        "actor_id": str(row.actor_id) if row.actor_id else None,
+        "actor_pseudonym": row.actor_pseudonym,
         "action": row.action,
         "entity_type": row.entity_type,
         "entity_id": row.entity_id,
@@ -217,7 +224,7 @@ def build(db: Session, project: Project, lang: str, actor: User) -> tuple[bytes,
         **_coverage_and_findings(db, pack, project, lang, actor, entries),
         **_reports(db, pack, project, who),
     }
-    _audit_log(pack, entries)
+    _audit_log(db, pack, entries)
     verified, first_bad, chain_entries = audit.verify_chain(db)
     manifest: dict[str, Any] = {
         "pack": "RiftScope audit pack",
@@ -264,6 +271,7 @@ def manifest_hash(manifest: dict[str, Any]) -> str:
 def _authorization(
     db: Session, pack: _Pack, project: Project, entries: list[AuditLog], who: _People
 ) -> dict[str, int]:
+    people = audit.actors(db, entries)
     roe = None
     if project.roe_document_id is not None:
         roe = db.get(Document, project.roe_document_id, options=[undefer(Document.data)])
@@ -294,7 +302,7 @@ def _authorization(
             "compliance_frameworks": list(compliance.chosen(project.compliance_frameworks)),
             # Who changed what of the project, and when: the grants among it.
             "decisions": [
-                _entry(e)
+                _entry(e, people)
                 for e in entries
                 if e.entity_type == "project" or e.action.startswith("project.")
             ],
@@ -494,6 +502,7 @@ def _coverage_and_findings(
     actor: User,
     entries: list[AuditLog],
 ) -> dict[str, int]:
+    people = audit.actors(db, entries)
     dataset = build_dataset(db, project, lang, actor, with_proof=True)
     for matrix in dataset.get("methodology") or []:
         pack.json(f"04-coverage/{_slug(matrix['hostname'], matrix['target_id'])}.json", matrix)
@@ -504,7 +513,7 @@ def _coverage_and_findings(
     history: dict[str, list[dict[str, Any]]] = {}
     for e in entries:
         if e.entity_type == "finding":
-            history.setdefault(e.entity_id, []).append(_entry(e))
+            history.setdefault(e.entity_id, []).append(_entry(e, people))
     rows = [*dataset["findings"], *dataset["not_observed"]]
     proofs = 0
     index = []
@@ -541,9 +550,35 @@ def _coverage_and_findings(
                 "feed_matched_at",
                 "created_at",
                 "compliance",
+                # Every mapping it was issued under: the standard, its
+                # version, the item and where it came from (app/mappings.py).
+                "mappings",
+                # What stands behind it and who vouched for it
+                # (app/signoff.py); ``awaiting`` says what holds a report
+                # with it back from release, if anything.
+                "evidence_state",
+                "signed_off_by",
+                "signed_off_at",
+                "signed_off_origin",
+                "awaiting",
             )
         }
-        index.append({k: kept[k] for k in ("ref", "id", "title", "severity", "status")})
+        index.append(
+            {
+                k: kept[k]
+                for k in (
+                    "ref",
+                    "id",
+                    "title",
+                    "severity",
+                    "status",
+                    "evidence_state",
+                    "signed_off_by",
+                    "signed_off_at",
+                    "awaiting",
+                )
+            }  # fmt: skip
+        )
         pack.json(
             f"05-findings/{ref}.json",
             {
@@ -564,6 +599,9 @@ def _coverage_and_findings(
             ext = "png" if "png" in str(shot.get("content_type")) else "jpg"
             pack.add(f"05-findings/{ref}.{ext}", base64.b64decode(shot["data"]))
     pack.json("05-findings/findings.json", index)
+    # Every standard and version the findings here are mapped to, with where
+    # each list was read and the digest of the file shipped (app/mappings.py).
+    pack.json("05-findings/standards.json", dataset.get("standards") or [])
     # What an engine reported without being sure and nobody has looked at
     # (triage.is_lead): on record, and not among the findings.
     leads = dataset.get("leads") or []
@@ -617,6 +655,15 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
             continue
         name = _safe_name(report.filename, f"{report.kind.value}.{report.format.value}")
         pack.add(f"06-reports/{name}", data.data)
+        # A released report goes with this installation's signed statement
+        # about it (app/reporting/manifest.py); a draft has none.
+        signed = "draft"
+        if report.released_at is not None:
+            try:
+                pack.json(f"06-reports/{name}.manifest.json", manifest.build(db, report, data.data))
+                signed = f"{name}.manifest.json"
+            except manifest.Changed as e:
+                signed = f"not signed: the report is not what the audit log recorded ({e.found_at})"
         listed.append(
             {
                 "file": name,
@@ -627,6 +674,16 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
                 "generated_at": _when(report.created_at),
                 "generated_by": who(report.generated_by),
                 "size": report.size,
+                # The digest taken when the report was generated, and whether
+                # the file in this pack is still that file (null: a report
+                # with no digest on record).
+                "sha256_on_record": report.sha256,
+                "matches_record": evidence_integrity.file_intact(data.data, report.sha256),
+                "released": report.released_at is not None,
+                "manifest": signed,
+                # The standards and versions it was issued under, as stored
+                # when it was generated (null: generated before that was).
+                "standards": report.standards,
             }
         )
     pack.json(
@@ -638,8 +695,9 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
 # ── 07 Audit log ─────────────────────────────────────────────────────────────
 
 
-def _audit_log(pack: _Pack, entries: list[AuditLog]) -> None:
-    rows = [_entry(e) for e in entries]
+def _audit_log(db: Session, pack: _Pack, entries: list[AuditLog]) -> None:
+    people = audit.actors(db, entries)
+    rows = [_entry(e, people) for e in entries]
     pack.json("07-audit-log/audit-log.json", rows)
     out = io.StringIO()
     writer = csv.writer(out)
@@ -647,6 +705,8 @@ def _audit_log(pack: _Pack, entries: list[AuditLog]) -> None:
         "id",
         "at",
         "actor",
+        "actor_id",
+        "actor_pseudonym",
         "action",
         "entity_type",
         "entity_id",

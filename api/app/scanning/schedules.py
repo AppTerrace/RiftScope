@@ -493,8 +493,10 @@ def fire(
     plan_dict["schedule"] = {"id": str(sched.id), "name": sched.name, "trigger": trigger}
     plan_dict["notes"] = [
         *plan_dict.get("notes", []),
-        f"Scheduled run of “{sched.name}” ({describe(sched)}), under the standing approval "
-        f"given by {approver.email if approver else 'a reviewer'}",
+        # Who gave it is the scan's ``approved_by``: no copy of a name or an
+        # address is kept in the plan (app/privacy.py).
+        f"Scheduled run of “{sched.name}” ({describe(sched)}), under the schedule's "
+        "standing approval",
     ]
     scan = Scan(
         project_id=sched.project_id,
@@ -531,7 +533,8 @@ def fire(
             "schedule_id": str(sched.id),
             "schedule_name": sched.name,
             "trigger": trigger,
-            "standing_approval_by": approver.email if approver else "",
+            # The account's id: an entry names nobody by address (app/audit.py).
+            "standing_approval_by": str(approver.id) if approver else "",
             "standing_approval_at": sched.approved_at.isoformat() if sched.approved_at else "",
             "requested_by": str(sched.changed_by),
             "profile": sched.profile.value,

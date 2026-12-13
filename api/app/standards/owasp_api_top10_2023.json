@@ -1,4 +1,7 @@
 {
+ "id": "owasp_api_top10",
+ "version": "2023",
+ "kind": "weakness_list",
  "standard": "OWASP API Security Top 10 2023",
  "source": "https://github.com/OWASP/API-Security/tree/master/editions/2023/en",
  "published_at": "https://owasp.org/API-Security/editions/2023/en/0x11-t10/",

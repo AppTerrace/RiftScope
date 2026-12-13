@@ -71,6 +71,9 @@ export function coverageNotes(c: CoverageEntry | undefined): string[] {
         (c.refused_example ? ` (${c.refused_example})` : ""),
     );
   }
+  if (c.confined) {
+    notes.push("Started in a network of its own: its only way out was the scope proxy.");
+  }
   if (c.said) notes.push(c.said);
   if (c.held_back) notes.push(c.held_back);
   if (c.noted && c.noted.length > 0) notes.push(`Noted, not filed as findings: ${c.noted.join("; ")}`);

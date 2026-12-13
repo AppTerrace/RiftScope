@@ -249,7 +249,7 @@ def test_admin_lists_and_revokes_any_token_others_cannot(client, db, make_user, 
     assert r.status_code == 200 and r.json()["status"] == "revoked"
     assert _bearer(theirs["token"]).get("/api/auth/me").status_code == 401
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "api_token.revoke")).one()
-    assert entry.details["own"] is False and entry.details["owner"] == tester.email
+    assert entry.details["own"] is False and entry.details["owner"] == str(tester.id)
     assert entry.actor_id == admin.id
 
 
@@ -281,6 +281,16 @@ HUMAN_ONLY = {
     # wrote takes a signed-in Lead or Admin and a reason.
     ("DELETE", "/api/findings/{finding_id}"),
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
+    # Naming who may open a restricted project grants access to it.
+    ("PUT", "/api/projects/{project_id}/access"),
+    # Deciding how long records are kept, erasing a person's account and
+    # deleting a client with its projects cannot be taken back.
+    ("PUT", "/api/system/retention"),
+    ("POST", "/api/users/{user_id}/erase"),
+    ("POST", "/api/organizations/{org_id}/delete"),
+    # What is held about a person is handed to a person.
+    ("GET", "/api/auth/personal-data"),
+    ("GET", "/api/users/{user_id}/personal-data"),
     ("POST", "/api/system/resume"),
     ("POST", "/api/users"),
     ("PATCH", "/api/users/{user_id}"),
@@ -298,6 +308,19 @@ HUMAN_ONLY = {
     ("POST", "/api/auth/second-factor/recovery-codes"),
     ("POST", "/api/auth/second-factor/disable"),
     ("POST", "/api/tokens"),
+    # Sessions are a person's: where they are signed in, and ending them. A
+    # token is not a session and neither lists nor ends one.
+    ("GET", "/api/auth/sessions"),
+    ("POST", "/api/auth/sessions/end-others"),
+    ("POST", "/api/auth/sessions/{session_id}/end"),
+    ("GET", "/api/users/{user_id}/sessions"),
+    ("POST", "/api/users/{user_id}/sessions/end"),
+    ("POST", "/api/users/sessions/end-all"),
+    # Which model answers, where it is, and how much of the work it does:
+    # where a project's data may go is a signed-in person's decision.
+    ("PUT", "/api/ai/settings"),
+    ("PUT", "/api/ai/settings/level"),
+    ("PUT", "/api/ai/settings/models"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.
     ("POST", "/api/schedules/{schedule_id}/run"),
@@ -308,6 +331,8 @@ HUMAN_ONLY = {
     # Not an approval, but it answers with a session: a token must not be able
     # to turn itself into a signed-in person by guessing the password.
     ("POST", "/api/auth/password"),
+    # The same: confirming who is signed in answers with a session.
+    ("POST", "/api/auth/step-up"),
     # Not an approval either, but it cannot be undone: a leaked token must not
     # be able to erase a project and everything recorded under it.
     ("DELETE", "/api/projects/{project_id}"),
@@ -317,6 +342,10 @@ HUMAN_ONLY = {
     ("DELETE", "/api/targets/{target_id}/methodology/{item_id}"),
     # Releasing a report makes a draft what the client reads: a person's act.
     ("POST", "/api/reports/{report_id}/release"),
+    # Filing a project's findings again under the tables of the release in
+    # use changes what every later report says of them: a person asks, and
+    # the audit log names that person (app/routers/standards.py).
+    ("POST", "/api/projects/{project_id}/mappings/reissue"),
     # A text a report prints as written by a person, with that person's name.
     ("PUT", "/api/projects/{project_id}/report-texts/{section}/{lang}"),
     # Whether agents may connect at all: a switch a person sets (plan section 2).
@@ -329,6 +358,13 @@ HUMAN_ONLY = {
     # no ownership proof: a person makes it and a person removes it.
     ("POST", "/api/sample"),
     ("DELETE", "/api/sample"),
+    # The authorization record is a person's statement of what a signed
+    # document permits: version 1 at activation, the next by amendment.
+    ("POST", "/api/projects/{project_id}/activate"),
+    ("POST", "/api/projects/{project_id}/authorization"),
+    # Halting a project's testing narrows, and a token may; lifting the halt
+    # lets traffic flow again.
+    ("DELETE", "/api/projects/{project_id}/halt"),
 }
 
 
@@ -387,9 +423,14 @@ def test_a_token_is_refused_on_every_human_only_route(client, db, make_user, log
         r = ci.request(method, url, json={})
         assert r.status_code == 403, (method, path, r.status_code, r.text)
         assert "API tokens cannot approve or grant" in r.json()["detail"], (method, path)
-    # Nothing happened: no user changed, no token minted, nothing audited.
+    # Nothing happened: no user changed, no token minted. What the audit
+    # log gained is the refusals, one for each route, and nothing else.
     db.expire_all()
-    assert len(db.scalars(select(AuditLog)).all()) == len(before)
+    after = db.scalars(select(AuditLog).order_by(AuditLog.id)).all()[len(before) :]
+    assert {e.action for e in after} == {"access.refused"}
+    assert {e.details["route"] for e in after} == {f"{m} {path}" for m, path in HUMAN_ONLY}
+    assert len({e.entity_id for e in after}) == len(HUMAN_ONLY)
+    assert all(e.details["why"] == "token" and e.actor_id == admin.id for e in after)
     assert len(db.scalars(select(ApiToken)).all()) == 1
     # The same person, signed in, is not refused by this rule (404: no such scan).
     assert client.post(f"/api/scans/{uuid.uuid4()}/approve", json={}).status_code == 404

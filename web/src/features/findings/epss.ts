@@ -1,4 +1,4 @@
-import type { FindingEpss } from "@/lib/types";
+import type { FindingEpss, FindingEpssNow } from "@/lib/types";
 
 /** A probability as a percentage, never rounded up: 0.99999 is "99.9%", not
  *  "100.0%"; a small one keeps its digits ("0.043%"). As the reports write it. */
@@ -19,4 +19,9 @@ export function epssSummary(epss: FindingEpss): string {
   if (!epss.known || epss.score === null) return "Not known";
   const pct = epss.percentile === null ? "" : ` · percentile ${epssPercentile(epss.percentile)}`;
   return `${epssPercent(epss.score)}${pct}`;
+}
+
+/** What the feed in use says today, in the same words. */
+export function epssNowSummary(now: FindingEpssNow): string {
+  return `${epssPercent(now.score)} · percentile ${epssPercentile(now.percentile)}`;
 }

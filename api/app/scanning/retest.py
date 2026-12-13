@@ -54,10 +54,10 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, target_identities
+from app import audit, entitlements, evidence_integrity, target_identities
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -653,7 +653,11 @@ def retest_finding(
         ctx,
         # One clock per target: three retests at once, or a retest beside a
         # scan, share the target's rate instead of each having it.
-        rate_limiter=target_rate.limiter(target_id, tsettings.cap_rate(cfg.rate_active)),
+        rate_limiter=target_rate.limiter(
+            target_id,
+            tsettings.cap_rate(cfg.rate_active),
+            ceiling=tsettings.max_rate_per_second,
+        ),
         halt_check=_halted,
         auth=auth_session,
         timeout=cfg.request_timeout_seconds,
@@ -779,7 +783,9 @@ def _retest_nuclei(
         # target's own rate and under the same policy as everything else.
         client = ScopedHttpClient(
             ctx,
-            rate_limiter=target_rate.limiter(target_id, rate),
+            rate_limiter=target_rate.limiter(
+                target_id, rate, ceiling=tsettings.max_rate_per_second
+            ),
             halt_check=_halted,
             auth=auth_session,
             timeout=cfg.request_timeout_seconds,
@@ -839,7 +845,7 @@ _BODY_PARAM = re.compile(r" \((?:JSON field|form field|multipart field)\)$")
 # …at a body as a whole or at the field a prompt goes in, which were found
 # by a request that changes something (app/scanning/write_tactics.py): a
 # retest sends none.
-_WRITTEN_PARAM = re.compile(r"^(?:XML body|JSON body)$| \(prompt\)$")
+_WRITTEN_PARAM = re.compile(r"^(?:XML body|JSON body)$| \(prompt(?:: [a-z' ]+)?\)$")
 # …and what the scan's browser was a witness of, which a retest has none to
 # ask (app/scanning/prototype_pollution.py).
 _BROWSER_PARAM = re.compile(r"^__proto__ \(address\)$")
@@ -1020,7 +1026,11 @@ def _retest_as_accounts(
 
     client = ScopedHttpClient(
         ctx,
-        rate_limiter=target_rate.limiter(target_id, tsettings.cap_rate(cfg.rate_active)),
+        rate_limiter=target_rate.limiter(
+            target_id,
+            tsettings.cap_rate(cfg.rate_active),
+            ceiling=tsettings.max_rate_per_second,
+        ),
         halt_check=_halted,
         auth=auth_session,
         timeout=cfg.request_timeout_seconds,
@@ -1185,15 +1195,22 @@ def _finish(
             now = datetime.now(UTC)
             finding.last_retest_at = now
             finding.retest_reproduced = reproduced
-            # This retest's, or none: what an earlier one saw is not this one's.
+            # This retest's, or none current: what an earlier one saw is kept,
+            # and is not this one's.
             finding.retest_evidence = sent.proof
             db.execute(
-                delete(FindingExchange).where(
+                update(FindingExchange)
+                .where(
                     FindingExchange.finding_id == finding.id,
                     FindingExchange.role == exchange_proof.RETEST,
+                    FindingExchange.superseded_at.is_(None),
                 )
+                .values(superseded_at=now)
             )
-            db.add_all(FindingExchange(finding_id=finding.id, **row) for row in sent.exchanges)
+            db.add_all(
+                FindingExchange(finding_id=finding.id, **evidence_integrity.sealed(row, finding.id))
+                for row in sent.exchanges
+            )
             if reproduced is None:
                 # No verdict: back to where it was, and say why where it is read.
                 finding.status = prior_status

@@ -17,9 +17,19 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi import status as http
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 
-from app import attachments, audit, cvss31, finding_text, triage
+from app import (
+    attachments,
+    audit,
+    cvss31,
+    exploitation,
+    finding_text,
+    mappings,
+    signoff,
+    triage,
+)
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import content_disposition
 from app.enums import Severity
@@ -76,7 +86,10 @@ def _checked(finding: Finding, fields: dict[str, Any]) -> dict[str, Any]:
                 )
             out[name] = cve
         elif name == "cwe":
-            out[name] = finding_text.cwe(value)[:32]
+            try:
+                out[name] = finding_text.cwe(value, was=finding.cwe)
+            except ValueError as e:
+                raise HTTPException(http.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
         elif name in finding_text.MASKED_FIELDS:
             out[name] = finding_text.mask(value)
         else:
@@ -133,6 +146,7 @@ def edit_finding_text(
 
     before: dict[str, Any] = {}
     after: dict[str, Any] = {}
+    named = finding.cve
     for name, value in values.items():
         old = getattr(finding, name)
         if old == value:
@@ -145,6 +159,12 @@ def edit_finding_text(
             setattr(finding, name, value)
     if not after:
         return finding_out(finding)
+    if "cve" in after:
+        # Other CVEs: what the feed in use says of them is kept with them
+        # (app/exploitation.py).
+        exploitation.feed(db).keep(finding, was=named)
+    # Its evidence text or its steps may be what stands behind it.
+    signoff.refresh(db, [finding])
     audit.record(
         db,
         actor=actor,
@@ -156,6 +176,17 @@ def edit_finding_text(
         ip=client_ip(request),
         details={"changed": sorted(after), "before": before, "after": after},
     )
+    if {"cwe", "owasp_category"} & set(after):
+        # Its weakness or its category is another: it is filed again, and the
+        # audit log keeps what it was filed under (app/mappings.py).
+        refiled = mappings.reissue(db, finding, api=mappings.is_api(db, finding))
+        if refiled:
+            audit.record(
+                db,
+                actor=actor,
+                ip=client_ip(request),
+                **mappings.audit_event(finding, refiled, "edit"),
+            )
     db.commit()
     return finding_out(finding)
 
@@ -315,10 +346,23 @@ async def add_attachment(
     request: Request,
     file: Annotated[UploadFile, File()],
     caption: Annotated[str, Form(max_length=attachments.MAX_CAPTION)] = "",
+    mask: Annotated[bool, Form()] = False,
+    kind: Annotated[str, Form(max_length=20)] = attachments.EVIDENCE,
 ) -> FindingAttachmentOut:
     """Attach a file to a finding as evidence: a PNG or JPEG picture, a PDF,
     a plain-text file or a HAR recording, within the size of a document and
-    the number a finding takes."""
+    the number a finding takes.
+
+    ``kind``: ``evidence`` (the default), or ``acceptance`` for a document in
+    which the client accepts the finding's risk (a PDF or a picture). An
+    acceptance is kept on file and named with the acceptance in reports; it
+    is not evidence of the finding, and is not printed among its evidence.
+
+    ``mask``: mask secrets and personal data in the file before it is
+    stored (app/attachments.py ``mask``), for a plain-text file or a HAR
+    recording; refused for a picture or a PDF, which cannot be masked here.
+    The answer's ``masked`` says how many values were, and the file kept is
+    the masked one."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     have = db.scalar(
         select(func.count())
@@ -330,10 +374,22 @@ async def add_attachment(
             http.HTTP_409_CONFLICT,
             f"A finding takes {attachments.MAX_PER_FINDING} attachments: remove one first",
         )
+    if kind not in attachments.KINDS:
+        raise HTTPException(
+            http.HTTP_422_UNPROCESSABLE_CONTENT,
+            "kind is evidence, or acceptance for the client's signed acceptance of the risk",
+        )
     row = await attachments.read(file, caption, actor)
+    if kind == attachments.ACCEPTANCE and row.content_type not in attachments.ACCEPTANCE_TYPES:
+        raise HTTPException(
+            http.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "A signed acceptance is put on file as a PDF, or as a PNG or JPEG picture of it",
+        )
+    masked = await run_in_threadpool(attachments.mask, row) if mask else None
     row.finding_id = finding.id
+    row.kind = kind
     db.add(row)
-    db.flush()
+    signoff.refresh(db, [finding])
     audit.record(
         db,
         actor=actor,
@@ -350,10 +406,15 @@ async def add_attachment(
             "size": row.size,
             "sha256": row.sha256,
             "caption": row.caption,
+            "kind": row.kind,
+            # Counts by kind, where masking was asked for: never a value.
+            **({"masked": masked} if masked is not None else {}),
         },
     )
     db.commit()
-    return _attachment_out(row, {actor.id: actor.name or "A team member"})
+    out = _attachment_out(row, {actor.id: actor.name or "A team member"})
+    out.masked = sum(masked.values()) if masked is not None else None
+    return out
 
 
 @router.get("/findings/{finding_id}/attachments/{attachment_id}")
@@ -423,5 +484,6 @@ def remove_attachment(
         },
     )
     db.delete(row)
+    signoff.refresh(db, [finding])
     db.commit()
     return Response(status_code=http.HTTP_204_NO_CONTENT)

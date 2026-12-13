@@ -151,6 +151,7 @@ def test_a_practice_verification_opens_no_other_project(
     project.allow_private_ips = True
     target = make_target(project=project, verified=True, ready=True)
     target.base_url, target.hostname = PRACTICE, "practice"
+    db.commit()  # the address the project's authorization names
     assert evaluate_target(target).actionable  # verified properly: an ordinary target
     target.verification_method = VerificationMethod.PRACTICE
     db.commit()

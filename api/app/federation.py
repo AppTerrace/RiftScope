@@ -170,7 +170,7 @@ def resolve(
                 entity_type="user",
                 entity_id=user.id,
                 ip=ip,
-                details={"email": user.email, "issuer": identity.issuer, "via": _via(identity)},
+                details={"issuer": identity.issuer, "via": _via(identity)},
             )
 
     if user is None:
@@ -230,7 +230,6 @@ def _provision(
     # user.id and user.session_version, which are unset until the INSERT.
     db.flush()
     details: dict[str, Any] = {
-        "email": user.email,
         "role": user.role.value,
         "via": f"{_via(identity)}_auto_provision",
     }
@@ -262,8 +261,7 @@ def _follow_groups(
             entity_type="user",
             entity_id=user.id,
             ip=ip,
-            details={"email": user.email, "via": "group_mapping", "provider": identity.provider}
-            | details,
+            details={"via": "group_mapping", "provider": identity.provider} | details,
         )
 
     if last_admin:
@@ -365,5 +363,5 @@ def record_refusal(db: Session, error: SsoRejected, identity: FederatedIdentity,
         entity_type="user",
         entity_id=user.id,
         ip=ip,
-        details={"email": user.email, "method": _via(identity), "reason": error.code},
+        details={"method": _via(identity), "reason": error.code},
     )

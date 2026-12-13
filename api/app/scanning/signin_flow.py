@@ -216,6 +216,7 @@ def read(account: Account, base_url: str) -> Iterator[RawFinding]:
                 param="state",
                 evidence=shown + "\nneither state nor code_challenge is among them",
                 **common,
+                check="session_management.sso_no_state_or_challenge",
             )
         if "token" in asks:
             yield RawFinding(
@@ -235,6 +236,7 @@ def read(account: Account, base_url: str) -> Iterator[RawFinding]:
                 param="response_type",
                 evidence=shown + f"\nresponse_type asks for: {' '.join(asks)}",
                 **common,
+                check="session_management.sso_implicit_flow",
             )
         redeemed = _redeemed_by_the_page(trace, index)
         if "code" in asks and "token" not in asks and "code_challenge" not in names and redeemed:
@@ -258,6 +260,7 @@ def read(account: Account, base_url: str) -> Iterator[RawFinding]:
                     f"POST {redeemed}"
                 ),
                 **common,
+                check="session_management.sso_code_without_pkce",
             )
 
 
@@ -378,6 +381,7 @@ def ask_again(
                     f"{led} (parameters: {_names_in(resp) or 'none'})"
                 ),
                 proof=_proof(resp),
+                check="session_management.sso_redirect_to_other_site",
             )
             continue  # any address is taken: a path beside the client's says nothing more
         try:
@@ -416,4 +420,5 @@ def ask_again(
                     f"{resp.status}, Location: {led} (parameters: {_names_in(resp) or 'none'})"
                 ),
                 proof=_proof(resp),
+                check="session_management.sso_redirect_to_other_path",
             )

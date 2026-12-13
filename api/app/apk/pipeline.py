@@ -106,7 +106,7 @@ def review_policy(platform: str = "android", db: Session | None = None) -> tuple
         return UNAVAILABLE, f"The AI layer is misconfigured: {e}"
     if mode == AiMode.DISABLED:
         return UNAVAILABLE, "The AI layer is disabled"
-    if mode == AiMode.ANTHROPIC and not settings.apk_review_hosted:
+    if mode == AiMode.HOSTED and not settings.apk_review_hosted:
         # A hosted model is another party. Code does not go to it unasked.
         what = (
             "what was read of an app (its property lists, its entitlements, the strings of "

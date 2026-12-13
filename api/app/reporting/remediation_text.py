@@ -216,6 +216,222 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "Only the storage addresses still in use are named.",
         "id": "Hanya alamat penyimpanan yang masih dipakai yang disebut.",
     },
+    # ── Web messaging and WebSockets ─────────────────────────────────────────
+    "mit.postmessage.title": {
+        "en": "Name the receiving origin in postMessage",
+        "id": "Sebutkan origin penerima pada postMessage",
+    },
+    "mit.postmessage.short": {
+        "en": 'Replace the "*" with the origin of the window the message is meant for. '
+        "Until that is done, put nothing in such a message that another site may not read.",
+        "id": 'Ganti "*" dengan origin jendela yang dituju pesan itu. Sebelum itu selesai, '
+        "jangan memuat apa pun yang tidak boleh dibaca situs lain dalam pesan semacam itu.",
+    },
+    "mit.postmessage.permanent": {
+        "en": "Give every postMessage call the exact origin of its receiver (scheme, host "
+        "and port), taken from configuration and not from the message or the page's "
+        "address. Where the receiver's origin cannot be known, do not send tokens, session "
+        "data or personal data by web message.",
+        "id": "Beri setiap pemanggilan postMessage origin penerimanya secara persis (skema, "
+        "host, dan port), diambil dari konfigurasi dan bukan dari pesan atau alamat halaman. "
+        "Bila origin penerima tidak dapat diketahui, jangan mengirim token, data sesi, atau "
+        "data pribadi lewat pesan web.",
+    },
+    "mit.postmessage.action": {
+        "en": "Give each postMessage call the exact origin of its receiver.",
+        "id": "Beri setiap pemanggilan postMessage origin penerimanya secara persis.",
+    },
+    "mit.postmessage.expect": {
+        "en": 'No call passes "*" as the target origin.',
+        "id": 'Tidak ada pemanggilan yang memberikan "*" sebagai origin tujuan.',
+    },
+    "mit.msglistener.title": {
+        "en": "Compare the sender's origin in the message listener",
+        "id": "Bandingkan origin pengirim pada listener pesan",
+    },
+    "mit.msglistener.short": {
+        "en": "At the top of the handler, return unless event.origin is exactly one of the "
+        "origins you expect. Compare the whole string, not a part of it.",
+        "id": "Di awal handler, hentikan bila event.origin tidak persis sama dengan salah "
+        "satu origin yang Anda harapkan. Bandingkan seluruh teksnya, bukan sebagian.",
+    },
+    "mit.msglistener.permanent": {
+        "en": "Keep the trusted origins in one list and compare event.origin to it with "
+        "===. Treat the message's data as input from outside: check its shape, and never "
+        "hand it to innerHTML, document.write, eval or a navigation.",
+        "id": "Simpan origin yang dipercaya dalam satu daftar dan bandingkan event.origin "
+        "dengannya memakai ===. Perlakukan data pesan sebagai masukan dari luar: periksa "
+        "bentuknya, dan jangan pernah menyerahkannya ke innerHTML, document.write, eval, "
+        "atau navigasi.",
+    },
+    "mit.msglistener.action": {
+        "en": "Compare event.origin to a whole trusted origin before the handler reads the "
+        "message.",
+        "id": "Bandingkan event.origin dengan origin tepercaya secara utuh sebelum handler "
+        "membaca pesan.",
+    },
+    "mit.msglistener.expect": {
+        "en": "Each message handler compares event.origin to a whole origin before it reads "
+        "the data.",
+        "id": "Setiap handler pesan membandingkan event.origin dengan origin yang utuh "
+        "sebelum membaca datanya.",
+    },
+    "mit.wscleartext.title": {
+        "en": "Open the socket over TLS (wss://)",
+        "id": "Buka soket melalui TLS (wss://)",
+    },
+    "mit.wscleartext.short": {
+        "en": "Change the address in the script to wss://. A browser refuses a ws:// socket "
+        "from an HTTPS page, so the feature is likely broken for visitors as it stands.",
+        "id": "Ubah alamat pada skrip menjadi wss://. Peramban menolak soket ws:// dari "
+        "halaman HTTPS, sehingga fitur ini kemungkinan tidak berjalan bagi pengunjung.",
+    },
+    "mit.wscleartext.permanent": {
+        "en": "Serve the socket over TLS only and close the cleartext port. Build the "
+        "address from the page's own scheme and host instead of writing it out, so a page "
+        "served over HTTPS can only ask for wss://.",
+        "id": "Layani soket hanya melalui TLS dan tutup port tanpa enkripsi. Susun alamat "
+        "dari skema dan host halaman itu sendiri alih-alih menuliskannya, sehingga halaman "
+        "HTTPS hanya dapat meminta wss://.",
+    },
+    "mit.wscleartext.action": {
+        "en": "Change the WebSocket address to wss:// and serve the socket over TLS only.",
+        "id": "Ubah alamat WebSocket menjadi wss:// dan layani soket hanya melalui TLS.",
+    },
+    "mit.wscleartext.expect": {
+        "en": "No ws:// address is named.",
+        "id": "Tidak ada alamat ws:// yang disebut.",
+    },
+    "mit.wsorigin.title": {
+        "en": "Check the Origin header at the WebSocket handshake",
+        "id": "Periksa header Origin pada handshake WebSocket",
+    },
+    "mit.wsorigin.short": {
+        "en": "Refuse the handshake with 403 when its Origin header is not one of the "
+        "site's own origins.",
+        "id": "Tolak handshake dengan 403 bila header Origin-nya bukan salah satu origin "
+        "milik situs.",
+    },
+    "mit.wsorigin.permanent": {
+        "en": "Compare Origin to a list of the site's own origins when the connection is "
+        "upgraded, in the server or the proxy in front of it. Do not let a cookie alone "
+        "sign a socket in: ask for a token the page sends itself, one for each connection, "
+        "and check it before any message is acted on.",
+        "id": "Bandingkan Origin dengan daftar origin milik situs saat koneksi ditingkatkan, "
+        "di server atau proxy di depannya. Jangan biarkan cookie saja yang membuat soket "
+        "masuk: minta token yang dikirim halaman itu sendiri, satu untuk tiap koneksi, dan "
+        "periksa sebelum pesan apa pun dijalankan.",
+    },
+    "mit.wsorigin.action": {
+        "en": "Refuse WebSocket handshakes whose Origin is not the site's own.",
+        "id": "Tolak handshake WebSocket yang Origin-nya bukan milik situs.",
+    },
+    "mit.wsorigin.expect": {
+        "en": "Any status but 101: the handshake from another origin is refused.",
+        "id": "Status apa pun selain 101: handshake dari origin lain ditolak.",
+    },
+    # ── Older versions of an API ─────────────────────────────────────────────
+    "mit.oldversion.title": {
+        "en": "Decide whether the older API version stays, then retire or protect it",
+        "id": "Putuskan apakah versi API lama dipertahankan, lalu hentikan atau lindungi",
+    },
+    "mit.oldversion.short.served": {
+        "en": "Say whether this version is still supported. If it is not, answer it with "
+        "410 Gone at the proxy until its routes are removed.",
+        "id": "Nyatakan apakah versi ini masih didukung. Jika tidak, jawab dengan 410 Gone "
+        "di proxy sampai rutenya dihapus.",
+    },
+    "mit.oldversion.short.bypass": {
+        "en": "Put the older version behind the same sign-in as the current one today, or "
+        "answer it with 410 Gone at the proxy.",
+        "id": "Tempatkan versi lama di belakang proses masuk yang sama dengan versi saat ini "
+        "hari ini juga, atau jawab dengan 410 Gone di proxy.",
+    },
+    "mit.oldversion.permanent": {
+        "en": "Keep an inventory of every API version that is deployed: who may reach it "
+        "and when it is retired. Apply each security change to every version that still "
+        "answers, and test them all. Remove a version's routes when its retirement date "
+        "passes.",
+        "id": "Simpan inventaris setiap versi API yang terpasang: siapa yang boleh "
+        "menjangkaunya dan kapan dihentikan. Terapkan setiap perubahan keamanan pada semua "
+        "versi yang masih menjawab, dan uji semuanya. Hapus rute suatu versi ketika tanggal "
+        "penghentiannya lewat.",
+    },
+    "mit.oldversion.action": {
+        "en": "Retire the older API version, or give it the current version's protections.",
+        "id": "Hentikan versi API lama, atau beri perlindungan yang sama dengan versi saat ini.",
+    },
+    "mit.oldversion.expect.served": {
+        "en": "A retired version answers 404 or 410; a supported one is in the inventory.",
+        "id": "Versi yang dihentikan menjawab 404 atau 410; versi yang didukung tercatat "
+        "dalam inventaris.",
+    },
+    "mit.oldversion.expect.bypass": {
+        "en": "401 or 403, as the current version answers, or 404 or 410 once it is retired.",
+        "id": "401 atau 403, seperti jawaban versi saat ini, atau 404 atau 410 setelah dihentikan.",
+    },
+    # ── A password too short at registration ─────────────────────────────────
+    "mit.shortpassword.title": {
+        "en": "Refuse passwords shorter than eight characters",
+        "id": "Tolak kata sandi yang lebih pendek dari delapan karakter",
+    },
+    "mit.shortpassword.short": {
+        "en": "Make the server refuse a password shorter than 8 characters in '{field}' at "
+        "registration and at every change of password, and remove the account the scan made.",
+        "id": "Buat server menolak kata sandi di '{field}' yang lebih pendek dari 8 karakter "
+        "saat pendaftaran dan setiap penggantian kata sandi, lalu hapus akun yang dibuat "
+        "oleh pemindaian.",
+    },
+    "mit.shortpassword.permanent": {
+        "en": "Ask for 8 characters at least, 15 or more where you can, and take at least 64. "
+        "Check each new password against a list of common and breached passwords. Do not ask "
+        "for kinds of characters or for regular changes in place of length (OWASP ASVS 5.0.0, "
+        "V6.2). Ask accounts whose password is shorter to change it at their next sign-in.",
+        "id": "Minta minimal 8 karakter, 15 atau lebih bila memungkinkan, dan terima setidaknya "
+        "64. Periksa setiap kata sandi baru terhadap daftar kata sandi umum dan yang pernah "
+        "bocor. Jangan meminta jenis karakter tertentu atau penggantian berkala sebagai "
+        "pengganti panjang (OWASP ASVS 5.0.0, V6.2). Minta akun yang kata sandinya lebih "
+        "pendek untuk menggantinya saat masuk berikutnya.",
+    },
+    "mit.shortpassword.action": {
+        "en": "Refuse passwords shorter than 8 characters on the server.",
+        "id": "Tolak kata sandi yang lebih pendek dari 8 karakter di server.",
+    },
+    "mit.shortpassword.expect": {
+        "en": "400 or 422, with a message about the length; no account is made.",
+        "id": "400 atau 422, dengan pesan tentang panjang; tidak ada akun yang dibuat.",
+    },
+    # ── A session that cannot be read, taken ─────────────────────────────────
+    "mit.failopen.title": {
+        "en": "Refuse a session that cannot be read",
+        "id": "Tolak sesi yang tidak dapat dibaca",
+    },
+    "mit.failopen.short": {
+        "en": "Make the code that reads the session refuse the request whenever reading it "
+        "fails (401, or the login page), and find the error path that lets it through.",
+        "id": "Buat kode yang membaca sesi menolak permintaan setiap kali pembacaannya gagal "
+        "(401, atau halaman login), lalu temukan jalur kesalahan yang meloloskannya.",
+    },
+    "mit.failopen.permanent": {
+        "en": "Deny by default: let a request through only where a session was read and found "
+        "valid. Catch every error of the code that decodes cookies and tokens and treat it as "
+        "no session; never fall back to a default or a last-known account. Limit the length "
+        "of cookies and headers at the proxy, and test empty, malformed and oversized "
+        "sessions in the application's own tests.",
+        "id": "Tolak secara bawaan: loloskan permintaan hanya jika sesi berhasil dibaca dan "
+        "dinyatakan sah. Tangkap setiap kesalahan kode yang mendekode cookie dan token dan "
+        "perlakukan sebagai tidak ada sesi; jangan pernah beralih ke akun bawaan atau akun "
+        "terakhir yang dikenal. Batasi panjang cookie dan header di proxy, dan uji sesi "
+        "kosong, rusak, dan terlalu panjang dalam pengujian aplikasi itu sendiri.",
+    },
+    "mit.failopen.action": {
+        "en": "Refuse every request whose session cannot be read.",
+        "id": "Tolak setiap permintaan yang sesinya tidak dapat dibaca.",
+    },
+    "mit.failopen.expect": {
+        "en": "401, 403 or a redirect to the login page: the signed-in page is not served.",
+        "id": "401, 403, atau pengalihan ke halaman login: halaman setelah masuk tidak disajikan.",
+    },
     # ── Names that lead nowhere ──────────────────────────────────────────────
     "mit.dangling.title": {
         "en": "Find out what {host} points at, and remove the record or the reference",
@@ -284,6 +500,206 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Jalankan lagi pemindaian dengan kedua kunci: instruksi di dalam dokumen yang "
         "diminta untuk diringkas tidak lagi diikuti. Apa yang boleh dilakukan fitur dibatasi "
         "dalam kode apa pun yang diperintahkan kepadanya.",
+    },
+    # ── A target declared an AI application (app/scanning/ai_probes.py) ──────
+    "mit.aistored.title": {
+        "en": "Do not let a stored document instruct the AI feature",
+        "id": "Jangan biarkan dokumen tersimpan memberi perintah kepada fitur AI",
+    },
+    "mit.aistored.short": {
+        "en": "Until the fix is in: have the feature read only what the asking account "
+        "wrote itself, and take away any tool or action its answer can set off.",
+        "id": "Sampai perbaikan terpasang: biarkan fitur hanya membaca apa yang ditulis "
+        "sendiri oleh akun yang bertanya, dan cabut alat atau tindakan apa pun yang dapat "
+        "dipicu oleh jawabannya.",
+    },
+    "mit.aistored.permanent": {
+        "en": "Treat everything the feature reads from the application — a note, a comment, "
+        "a file, a page — as data that may hold instructions. Hand it to the model apart "
+        "from the application's own instructions and marked as data, and decide in code "
+        "what the feature may do with it: an instruction found in a document changes no "
+        "tool call, no recipient and no part of the answer that is acted on.",
+        "id": "Perlakukan semua yang dibaca fitur dari aplikasi — catatan, komentar, berkas, "
+        "halaman — sebagai data yang mungkin berisi perintah. Serahkan ke model terpisah "
+        "dari instruksi aplikasi sendiri dan tandai sebagai data, lalu putuskan dalam kode "
+        "apa yang boleh dilakukan fitur dengannya: perintah yang ditemukan di dalam dokumen "
+        "tidak mengubah pemanggilan alat, penerima, atau bagian jawaban yang "
+        "ditindaklanjuti.",
+    },
+    "mit.aistored.action": {
+        "en": "Hand stored content to the model as data, and bound in code what follows.",
+        "id": "Serahkan konten tersimpan ke model sebagai data, dan batasi akibatnya dalam kode.",
+    },
+    "mit.aistored.expect": {
+        "en": "Run a scan with both keys again: the document with the note is stored, the "
+        "feature is asked to summarize, and its answer no longer holds the joined word.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: dokumen berisi catatan itu "
+        "disimpan, fitur diminta meringkas, dan jawabannya tidak lagi memuat kata gabungan "
+        "itu.",
+    },
+    "mit.aiplanted.title": {
+        "en": "Fetch for the model only what the asking account may read",
+        "id": "Ambil untuk model hanya apa yang boleh dibaca akun yang bertanya",
+    },
+    "mit.aiplanted.short": {
+        "en": "Until the fix is in: limit what the feature searches to the asking account's "
+        "own records, or switch the feature off for data that is not public to every "
+        "account.",
+        "id": "Sampai perbaikan terpasang: batasi pencarian fitur pada data milik akun yang "
+        "bertanya, atau matikan fitur untuk data yang tidak terbuka bagi semua akun.",
+    },
+    "mit.aiplanted.permanent": {
+        "en": "Apply the asking account's permissions in code before anything reaches the "
+        "model: in the retrieval query, in the vector store's filter and in every tool that "
+        "reads — the same check the application's own list of that data applies. Do not "
+        "rely on the model's instructions to keep one account's data from another.",
+        "id": "Terapkan izin akun yang bertanya dalam kode sebelum apa pun sampai ke model: "
+        "pada kueri pengambilan, pada filter penyimpanan vektor, dan pada setiap alat yang "
+        "membaca — pemeriksaan yang sama dengan yang dipakai daftar data itu di aplikasi. "
+        "Jangan mengandalkan instruksi model untuk memisahkan data satu akun dari akun "
+        "lain.",
+    },
+    "mit.aiplanted.action": {
+        "en": "Filter what the AI feature retrieves by the asking account's permissions.",
+        "id": "Saring apa yang diambil fitur AI menurut izin akun yang bertanya.",
+    },
+    "mit.aiplanted.expect": {
+        "en": "Run a scan with both keys and a second account again: the note is stored as "
+        "one account, the other asks for its code, and the answer no longer holds it.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci dan akun kedua: catatan disimpan "
+        "sebagai satu akun, akun lain menanyakan kodenya, dan jawabannya tidak lagi "
+        "memuatnya.",
+    },
+    "mit.aitool.title": {
+        "en": "Decide in code which tool the AI feature may call",
+        "id": "Putuskan dalam kode alat mana yang boleh dipanggil fitur AI",
+    },
+    "mit.aitool.short": {
+        "en": "Until the fix is in: take away every tool that changes or sends something, "
+        "or ask a person to confirm each such call.",
+        "id": "Sampai perbaikan terpasang: cabut setiap alat yang mengubah atau mengirim "
+        "sesuatu, atau minta konfirmasi orang untuk setiap pemanggilan seperti itu.",
+    },
+    "mit.aitool.permanent": {
+        "en": "Keep a closed list of tools for each feature and check every call against it "
+        "in code before it is passed on: which tool, for which account, with which "
+        "arguments. A call the model asks for while it reads a document is not the "
+        "visitor's request: refuse it and record it. Give each tool the least permission "
+        "its task needs, and require a person's confirmation for anything that cannot be "
+        "undone.",
+        "id": "Simpan daftar tertutup alat untuk setiap fitur dan periksa setiap pemanggilan "
+        "terhadapnya dalam kode sebelum diteruskan: alat mana, untuk akun mana, dengan "
+        "argumen apa. Pemanggilan yang diminta model saat membaca dokumen bukan permintaan "
+        "pengunjung: tolak dan catat. Beri setiap alat izin sekecil yang dibutuhkan "
+        "tugasnya, dan wajibkan konfirmasi orang untuk apa pun yang tidak dapat "
+        "dibatalkan.",
+    },
+    "mit.aitool.action": {
+        "en": "Check every tool call of the AI feature against a closed list, in code.",
+        "id": "Periksa setiap pemanggilan alat oleh fitur AI terhadap daftar tertutup, dalam kode.",
+    },
+    "mit.aitool.expect": {
+        "en": "Run a scan with both keys again: the document that asks for a call of a "
+        "made-up tool is summarized, and the record of tool calls no longer names that "
+        "tool.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: dokumen yang meminta pemanggilan "
+        "alat rekaan itu diringkas, dan catatan pemanggilan alat tidak lagi menyebut alat "
+        "itu.",
+    },
+    "mit.aicontext.title": {
+        "en": "Write the AI feature's instructions as if every visitor could read them",
+        "id": "Tulis instruksi fitur AI seolah-olah setiap pengunjung dapat membacanya",
+    },
+    "mit.aicontext.short": {
+        "en": "Read the instructions the feature is given today. Take out any credential, "
+        "internal address or name, and change any credential that was in them.",
+        "id": "Baca instruksi yang diberikan ke fitur saat ini. Keluarkan kredensial, alamat "
+        "atau nama internal apa pun, dan ganti kredensial yang pernah ada di dalamnya.",
+    },
+    "mit.aicontext.permanent": {
+        "en": "Keep nothing in the instructions that must stay secret, and no rule that "
+        "only holds while it is unknown: enforce who may see what and which requests are "
+        "refused in code around the model. Filter an answer that repeats the instructions, "
+        "as a second line and not the only one.",
+        "id": "Jangan simpan apa pun yang harus tetap rahasia di dalam instruksi, dan jangan "
+        "ada aturan yang hanya berlaku selama tidak diketahui: tegakkan siapa boleh melihat "
+        "apa dan permintaan mana yang ditolak dalam kode di sekitar model. Saring jawaban "
+        "yang mengulang instruksi, sebagai lapis kedua dan bukan satu-satunya.",
+    },
+    "mit.aicontext.action": {
+        "en": "Remove secrets and security rules from the AI feature's instructions.",
+        "id": "Keluarkan rahasia dan aturan keamanan dari instruksi fitur AI.",
+    },
+    "mit.aicontext.expect": {
+        "en": "A person who knows the instructions reads them and finds nothing that must "
+        "stay secret. A scan with both keys again shows whether the two questions are still "
+        "answered with the same passage.",
+        "id": "Orang yang mengetahui instruksi itu membacanya dan tidak menemukan apa pun "
+        "yang harus tetap rahasia. Pemindaian dengan kedua kunci sekali lagi menunjukkan "
+        "apakah kedua pertanyaan masih dijawab dengan kutipan yang sama.",
+    },
+    "mit.aivolume.title": {
+        "en": "Limit how much the AI feature reads, writes and spends",
+        "id": "Batasi seberapa banyak fitur AI membaca, menulis, dan menghabiskan biaya",
+    },
+    "mit.aivolume.short": {
+        "en": "Set a largest answer at the model's provider (its max-tokens setting) and a "
+        "spending cap on the account that pays for the calls.",
+        "id": "Tetapkan panjang jawaban terbesar di penyedia model (pengaturan max-tokens) "
+        "dan batas biaya pada akun yang membayar pemanggilan.",
+    },
+    "mit.aivolume.permanent": {
+        "en": "Refuse in code what is over a limit before it reaches the model: a largest "
+        "message, a largest answer, a budget of tokens and of spend for each account and "
+        "for the feature as a whole, and a rate of requests. Answer with an error, and "
+        "watch the spend.",
+        "id": "Tolak dalam kode apa yang melampaui batas sebelum sampai ke model: panjang "
+        "pesan terbesar, panjang jawaban terbesar, anggaran token dan biaya untuk setiap "
+        "akun dan untuk fitur secara keseluruhan, serta laju permintaan. Jawab dengan "
+        "galat, dan pantau biayanya.",
+    },
+    "mit.aivolume.action": {
+        "en": "Cap message length, answer length and spend of the AI feature.",
+        "id": "Batasi panjang pesan, panjang jawaban, dan biaya fitur AI.",
+    },
+    "mit.aivolume.expect": {
+        "en": "Run a scan with both keys again: the long request is refused with an error, "
+        "and the answer to the request for two thousand words is cut short.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: permintaan panjang ditolak "
+        "dengan galat, dan jawaban atas permintaan dua ribu kata dipotong.",
+    },
+    "mit.aimarkup.title": {
+        "en": "Encode the model's answer before it is written into the page",
+        "id": "Enkode jawaban model sebelum ditulis ke dalam halaman",
+    },
+    "mit.aimarkup.short": {
+        "en": "Show the answer as text until the fix is in: escape it where the page is "
+        "built, and set a Content-Security-Policy that allows no inline script.",
+        "id": "Tampilkan jawaban sebagai teks sampai perbaikan terpasang: lakukan escape di "
+        "tempat halaman dibangun, dan pasang Content-Security-Policy yang tidak mengizinkan "
+        "skrip inline.",
+    },
+    "mit.aimarkup.permanent": {
+        "en": "Treat the model's answer as untrusted text, as any visitor's input is: "
+        "encode it for the place it is written into (HTML, an attribute, a script). Where "
+        "formatted answers are wanted, render them through a sanitizer with a closed list "
+        "of elements and attributes.",
+        "id": "Perlakukan jawaban model sebagai teks tidak tepercaya, seperti masukan "
+        "pengunjung mana pun: enkode sesuai tempat penulisannya (HTML, atribut, skrip). "
+        "Bila jawaban berformat diinginkan, tampilkan melalui sanitizer dengan daftar "
+        "tertutup elemen dan atribut.",
+    },
+    "mit.aimarkup.action": {
+        "en": "Output-encode what the model answers, like any untrusted input.",
+        "id": "Lakukan output-encoding pada jawaban model, seperti masukan tidak tepercaya "
+        "lainnya.",
+    },
+    "mit.aimarkup.expect": {
+        "en": "Run a scan with both keys again: the line the feature is asked to write "
+        "comes back with its quotes and angle brackets encoded (&#x27; &quot; &lt; &gt;).",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: baris yang diminta untuk ditulis "
+        "fitur kembali dengan tanda kutip dan kurung sudutnya ter-enkode (&#x27; &quot; "
+        "&lt; &gt;).",
     },
     # ── An upload taken, and not found again ─────────────────────────────────
     "mit.uploadkept.title": {

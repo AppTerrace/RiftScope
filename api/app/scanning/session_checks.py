@@ -23,6 +23,10 @@ neither renewed nor ended by it:
     attacker tries first, or with its user name as its password. The default
     sign-ins are never guessed at for the run's own accounts (an account the
     run needs is not the one that gets locked), so this is where it is said.
+  - **A malformed session** (CWE-636): the logged-in check asked with every
+    credential of a session replaced by nothing, a value no session holds
+    and a value far too long; served the signed-in page, the server fails
+    open (app/scanning/session_malformed.py).
 
 Beside these, with what the check already holds: whether an earlier session
 stands unnoticed beside the spare one, how the identifiers of the run's own
@@ -53,6 +57,7 @@ from collections.abc import Generator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
+from app import crypto_inventory as inventory
 from app.enums import Confidence, Severity
 from app.scanning.access_matrix import Account
 from app.scanning.attacks import DEFAULT_CREDENTIALS
@@ -65,6 +70,9 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+
+# The name the run keeps this check's part of the cryptographic inventory under.
+INVENTORY_STAGE = "session_management"
 
 # The most the check sends beside its logins: the logged-in check without a
 # session and with the spare one, the logout, the check again after it, and
@@ -241,11 +249,12 @@ def request_bound(login: int, *, idle: bool = False) -> int:
     with "remember me" ticked, the sign-in's authorization request asked
     again (both keys) — and, where the target's settings name a wait
     (``idle``), a session left alone and asked when the run ends."""
-    from app.scanning import session_lifetime, signin_flow
+    from app.scanning import session_lifetime, session_malformed, signin_flow
 
     return (
         SPARE_LOGINS * login
         + OWN_REQUESTS
+        + session_malformed.REQUEST_BOUND
         + MAX_LOGIN_REDIRECTS
         + session_lifetime.CONCURRENT_REQUESTS
         + session_lifetime.remember_bound(login)
@@ -412,11 +421,17 @@ def _kept_in_storage(account: Account, where: str) -> RawFinding | None:
         evidence=(
             f"After '{account.label}' signed in in the scan's browser, a token was in {names}."
         ),
+        check="session_management.token_in_browser_storage",
     )
 
 
-def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
-    """What the tokens ``account``'s session holds say of themselves."""
+def _token_findings(
+    account: Account, where: str, crypto: inventory.Notebook | None = None
+) -> Iterator[RawFinding]:
+    """What the tokens ``account``'s session holds say of themselves. The
+    algorithm each names is written into ``crypto`` (the run's cryptographic
+    inventory) where one is given: the ``alg`` and whose token it is, never
+    the token or anything else of it."""
     session = account.session
     if session is None:
         return
@@ -428,6 +443,17 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
         seen.add(value)
         header, claims, signature = token
         algorithm = str(header.get("alg") or "")
+        if crypto is not None and algorithm:
+            crypto.add(
+                INVENTORY_STAGE,
+                inventory.TOKEN_SIGNATURE,
+                algorithm,
+                at=where,
+                seen=inventory.SESSION_TOKEN,
+                # Whose token: the account's label, which a report puts in
+                # a sentence of its own language.
+                detail=account.label,
+            )
         shown = f"token of '{account.label}': alg {algorithm or '(none)'}, claims " + ", ".join(
             sorted(str(k) for k in claims)[:12]
         )
@@ -448,6 +474,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token",
                 evidence=shown,
+                check="session_management.token_not_signed",
             )
             continue
         secret = signed_with(value, algorithm)
@@ -470,6 +497,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token",
                 evidence=shown + f"\nsignature matches HMAC with {named}",
+                check="session_management.token_well_known_secret",
             )
         lifetime = _lifetime(claims)
         if lifetime is not None and lifetime > LONG_LIVED_SECONDS:
@@ -493,6 +521,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token-lifetime",
                 evidence=shown + f"\nexp - iat = {int(lifetime)} seconds",
+                check="session_management.token_long_lived",
             )
         if "exp" not in claims:
             yield RawFinding(
@@ -511,6 +540,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token-expiry",
                 evidence=shown,
+                check="session_management.token_without_expiry",
             )
 
 
@@ -559,6 +589,7 @@ def _default_sign_in(account: Account, where: str) -> RawFinding | None:
             "owner's. Make the application refuse the default at first sign-in, and passwords "
             "that are the user name or on a list of common ones."
         ),
+        check="session_management.default_password",
     )
 
 
@@ -599,6 +630,7 @@ def _not_renewed(account: Account, fresh: AuthSession, where: str) -> RawFinding
                 "was accepted rests on its answer alone"
             )
         ),
+        check="session_management.not_renewed_at_sign_in",
     )
 
 
@@ -647,6 +679,7 @@ def _after_logout(
             f"({', '.join(carried)}) -> HTTP {again.status}, the signed-in page"
             + (" (its marker text is there)" if fresh.spec.logged_in_contains else "")
         ),
+        check="session_management.accepted_after_logout",
     )
 
 
@@ -696,6 +729,7 @@ def _before_the_code(
             f"GET {_path(spec.logged_in_url)} -> HTTP {resp.status}, the signed-in page"
             + (" (its marker text is there)" if spec.logged_in_contains else "")
         ),
+        check="session_management.served_before_one_time_code",
     )
 
 
@@ -720,7 +754,9 @@ def _logout_address(session: AuthSession, base_url: str, found: list[str]) -> st
 # remember-me cookie), whether it ends at logout, and whether the one-time
 # code is waited for.
 READ, RENEWAL, LOGOUT, CODE = "read", "renewal", "logout", "code"
-PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE})
+# …and whether a session that cannot be read is refused.
+MALFORMED = "malformed"
+PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE, MALFORMED})
 _PART_OF_TITLE = {
     "Session is not renewed at sign-in": RENEWAL,
     "Session is still accepted after logout": LOGOUT,
@@ -734,6 +770,7 @@ _PART_OF_TITLE = {
     "Session identifier differs in only a few characters between sign-ins": RENEWAL,
     "Session identifier holds the account's name": RENEWAL,
     "Session identifier holds the time it was made": RENEWAL,
+    "Signed-in page is served for a malformed session": MALFORMED,
 }
 
 
@@ -752,6 +789,7 @@ def check(
     limits: list[str] | None = None,
     parts: frozenset[str] = PARTS,
     ran: set[str] | None = None,
+    crypto: inventory.Notebook | None = None,
 ) -> Iterator[RawFinding]:
     """The session checks, for the accounts of one run (the scan's own among
     them). ``logout_links`` are logout links the run's crawl came across and
@@ -762,7 +800,8 @@ def check(
     refused something it asked for. ``parts`` narrows the check to some of
     its parts (:data:`PARTS`): a retest of one finding asks about that one.
     ``ran`` is told the parts that run only where the target offers them:
-    ``remember_me`` and ``sign_in_flow`` (app/methodology.py)."""
+    ``remember_me`` and ``sign_in_flow`` (app/methodology.py). ``crypto`` is
+    the run's cryptographic inventory, told the algorithm each token names."""
     said = gaps if gaps is not None else []
     setup = limits if limits is not None else said
     signed = [(a, a.session) for a in accounts if a.session is not None]
@@ -797,7 +836,7 @@ def check(
     for account, session in signed if READ in parts else ():
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
-        yield from _token_findings(account, where)
+        yield from _token_findings(account, where, crypto)
         in_storage = _kept_in_storage(account, where)
         if in_storage is not None:
             yield in_storage
@@ -817,6 +856,10 @@ def check(
     # one-time code is left alone too, as a run has always left it.
     if CODE in parts and not stopped:
         yield from _waits_for_the_code(client, base_url, signed, said, setup, tells)
+    if MALFORMED in parts:
+        from app.scanning import session_malformed
+
+        yield from session_malformed.check(client, signed, tells, setup)
 
 
 def _renewed_and_ended(

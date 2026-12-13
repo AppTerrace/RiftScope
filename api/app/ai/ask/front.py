@@ -43,6 +43,8 @@ from app import agent_tools
 from app.agent_tools import Kind, Tool, ToolError
 from app.agent_tools.base import MAX_PAGE
 from app.ai.ask.citations import Record
+from app.ai.boundary import Boundary
+from app.ai.boundary import of as boundary_of
 from app.ai.providers.base import ToolCall, ToolResult, ToolSpec
 from app.ai.redaction import redact
 from app.config import get_settings
@@ -248,6 +250,14 @@ class Front:
     _found: set[Record] = field(default_factory=set)
     _needles: list[str] | None = None
     _tools: list[Tool] | None = None
+    _bound: Boundary | None = None
+
+    def boundary(self) -> Boundary:
+        """What a call to the model about this project may carry
+        (app/ai/boundary.py): read once a question."""
+        if self._bound is None:
+            self._bound = boundary_of(self.db, self.project_id)
+        return self._bound
 
     # ── which tools ──────────────────────────────────────────────────────
 

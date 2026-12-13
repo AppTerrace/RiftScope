@@ -6,6 +6,13 @@ on:
   pull_request:
   # By hand, on any branch: Actions > CI > Run workflow.
   workflow_dispatch:
+  # From the release workflow: nothing is published unless this passes.
+  workflow_call:
+
+# Every job here reads the repository and writes nothing to it: the token is
+# given no more (tools/static_checks.py holds every workflow to this).
+permissions:
+  contents: read
 
 jobs:
   api:
@@ -30,8 +37,8 @@ jobs:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
       RS_SECRET_KEY: ci-secret-key-not-for-production-0123456789abcdef
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         with:
           enable-cache: true
       - run: uv sync
@@ -45,11 +52,22 @@ jobs:
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
+      # Credentials in the tracked files (tools/secret_scan.py says which
+      # rules, and tools/secret-scan-allow.txt which samples are meant).
+      - name: Secret scan
+        run: uv run python ../tools/secret_scan.py
+      # What the linters do not read: the workflows themselves (the token's
+      # permissions, actions named by commit, nothing an outsider writes put
+      # into a command), and the places where the application tells the
+      # linter an injection rule does not apply, each of which has a written
+      # reason (tools/static_checks.py, tools/static-suppressions.txt).
+      - name: Static checks of the workflows and of the lint suppressions
+        run: uv run python ../tools/static_checks.py
       # The report tests render real PDFs through app/reporting/html_to_pdf.cjs,
       # the same Node + Playwright + Chromium path the API image ships.
       - name: PDF toolchain (Playwright + Chromium)
         run: |
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Pytest
         run: uv run pytest -q
@@ -61,11 +79,11 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -84,8 +102,8 @@ jobs:
     name: Dependencies with known vulnerabilities
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
       - name: API (the locked packages the image installs)
         working-directory: api
         run: |
@@ -94,27 +112,44 @@ jobs:
           # in uv.lock (uv lock --upgrade-package <name>).
           uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
           uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
       - name: Web (what is shipped to the browser)
         working-directory: web
         run: pnpm audit --prod
 
+  images:
+    name: Images with a known high or critical vulnerability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Build the two images an installation runs
+        run: |
+          docker build -f deploy/Dockerfile.api -t riftscope/api:offline .
+          docker build -f deploy/Dockerfile.web -t riftscope/web:offline .
+      - name: Scan them
+        run: |
+          # Fails on one rated high or critical for which a fixed version
+          # exists and deploy/image-scan-exceptions.yaml does not list.
+          deploy/image-scan.sh riftscope/api:offline riftscope/web:offline
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Build and start the stack
         run: |
           echo "RS_SECRET_KEY=ci-secret-$(openssl rand -hex 16)" > .env
           echo "RS_ADMIN_PASSWORD=ci-admin-password-123" >> .env
           echo "RS_DB_PASSWORD=ci-db-$(openssl rand -hex 16)" >> .env
           echo "RS_MOBSF_API_KEY=ci-mobsf-$(openssl rand -hex 16)" >> .env
+          echo "RS_DATA_KEY=ci-data-$(openssl rand -hex 16)" >> .env
+          echo "RS_WORKER_DB_PASSWORD=ci-worker-$(openssl rand -hex 16)" >> .env
           # As .env.example has it: the profile that lets Chromium keep its sandbox.
           echo "RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json" >> .env
           docker compose up -d --build
@@ -135,6 +170,11 @@ jobs:
           curl -fsS -c jar -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
             -d '{"email":"admin@riftscope.local","password":"ci-admin-password-123"}' \
             "$api/auth/login" > /dev/null
+          # The seeded password is changed before anything else can be done
+          # with the account; the session it answers with replaces the first.
+          curl -fsS -b jar -c jar -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
+            -d '{"current_password":"ci-admin-password-123","new_password":"ci-admin-password-456"}' \
+            "$api/auth/password"
           for i in $(seq 1 90); do
             engines=$(curl -fsS -b jar "$api/system/apk-engines" || true)
             if echo "$engines" | jq -e '.mobsf.reachable == true and .jadx == true and .apktool == true' > /dev/null; then
@@ -210,9 +250,9 @@ jobs:
           # every page of the menu and of Admin, adds an organization, reads
           # the system check, reloads, signs out. Fails on a page that does
           # not come up, a script that throws, or a 5xx from the API.
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
-          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-123
+          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-456
       - name: Tear down
         if: always()
         run: docker compose down -v
@@ -221,7 +261,7 @@ jobs:
     name: Air-gapped API image starts without a network
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Build the image the offline and Coolify deployments use
         run: docker build -f deploy/Dockerfile.api -t riftscope-api:offline .
       - name: It starts with no network, as the service user

@@ -3,15 +3,17 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import APP_VERSION
+from app import APP_VERSION, deprecations, keys, password_policy, sessions
 from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
+from app.deps import CurrentUser
 from app.logquiet import quiet_http_libraries
 from app.offline import online, trust
 from app.routers import (
@@ -24,6 +26,7 @@ from app.routers import (
     assets,
     audit,
     auth,
+    authorizations,
     design,
     documents,
     finding_drafts,
@@ -39,6 +42,7 @@ from app.routers import (
     oidc,
     organizations,
     pentests,
+    privacy,
     projects,
     report_identity,
     report_writing,
@@ -53,6 +57,7 @@ from app.routers import (
     schedules,
     sign_in,
     specs,
+    standards,
     suppressions,
     system,
     targets,
@@ -74,11 +79,15 @@ CSRF_HEADER = "x-riftscope-csrf"
 # request that carries the session cookie. Exempt, so that a client without
 # a token is answered 401, as its protocol expects, not "Missing CSRF header".
 CSRF_EXEMPT = frozenset({"/api/auth/saml/acs", "/api/mcp"})
+# A year, and the names under this one: what deploy/nginx.conf sends too.
+HSTS = "max-age=31536000; includeSubDomains"
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     if problem := settings.secret_key_problem:
+        raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
+    if problem := keys.problem(settings):
         raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
     if problem := trust.problem(settings):
         raise RuntimeError(problem)
@@ -86,15 +95,37 @@ def create_app() -> FastAPI:
         raise RuntimeError(problem)
     if problem := settings.capacity_problem:
         raise RuntimeError(problem)
+    if problem := settings.second_factor_roles_problem:
+        raise RuntimeError(problem)
+    if problem := password_policy.lists_problem():
+        raise RuntimeError(problem)
     if warning := settings.database_password_warning:
         log.warning("%s", warning)
+    # Retests and test logins are sent from here, and scans too where there
+    # is no separate worker.
+    from app import system_check
 
+    for warning in system_check.egress_warnings():
+        log.warning("%s", warning)
+
+    # The description of the API, and the page that shows it, are served
+    # below to a signed-in person only: FastAPI's own routes for them take no
+    # sign-in, so they are off.
     app = FastAPI(
         title="RiftScope API",
         version=APP_VERSION,
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
+
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def api_description(_user: CurrentUser) -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_description_page(_user: CurrentUser) -> Response:
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title="RiftScope API")
 
     from app.offline.service import LicenseBlock
 
@@ -121,10 +152,8 @@ def create_app() -> FastAPI:
         # The header guards the ambient cookie. A request that authenticates with an
         # API token in the Authorization header and carries no session cookie has
         # no ambient credential a foreign page could ride on, so it is exempt.
-        token_only = (
-            token_auth.bearer_token(request) is not None
-            and settings.session_cookie not in request.cookies
-        )
+        has_token = token_auth.bearer_token(request) is not None
+        token_only = has_token and not sessions.has_session_cookie(request)
         if (
             request.method not in SAFE_METHODS
             and request.headers.get(CSRF_HEADER) != "1"
@@ -136,13 +165,25 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Cache-Control", "no-store")
+        # A route the register lists as deprecated says so to its caller
+        # (docs/deprecation-policy.md); it answers as it did before.
+        route = request.scope.get("route")
+        for name, value in deprecations.headers_for(
+            request.method, getattr(route, "path", None)
+        ).items():
+            response.headers.setdefault(name, value)
+        if settings.secure_cookies:
+            # The public address is https: say so to the browser, for an API
+            # reached without the shipped web server in front (which sends
+            # its own and hides this one: deploy/nginx.conf).
+            response.headers.setdefault("Strict-Transport-Security", HSTS)
         return response
 
     # Holds OIDC state/nonce/PKCE verifier during the redirect round-trip only.
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
-        session_cookie="rs_oidc",
+        session_cookie=settings.cookie_name("rs_oidc"),
         max_age=600,
         same_site="lax",
         https_only=settings.secure_cookies,
@@ -200,6 +241,11 @@ def create_app() -> FastAPI:
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
+                # The standards a signed package delivered (the taxonomy
+                # package) are read from the release in use.
+                from app.offline import standards_package
+
+                standards_package.sync(db)
                 # Only the process that executes scans may close out interrupted
                 # ones, and only its own. With an external worker the scans are
                 # not this process's to touch (the worker does it at its start).
@@ -222,6 +268,14 @@ def create_app() -> FastAPI:
                     design_reader.recover(db, dispatch.EMBEDDED_OWNER)
                 seed_resolutions(db)
                 db.commit()
+                # One installation serves one testing firm
+                # (docs/adr/0018-access-control.md): said at start-up where
+                # nothing names the firm, and in the system check always.
+                from app import system_check
+
+                firm = system_check.one_firm(db)
+                if firm.state == system_check.WARNING:
+                    logging.getLogger("riftscope").warning("%s %s", firm.says, firm.fix)
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
         if embedded:
@@ -293,6 +347,7 @@ def create_app() -> FastAPI:
         flows.router,
         reports.router,
         report_writing.router,
+        standards.router,
         report_identity.router,
         offline.router,
         system.router,
@@ -303,12 +358,14 @@ def create_app() -> FastAPI:
         suppressions.router,
         trackers.router,
         documents.router,
+        authorizations.router,
         audit.router,
         ai.router,
         finding_drafts.router,
         agent_access.router,
         ask.router,
         sample.router,
+        privacy.router,
     ):
         app.include_router(r, prefix="/api")
     return app

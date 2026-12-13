@@ -31,6 +31,8 @@ def me_out(user: User) -> MeOut:
         **user_out(user).model_dump(),
         permissions=sorted(permissions_for(user.role)),
         must_enrol_second_factor=second_factor.must_enrol(user),
+        second_factor_suggested=second_factor.suggested(user),
+        must_change_password=bool(user.must_change_password),
         recovery_codes_left=(
             second_factor.recovery_codes_left(db, user) if enrolled and db is not None else 0
         ),
@@ -41,10 +43,19 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
-from app import compliance, top10  # noqa: E402
-from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
+from app import compliance, mappings, top10  # noqa: E402
+from app.models import (  # noqa: E402
+    AuditLog,
+    Authorization,
+    Document,
+    Organization,
+    Project,
+    Target,
+    VerificationAttempt,
+)
 from app.schemas import (  # noqa: E402
     AuditLogOut,
+    AuthorizationOut,
     DocumentOut,
     OrganizationOut,
     ProjectOut,
@@ -76,6 +87,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         window_end=eng.window_end,
         timezone=eng.timezone,
         is_sample=eng.is_sample,
+        restricted=eng.restricted,
         roe_document=document_out(eng.roe_document) if eng.roe_document else None,
         roe_signed_by=eng.roe_signed_by,
         roe_signed_on=eng.roe_signed_on,
@@ -95,6 +107,50 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         destructive_authorized_at=eng.destructive_authorized_at,
         window_open=eng.window_start <= now < eng.window_end,
         created_at=eng.created_at,
+        authorization=(
+            authorization_out(eng.authorization, in_force=True) if eng.authorization else None
+        ),
+        halted_at=eng.halted_at,
+        halted_by=eng.halted_by,
+        halted_by_name=eng.halted_by_name,
+        halt_reason=eng.halt_reason,
+    )
+
+
+def authorization_out(
+    record: Authorization, *, in_force: bool = False, project_exists: bool = True
+) -> AuthorizationOut:
+    return AuthorizationOut(
+        id=record.id,
+        project_id=record.project_id,
+        version=record.version,
+        origin=record.origin,
+        in_force=in_force,
+        project_name=record.project_name,
+        organization_name=record.organization_name,
+        project_exists=project_exists,
+        approver_name=record.approver_name,
+        approver_title=record.approver_title,
+        approver_organization=record.approver_organization,
+        approver_contact=record.approver_contact,
+        signed_on=record.signed_on,
+        window_start=record.window_start,
+        window_end=record.window_end,
+        timezone=record.timezone,
+        daily_hours=record.daily_hours or None,
+        scope=[s for s in record.scope or [] if isinstance(s, dict)],
+        out_of_scope=list(record.out_of_scope or []),
+        sign_in_hosts=list(record.sign_in_hosts or []),
+        techniques={k: bool(v) for k, v in (record.techniques or {}).items()},
+        rate_ceiling=record.rate_ceiling,
+        emergency_contact=record.emergency_contact,
+        data_handling=record.data_handling,
+        document_id=record.document_id,
+        document_sha256=record.document_sha256,
+        document_filename=record.document_filename,
+        note=record.note,
+        created_by_name=record.created_by_name,
+        created_at=record.created_at,
     )
 
 
@@ -174,18 +230,20 @@ def scan_row_out(scan, positions=None):
     return ScanRowOut(**row, target_hostname=scan.target.hostname)
 
 
-def finding_epss_out(cve: str, session, table=None):
-    """EPSS for a finding's CVE field, from the vulnerability feed in use, or
-    None when the field names no CVE. ``table`` is the feed's exploitation
-    data, when the caller has it already (a list of findings)."""
+def finding_epss_out(finding, session, table=None):
+    """EPSS for a finding, as the finding keeps it, or None when it names no
+    CVE. The vulnerability feed in use is read only for what it says today
+    where that differs (``now``). ``table`` is the feed's exploitation data,
+    when the caller has it already (a list of findings)."""
+    from app import exploitation
     from app.scanning import cve_feed
-    from app.schemas import FindingEpssOut
+    from app.schemas import FindingEpssNowOut, FindingEpssOut
 
-    if not cve:
+    if not finding.cve:
         return None
     if table is None and session is not None:
         table = cve_feed.exploitation(session)
-    view = cve_feed.epss_view(table, cve)
+    view = exploitation.epss_shown(finding, table)
     if view is None:
         return None
     return FindingEpssOut(
@@ -194,9 +252,19 @@ def finding_epss_out(cve: str, session, table=None):
         score=view.score,
         percentile=view.percentile,
         scored_on=view.scored_on,
+        model_version=view.model_version,
         age_days=view.age_days,
         stale=view.stale,
         stale_after_days=cve_feed.EPSS_STALE_DAYS,
+        now=FindingEpssNowOut(
+            cve=view.now.cve,
+            score=view.now.score,
+            percentile=view.now.percentile,
+            scored_on=view.now.scored_on,
+            model_version=view.now.model_version,
+        )
+        if view.now is not None
+        else None,
     )
 
 
@@ -204,9 +272,9 @@ def finding_out(finding, viewer=None):
     """``viewer`` is who the finding is shown to. A client viewer gets the
     assignee's name only (the staff roster is withheld from them, see
     ``GET /assignees``); leave it out for a caller already known to be staff."""
-    from app import triage
+    from app import signoff, triage
     from app.enums import FindingStatus
-    from app.schemas import AssigneeOut, FindingOut, FindingTraceOut
+    from app.schemas import AssigneeOut, FindingMappingOut, FindingOut, FindingTraceOut
     from app.scoping import is_restricted
 
     order = {s: i for i, s in enumerate(FindingStatus)}
@@ -221,19 +289,34 @@ def finding_out(finding, viewer=None):
     out.allowed_transitions = sorted(
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
-    out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    out.lead = triage.lead(finding)
+    out.awaiting = signoff.holding(
+        finding.status, finding.signed_off_at is not None, finding.evidence_state
+    )
     # Both editions of the Top 10, and the API list where the target is an API.
     session = object_session(finding)
+    if viewer is not None and is_restricted(viewer):
+        # As for the assignee: the client's side is told that it was signed
+        # off and when, not by which of the firm's people.
+        out.signed_off_by = None
+    elif session is not None and finding.signed_off_by is not None:
+        signer = session.get(User, finding.signed_off_by)
+        out.signed_off_by_name = (signer.name or signer.email) if signer is not None else ""
     target = session.get(Target, finding.target_id) if session is not None else None
-    filed = top10.shown(
-        finding.cwe,
-        finding.owasp_category,
-        api=target is not None and target.type == TargetType.API,
-    )
+    # What it is filed under, as on record (app/mappings.py); one never
+    # issued is read by today's tables, and its mappings say so.
+    api = target is not None and target.type == TargetType.API
+    issued = mappings.of(session, [finding.id])[finding.id] if session is not None else []
+    filed = mappings.shown(issued, finding, api=api)
+    out.mappings = [FindingMappingOut(**m) for m in mappings.listed(issued, finding, api=api)]
     out.owasp_2021 = filed.get(top10.Y2021, "")
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
-    out.epss = finding_epss_out(finding.cve, session)
+    out.epss = finding_epss_out(finding, session)
+    from app import cwe as cwe_list
+    from app.schemas import CweListedOut
+
+    out.cwe_listed = CweListedOut(**cwe_list.shown(finding.cwe))
     # Which of its text a person may change (app/finding_text.py).
     from app import finding_text, retests
 
@@ -376,8 +459,11 @@ def finding_row_out(
     assignee_name: str = "",
     found_by=None,
     last_seen_by=None,
+    issued=None,
 ):
-    from app import triage
+    """``issued``: the finding's mappings on record (app/mappings.py), where
+    the caller read them for the whole list."""
+    from app import signoff, triage
     from app.schemas import FindingRowOut
 
     return FindingRowOut(
@@ -396,13 +482,18 @@ def finding_row_out(
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,
-        owasp_2025=top10.shown(finding.cwe, finding.owasp_category).get(top10.Y2025, ""),
+        owasp_2025=mappings.shown(issued or [], finding, api=False).get(top10.Y2025, ""),
         endpoint=finding.endpoint,
         param=finding.param,
         engine=finding.engine,
         status=finding.status,
         is_manual=finding.is_manual,
-        lead=triage.is_lead(finding.status, finding.confidence, finding.is_manual),
+        lead=triage.lead(finding),
+        evidence_state=finding.evidence_state,
+        signed_off=finding.signed_off_at is not None,
+        awaiting=signoff.holding(
+            finding.status, finding.signed_off_at is not None, finding.evidence_state
+        ),
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
         in_latest_scan=latest_run != LatestRun.NO_LONGER_OBSERVED,
@@ -449,14 +540,27 @@ def report_out(
     ``separate_releaser``: the installation asks that another person than the
     one who generated a report releases it."""
     from app.rbac import Permission, has_permission
-    from app.schemas import ReportOut
+    from app.reporting import delta
+    from app.schemas import ReportHeldOut, ReportOut
 
     gen = report.generator
     released = report.released_at is not None
+    # What held it back when it was generated: findings of its body nobody
+    # had signed off, or with nothing behind them (app/reporting/release.py).
+    held = None
+    if not released and not superseded:
+        gate = delta.gate_of(report.snapshot)
+        if gate is None:
+            held = ReportHeldOut(regenerate=True)
+        elif gate.get("sign_off") or gate.get("evidence"):
+            held = ReportHeldOut(
+                sign_off=int(gate.get("sign_off") or 0), evidence=int(gate.get("evidence") or 0)
+            )
     releasable = bool(
         viewer is not None
         and not released
         and not superseded
+        and held is None
         and has_permission(viewer.role, Permission.REPORTS_RELEASE)
         and not (separate_releaser and report.generated_by == viewer.id)
     )
@@ -468,6 +572,11 @@ def report_out(
         released_at=report.released_at,
         released_by_name=_generated_by(report.releaser, viewer),
         releasable=releasable,
+        # Of what a download gets now (app/routers/reports.py).
+        sha256=report.sha256 if released or not report.draft_sha256 else report.draft_sha256,
+        digest_origin=report.digest_origin,
+        standards=report.standards,
+        held=held,
         id=report.id,
         project_id=report.project_id,
         kind=report.kind,
@@ -524,4 +633,4 @@ def user_row_out(user: User, now: datetime | None = None) -> UserRowOut:
     """A user for the Users page: ``locked_until`` only while the lock holds."""
     now = now or datetime.now(UTC)
     locked = user.locked_until if user.locked_until and user.locked_until > now else None
-    return UserRowOut(**user_out(user).model_dump(), locked_until=locked)
+    return UserRowOut(**user_out(user).model_dump(), locked_until=locked, erased_at=user.erased_at)

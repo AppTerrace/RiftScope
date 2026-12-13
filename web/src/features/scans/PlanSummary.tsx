@@ -4,6 +4,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Button, InfoTip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/useNow";
+import { IMPACT_LABEL, IMPACT_MEANS, planImpact, type Impact } from "./impact";
 import { andList, checkLabel, checkNames, limitDuration, planFacts, plural, type PlanChange, type PlanLike } from "./planFacts";
 import { PlanNotes } from "./PlanNotes";
 import { fullDate } from "./scanWords";
@@ -36,6 +37,7 @@ export function PlanSummary({
         .filter(Boolean)
         .join(" and ")} ${f.scope}`;
   const closes = windowEnd && Date.parse(windowEnd) > now ? windowEnd : null;
+  const classes = planImpact(plan);
   // Without an engine the estimate is the built-in checks' own: where it is
   // under the budget, it is the nearer bound. With one, it holds the engines'
   // most as well, and the budget is what binds the built-in checks.
@@ -49,8 +51,9 @@ export function PlanSummary({
           <p className="text-fg-muted">{runs}</p>
           {f.engines.length > 0 && <p className="text-fg-muted">{sentenceStart(andList(f.engines))}</p>}
           {f.inputTests && <p className="text-fg-muted">{sentenceStart(f.inputTests)}</p>}
+          {classes.length > 0 && <ImpactClasses classes={classes} />}
         </Block>
-        <Changes changes={f.changes} />
+        <Changes changes={f.changes} signsIn={classes.includes("signs_in")} />
         <Block title="Limits">
           {f.range ? (
             f.estimate !== null && (
@@ -102,6 +105,35 @@ export function PlanSummary({
       </div>
       <PlanChecks checks={f.checks} skipped={f.skipped} />
     </div>
+  );
+}
+
+/** The impact classes a plan carries, in a line; what each means is in the tip. */
+function ImpactClasses({ classes }: { classes: Impact[] }) {
+  return (
+    <p className="text-fg-muted">
+      <span aria-label="Impact classes this plan carries">{classes.map((c) => IMPACT_LABEL[c]).join(" · ")}</span>{" "}
+      <ImpactTip classes={classes} />
+    </p>
+  );
+}
+
+/** What each of some impact classes means, and what holds a run to them. */
+export function ImpactTip({ classes }: { classes: readonly Impact[] }) {
+  return (
+    <InfoTip label="What these impact classes mean" title="Impact classes">
+      <ul className="space-y-1.5">
+        {classes.map((c) => (
+          <li key={c}>
+            <span className="font-medium text-fg">{IMPACT_LABEL[c]}.</span> {IMPACT_MEANS[c]}
+          </li>
+        ))}
+      </ul>
+      <p>
+        Every check declares its class, the plan lists the classes it carries, and the run refuses a request under
+        any other.
+      </p>
+    </InfoTip>
   );
 }
 
@@ -167,7 +199,7 @@ function Block({
 const FIRST_CHANGES = 3;
 
 /** What the plan does to the target: nothing, or each change in a line. */
-function Changes({ changes }: { changes: PlanChange[] }) {
+function Changes({ changes, signsIn = false }: { changes: PlanChange[]; signsIn?: boolean }) {
   const [all, setAll] = useState(false);
   if (changes.length === 0) {
     return (
@@ -175,7 +207,10 @@ function Changes({ changes }: { changes: PlanChange[] }) {
         <p className="flex items-center gap-1.5 font-semibold text-accent-text">
           <Check className="size-4 shrink-0" aria-hidden /> None
         </p>
-        <p className="text-accent-text">Read-only. Nothing is created, changed or deleted.</p>
+        <p className="text-accent-text">
+          Read-only. Nothing is created, changed or deleted
+          {signsIn ? ", but the sessions of the test accounts it signs in." : "."}
+        </p>
       </Block>
     );
   }

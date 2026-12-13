@@ -1,11 +1,11 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dayDate, daySpan, dayTime } from "@/lib/format";
 import { toastStore } from "@/lib/toast";
-import type { FindingRow, Project, Report, ScanRow } from "@/lib/types";
+import type { Authorization, FindingRow, Me, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
@@ -893,8 +893,8 @@ describe("ProjectDetailPage · depth of testing", () => {
 describe("ProjectDetailPage · how much AI a project uses", () => {
   const ai = (over: Record<string, unknown> = {}) => ({
     enabled: true,
-    mode: "anthropic",
-    configured_mode: "anthropic",
+    mode: "hosted",
+    configured_mode: "hosted",
     model_label: "claude-opus-5-5 (hosted)",
     offline: false,
     air_gapped: false,
@@ -997,6 +997,24 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
     await userEvent.click(screen.getByRole("radio", { name: "2025" }));
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { owasp_top10: "2025" } });
+  });
+});
+
+describe("ProjectDetailPage · an edition of the Top 10 that was added as a file", () => {
+  it("is offered like the two before it", async () => {
+    const { sent } = serve(project(), {
+      extra: (_method, path) =>
+        path === "/system/standards"
+          ? {
+              standards: [],
+              top10: { editions: ["2021", "2025", "2029"], new_projects_count_by: "2025", a_project_that_chose_nothing: "2021" },
+            }
+          : undefined,
+    });
+    renderPage(["projects:read", "projects:manage"], "settings");
+    await userEvent.click(await screen.findByRole("radio", { name: "2029" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { owasp_top10: "2029" } });
   });
 });
 
@@ -1231,5 +1249,287 @@ describe("ProjectDetailPage · deleting the project", () => {
     );
     expect(screen.getByRole("dialog", { name: "Delete this project?" })).toBeInTheDocument();
     expect(screen.queryByText("The projects list")).not.toBeInTheDocument();
+  });
+});
+
+/** The authorization an active project has on record. */
+const authorization = (over: Partial<Authorization> = {}): Authorization => ({
+  id: "a1",
+  project_id: "p1",
+  version: 1,
+  origin: "activation",
+  in_force: true,
+  approver_name: "A. Signer",
+  approver_title: "CISO",
+  approver_organization: "Acme",
+  approver_contact: "",
+  signed_on: "2026-01-01",
+  window_start: "2026-01-01T00:00:00Z",
+  window_end: "2027-01-01T00:00:00Z",
+  timezone: "UTC",
+  daily_hours: null,
+  scope: [{ target_id: "t1", type: "web_app", hostname: "shop.example", base_url: "https://shop.example" }],
+  out_of_scope: ["pay.example"],
+  sign_in_hosts: [],
+  techniques: { port_scan: true },
+  rate_ceiling: null,
+  emergency_contact: "",
+  data_handling: "",
+  document_id: "d1",
+  document_sha256: "ab".repeat(32),
+  document_filename: "roe.pdf",
+  note: "",
+  created_by_name: "Lead",
+  created_at: "2026-01-01T00:00:00Z",
+  ...over,
+});
+
+// jsdom has no ResizeObserver, which a Radix checkbox inside a form measures itself with.
+class NoopResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+describe("ProjectDetailPage · the authorization on record", () => {
+  const MANAGE = ["projects:read", "projects:manage", "targets:read"];
+  beforeEach(() => vi.stubGlobal("ResizeObserver", NoopResizeObserver));
+
+  it("shows the version in force in place of the form, with what it permits", async () => {
+    serve(project({ allow_port_scan: true, authorization: authorization() }), {
+      targets: [summary("t1", "shop.example")],
+    });
+    renderPage(MANAGE, "settings");
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(card.getByRole("link", { name: /roe\.pdf/ })).toHaveAttribute("href", "/api/documents/d1");
+    expect(card.getByText("A. Signer, CISO, Acme")).toBeInTheDocument();
+    expect(card.getByText("Any hour")).toBeInTheDocument();
+    expect(card.getByText("1 target")).toBeInTheDocument();
+    expect(card.getByText("pay.example")).toBeInTheDocument();
+    expect(card.getByText("Port scans")).toBeInTheDocument();
+    // The record is not a form: nothing of it is typed over.
+    expect(screen.queryByLabelText("Signed by")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Replace document/ })).not.toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Amend…" })).toBeInTheDocument();
+  });
+
+  it("names the targets the version in force does not cover", async () => {
+    serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example"), summary("t2", "new.example")],
+    });
+    renderPage(MANAGE, "settings");
+    const card = await panel("Rules of Engagement");
+    expect(await card.findByText(/1 target is not in this version and cannot be tested: new\.example\./)).toBeInTheDocument();
+  });
+
+  it("opens the amendment, with the technique ticked, where a switch goes beyond the record", async () => {
+    const { sent } = serve(project({ authorization: authorization() }));
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow private and internal addresses" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Amend the authorization" }));
+    expect(dialog.getByRole("checkbox", { name: "Private and internal addresses" })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: "Port scans" })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: "Destructive testing" })).not.toBeChecked();
+    // Nothing was switched: the record comes first.
+    expect(sent).toEqual([]);
+    expect(dialog.getByRole("button", { name: "Record version 2" })).toBeDisabled();
+  });
+
+  it("switches on what the record covers the ordinary way", async () => {
+    const { sent } = serve(project({ authorization: authorization() }));
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow port scans" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Record that the RoE allows port scans?" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ method: "PATCH", path: "/projects/p1", body: { allow_port_scan: true } }]));
+  });
+
+  it("records an amendment: the note, the document, and only the terms that changed", async () => {
+    const made = authorization({ id: "a2", version: 2, origin: "amendment", techniques: { port_scan: true, proof: true } });
+    const { sent } = serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example")],
+      extra: (method, path) => (method === "POST" && path === "/projects/p1/authorization" ? made : undefined),
+    });
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await (await panel("Rules of Engagement")).findByRole("button", { name: "Amend…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Amend the authorization" }));
+    const record = dialog.getByRole("button", { name: "Record version 2" });
+    expect(record).toBeDisabled();
+
+    await fill(dialog.getByLabelText("What changes, and why"), "Proof of impact added by letter of 3 March");
+    await userEvent.upload(
+      screen.getByLabelText("The signatory's written permission"),
+      new File(["%PDF"], "letter.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.click(dialog.getByRole("checkbox", { name: "Proof of impact" }));
+    expect(record).toBeEnabled();
+    await userEvent.click(record);
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: "POST", path: "/projects/p1/authorization" });
+    const form = sent[0]!.body as FormData;
+    expect((form.get("file") as File).name).toBe("letter.pdf");
+    expect(JSON.parse(form.get("terms") as string)).toEqual({
+      note: "Proof of impact added by letter of 3 March",
+      techniques: { proof: true },
+    });
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Authorization amended: version 2 is in force", tone: "success" }),
+      ),
+    );
+  });
+
+  it("shows the record, and no way to amend it, to whoever cannot manage the project", async () => {
+    serve(project({ authorization: authorization() }));
+    renderPage(["projects:read"], "settings");
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(card.queryByRole("button", { name: "Amend…" })).not.toBeInTheDocument();
+  });
+
+  it("says on the overview which version is in force and that a target is outside it", async () => {
+    serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example"), summary("t2", "new.example")],
+    });
+    renderPage([...MANAGE]);
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(await card.findByText("1 target is not in the authorization on record.")).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Amend in Settings" })).toBeInTheDocument();
+  });
+
+  it("sends with the activation what was typed of the document's other terms", async () => {
+    const { sent } = serve(draft({ roe_document: project().roe_document, roe_signed_by: "A. Signer", roe_signed_on: "2026-01-01" }), {
+      targets: [summary("t1", "shop.example")],
+    });
+    renderPage(MANAGE);
+    await userEvent.click(await screen.findByRole("button", { name: "Activate" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Activate project?" }));
+    expect(await dialog.findByText(/Recorded as version 1 of the project's authorization/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByText("More of what the document says (optional)"));
+    await fill(dialog.getByLabelText("Out of scope"), "pay.example");
+    await fill(dialog.getByLabelText("Emergency contact"), "SOC, +62 21 555 0100");
+    await userEvent.click(dialog.getByRole("button", { name: "Activate" }));
+    await vi.waitFor(() =>
+      expect(sent).toEqual([
+        {
+          method: "POST",
+          path: "/projects/p1/activate",
+          body: { out_of_scope: ["pay.example"], emergency_contact: "SOC, +62 21 555 0100" },
+        },
+      ]),
+    );
+  });
+});
+
+describe("ProjectDetailPage · halting the testing of this project", () => {
+  const HALTED = {
+    halted_at: "2026-12-11T03:00:00Z",
+    halted_by: "u-tester",
+    halted_by_name: "T. Tester",
+    halt_reason: "The client reports an outage",
+  };
+  const me = (id: string): Me => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    role: "Tester",
+    is_active: true,
+    has_password: true,
+    sso_linked: false,
+    last_login_at: null,
+    created_at: "2026-01-01T00:00:00Z",
+    organization_id: null,
+    organization_name: null,
+    permissions: [],
+  });
+
+  it("asks why, sends the reason, and then says across the page that testing is halted", async () => {
+    const { sent } = serve(project(), {
+      extra: (method, path, body) =>
+        path === "/projects/p1/halt" && method === "POST"
+          ? project({ ...HALTED, halt_reason: (body as { reason: string }).reason })
+          : undefined,
+    });
+    renderPage([...ALL_READ, "scans:run"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Halt testing" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Halt the testing of Q4 Assessment?" }));
+    expect(dialog.getByText("No scan of its targets starts until the halt is lifted.")).toBeInTheDocument();
+    // Not without a reason.
+    expect(dialog.getByRole("button", { name: "Halt testing" })).toBeDisabled();
+    await fill(dialog.getByLabelText("Why"), " The client called ");
+    await userEvent.click(dialog.getByRole("button", { name: "Halt testing" }));
+    await vi.waitFor(() =>
+      expect(sent).toEqual([{ method: "POST", path: "/projects/p1/halt", body: { reason: "The client called" } }]),
+    );
+    // Someone who may only run scans has no empty menu beside the button.
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+  });
+
+  it("is not offered to a reader, on a draft, or while it is already halted", async () => {
+    serve(project());
+    const first = renderPage(ALL_READ);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+    first.unmount();
+
+    serve(draft());
+    const second = renderPage([...ALL_READ, "scans:run"]);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+    second.unmount();
+
+    serve(project(HALTED));
+    renderPage([...ALL_READ, "scans:run"]);
+    expect(await screen.findByText("Testing of this project is halted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+  });
+
+  it("says who halted it and why, to everyone, and offers the lift only to who may lift it", async () => {
+    serve(project(HALTED));
+    const reader = renderPage(ALL_READ);
+    const banner = within(
+      (await screen.findByText("Testing of this project is halted")).closest<HTMLElement>('[role="status"]')!,
+    );
+    expect(banner.getByText(/by T\. Tester/)).toBeInTheDocument();
+    expect(banner.getByText(/“The client reports an outage”/)).toBeInTheDocument();
+    expect(banner.queryByRole("button", { name: "Lift the halt…" })).not.toBeInTheDocument();
+    reader.unmount();
+
+    // Another tester: no.
+    serve(project(HALTED));
+    const other = renderApp(
+      <Routes>
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+      </Routes>,
+      { permissions: [...ALL_READ, "scans:run"], url: "/projects/p1", user: me("u-other") },
+    );
+    await screen.findByText("Testing of this project is halted");
+    expect(screen.queryByRole("button", { name: "Lift the halt…" })).not.toBeInTheDocument();
+    other.unmount();
+
+    // The one who halted: yes.
+    serve(project(HALTED));
+    renderApp(
+      <Routes>
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+      </Routes>,
+      { permissions: [...ALL_READ, "scans:run"], url: "/projects/p1", user: me("u-tester") },
+    );
+    expect(await screen.findByRole("button", { name: "Lift the halt…" })).toBeInTheDocument();
+  });
+
+  it("lifts the halt after a confirmation that says what stays ended", async () => {
+    const { sent } = serve(project(HALTED), {
+      extra: (method, path) => (path === "/projects/p1/halt" && method === "DELETE" ? project() : undefined),
+    });
+    renderPage([...LEAD, "scans:run", "scans:resume"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Lift the halt…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Lift the halt?" }));
+    expect(dialog.getByText(/Scans the halt ended stay ended/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Lift the halt" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ method: "DELETE", path: "/projects/p1/halt", body: undefined }]));
   });
 });

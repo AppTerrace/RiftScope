@@ -1,0 +1,311 @@
+{
+ "id": "nist_ir_8547",
+ "version": "2026",
+ "kind": "catalogue",
+ "standard": "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (October 2026)",
+ "standard_id": "NIST IR 8547, Transisi ke Standar Kriptografi Pascakuantum (Oktober 2026)",
+ "short": "NIST IR 8547",
+ "published": "2026-10-27",
+ "source": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
+ "source_sha256": "3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280",
+ "published_at": "https://csrc.nist.gov/pubs/ir/8547/final",
+ "retrieved": "2026-12-12",
+ "note": "The tables of section 4.1 that name public-key algorithms: Tables 2 and 4 (the quantum-vulnerable digital signature algorithms and key-establishment schemes, each with its transition) and Tables 3 and 5 (the post-quantum ones), with the rows as the tables give them, and the sentences of sections 3.2, 3.2.1, 4.1, 4.1.2 and 4.1.3 a report quotes, word for word from the PDF whose digest is given. 'min_strength_bits', 'deprecated_after' and 'disallowed_after' repeat a row's own 'parameters' and 'transition' cells as numbers, for a program to compare with. The report has no version number; it is named by its year. Tables 1 and 6 to 8 (security categories and symmetric cryptography) are not carried: nothing reads them. The title in Bahasa Indonesia is this product's translation.",
+ "terms": {
+  "section": "4.1",
+  "deprecated": "Deprecated means that the algorithm and key length/strength may be used, but there is some security risk. The data owner must examine this risk potential and decide whether to continue to use a deprecated algorithm or key length.",
+  "disallowed": "Disallowed means that the algorithm, key length/strength, parameter set, or scheme is no longer allowed for the stated purpose."
+ },
+ "quantum_vulnerable": [
+  {
+   "key": "ecdsa",
+   "use": "digital_signature",
+   "table": "Table 2",
+   "section": "4.1.1",
+   "family": "ECDSA",
+   "reference": "FIPS186",
+   "parameters": "≥ 112 bits of classical security strength",
+   "min_strength_bits": 112,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  },
+  {
+   "key": "eddsa",
+   "use": "digital_signature",
+   "table": "Table 2",
+   "section": "4.1.1",
+   "family": "EdDSA",
+   "reference": "FIPS186",
+   "parameters": "≥ 128 bits of classical security strength",
+   "min_strength_bits": 128,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  },
+  {
+   "key": "rsa_signature",
+   "use": "digital_signature",
+   "table": "Table 2",
+   "section": "4.1.1",
+   "family": "RSA",
+   "reference": "FIPS186",
+   "parameters": "≥ 112 bits of classical security strength",
+   "min_strength_bits": 112,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  },
+  {
+   "key": "finite_field_dh_mqv",
+   "use": "key_establishment",
+   "table": "Table 4",
+   "section": "4.1.2",
+   "family": "Finite Field DH and MQV",
+   "reference": "SP80056A",
+   "parameters": "≥ 112 bits of classical security strength",
+   "min_strength_bits": 112,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  },
+  {
+   "key": "elliptic_curve_dh_mqv",
+   "use": "key_establishment",
+   "table": "Table 4",
+   "section": "4.1.2",
+   "family": "Elliptic Curve DH and MQV",
+   "reference": "SP80056A",
+   "parameters": "≥ 112 bits of classical security strength",
+   "min_strength_bits": 112,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  },
+  {
+   "key": "rsa_key_establishment",
+   "use": "key_establishment",
+   "table": "Table 4",
+   "section": "4.1.2",
+   "family": "RSA",
+   "reference": "SP80056B",
+   "parameters": "≥ 112 bits of classical security strength",
+   "min_strength_bits": 112,
+   "transition": [
+    "Deprecated after 2030",
+    "Disallowed after 2035"
+   ],
+   "deprecated_after": 2030,
+   "disallowed_after": 2035
+  }
+ ],
+ "post_quantum": [
+  {
+   "key": "ml_dsa",
+   "use": "digital_signature",
+   "table": "Table 3",
+   "section": "4.1.1",
+   "family": "ML-DSA",
+   "reference": "FIPS204",
+   "parameter_sets": [
+    {
+     "name": "ML-DSA-44",
+     "classical_strength_bits": 128,
+     "category": "2 (see note 2)"
+    },
+    {
+     "name": "ML-DSA-65",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "ML-DSA-87",
+     "classical_strength_bits": 256,
+     "category": "5"
+    }
+   ],
+   "notes": [
+    "The security category for ML-DSA-44 is reduced to category 1 if an approved RBG with less than 192 bits of security is used."
+   ]
+  },
+  {
+   "key": "slh_dsa",
+   "use": "digital_signature",
+   "table": "Table 3",
+   "section": "4.1.1",
+   "family": "SLH-DSA",
+   "reference": "FIPS205",
+   "parameter_sets": [
+    {
+     "name": "SLH-DSA-SHA2-128[s/f]",
+     "classical_strength_bits": 128,
+     "category": "1"
+    },
+    {
+     "name": "SLH-DSA-SHAKE-128[s/f]",
+     "classical_strength_bits": 128,
+     "category": "1"
+    },
+    {
+     "name": "SLH-DSA-SHA2-192[s/f]",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "SLH-DSA-SHAKE-192[s/f]",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "SLH-DSA-SHA2-256[s/f]",
+     "classical_strength_bits": 256,
+     "category": "5"
+    },
+    {
+     "name": "SLH-DSA-SHAKE-256[s/f]",
+     "classical_strength_bits": 256,
+     "category": "5"
+    }
+   ]
+  },
+  {
+   "key": "lms_hss",
+   "use": "digital_signature",
+   "table": "Table 3",
+   "section": "4.1.1",
+   "family": "LMS, HSS",
+   "reference": "SP800208",
+   "parameter_sets": [
+    {
+     "name": "With SHA-256/192",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "With SHAKE256/192",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "With SHA-256",
+     "classical_strength_bits": 256,
+     "category": "5"
+    },
+    {
+     "name": "With SHAKE256",
+     "classical_strength_bits": 256,
+     "category": "5"
+    }
+   ]
+  },
+  {
+   "key": "xmss",
+   "use": "digital_signature",
+   "table": "Table 3",
+   "section": "4.1.1",
+   "family": "XMSS, XMSS MT",
+   "reference": "SP800208",
+   "parameter_sets": [
+    {
+     "name": "With SHA-256/192",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "With SHAKE256/192",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "With SHA-256",
+     "classical_strength_bits": 256,
+     "category": "5"
+    },
+    {
+     "name": "With SHAKE256",
+     "classical_strength_bits": 256,
+     "category": "5"
+    }
+   ]
+  },
+  {
+   "key": "ml_kem",
+   "use": "key_establishment",
+   "table": "Table 5",
+   "section": "4.1.2",
+   "family": "ML-KEM",
+   "reference": "FIPS203",
+   "parameter_sets": [
+    {
+     "name": "ML-KEM-512",
+     "classical_strength_bits": 128,
+     "category": "1"
+    },
+    {
+     "name": "ML-KEM-768",
+     "classical_strength_bits": 192,
+     "category": "3"
+    },
+    {
+     "name": "ML-KEM-1024",
+     "classical_strength_bits": 256,
+     "category": "5"
+    }
+   ]
+  }
+ ],
+ "said": {
+  "all_quantum_vulnerable": {
+   "section": "4.1.2",
+   "says": "Similar to the transition for digital signature algorithms, NIST will deprecate all quantum-vulnerable cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
+  },
+  "may_continue": {
+   "section": "4.1.2",
+   "says": "Organizations may continue using these algorithms and parameter sets as they migrate to ML-KEM or other approved quantum-resistant techniques."
+  },
+  "earlier_for_key_establishment": {
+   "section": "4.1.2",
+   "says": "However, in order to mitigate the risk of “harvest now, decrypt later” attacks on network communications, application-specific guidance, as described in Sec. 4.2, may require or recommend migration to quantum-resistant key-establishment schemes before the classical schemes are generally disallowed."
+  },
+  "hybrid_definition": {
+   "section": "3.2.1",
+   "says": "A hybrid key-establishment mode is defined here to be a key-establishment scheme that is a combination of two or more components that are themselves cryptographic key-establishment schemes."
+  },
+  "hybrid_property": {
+   "section": "3.2.1",
+   "says": "The desired property of hybrid techniques is that derived keys remain secure if at least one of the component schemes is secure."
+  },
+  "hybrid_temporary": {
+   "section": "3.2",
+   "says": "When used, hybrid solutions are typically expected to be temporary measures that lead to a second transition to cryptographic tools that use only PQC algorithms."
+  },
+  "dual_signatures": {
+   "section": "3.2.2",
+   "says": "Common techniques for hybrid digital signatures involve the use of dual signatures, which consist of two or more signatures on a common message."
+  },
+  "only_ml_kem": {
+   "section": "4.1.2",
+   "says": "At this time, ML-KEM is the only approved post-quantum key-establishment scheme based on public-key cryptography."
+  },
+  "symmetric": {
+   "section": "4.1.3",
+   "says": "In particular, all NIST-approved symmetric primitives that provide at least 128 bits of classical security are believed to meet the requirements of at least Category 1 security within the system of five security strength categories for evaluating parameter sets in the NIST PQC standardization process (see Table 1)."
+  }
+ },
+ "cite_as": "NIST IR 8547, https://doi.org/10.6028/NIST.IR.8547"
+}

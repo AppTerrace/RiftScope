@@ -202,7 +202,7 @@ def _finding_ref(finding: Finding) -> dict[str, Any]:
         "title": finding.title,
         "severity": finding.severity.value,
         # Not a finding yet: reported without certainty, looked at by nobody.
-        "lead": triage.is_lead(finding.status, finding.confidence, finding.is_manual),
+        "lead": triage.lead(finding),
         "url": _link(f"/findings?finding={finding.id}"),
     }
 
@@ -261,7 +261,7 @@ def scan_finished(db: Session, scan: Scan) -> int:
     payload["changes"] = {
         "new_by_severity": by_severity,
         # How many of the new ones are leads, which no report counts.
-        "new_leads": sum(1 for f in new if triage.is_lead(f.status, f.confidence, f.is_manual)),
+        "new_leads": sum(1 for f in new if triage.lead(f)),
         "new_findings": [_finding_ref(f) for f in new[:_LISTED]],
         "new_findings_not_listed": max(0, len(new) - _LISTED),
         "suppressed_by_rule": len(created) - len(new),

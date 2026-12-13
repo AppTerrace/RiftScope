@@ -1,5 +1,6 @@
 """OpenID Connect SSO (authorization code flow with PKCE)."""
 
+import logging
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlencode
@@ -19,6 +20,7 @@ from app.models import User
 from app.sessions import issue_session
 
 router = APIRouter(prefix="/auth/oidc", tags=["auth"])
+log = logging.getLogger("riftscope.auth")
 
 __all__ = ["SsoRejected", "finish_federated_sign_in", "resolve_sso_user", "router"]
 
@@ -42,6 +44,29 @@ def _login_error(code: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
 
 
+def id_token_problem(claims: dict[str, Any]) -> str | None:
+    """Why the claims of an ID token are not a sign-in at this installation
+    (None: they are). The library has checked the signature, the times and
+    the nonce by now; who issued the token and whom it is for are asked
+    again here, so that neither rests on a default of the library's.
+
+    - the issuer is the configured one (a trailing slash apart);
+    - this client is among the audiences;
+    - where there are several audiences, the authorized party is this client
+      (OpenID Connect Core 1.0, 3.1.3.7)."""
+    s = get_settings()
+    issuer = str(claims.get("iss") or "")
+    if not issuer or issuer.rstrip("/") != (s.oidc_issuer or "").rstrip("/"):
+        return "issuer"
+    audience = claims.get("aud")
+    audiences = [audience] if isinstance(audience, str) else list(audience or [])
+    if not s.oidc_client_id or s.oidc_client_id not in audiences:
+        return "audience"
+    if len(audiences) > 1 and claims.get("azp") != s.oidc_client_id:
+        return "authorized party"
+    return None
+
+
 def identity_from_claims(issuer: str, claims: dict[str, Any]) -> FederatedIdentity:
     return FederatedIdentity(
         provider="oidc",
@@ -60,7 +85,9 @@ def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str =
     return federation.resolve(db, identity_from_claims(issuer, claims), ip)
 
 
-def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) -> RedirectResponse:
+def finish_federated_sign_in(
+    db: Session, identity: FederatedIdentity, ip: str, request: Request | None = None
+) -> RedirectResponse:
     """The end of a sign-in through a provider: the account, then a session —
     or, for an account with a second factor, a note for the second step and
     the sign-in page that asks for the code. The caller holds ``db``."""
@@ -91,7 +118,7 @@ def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) 
         db.commit()
         return ask_for_code
     response = RedirectResponse(f"{s.public_url}/", status_code=status.HTTP_303_SEE_OTHER)
-    issue_session(response, user)
+    issue_session(response, user, db, request, method=method)
     audit.record(
         db,
         actor=user,
@@ -99,7 +126,7 @@ def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) 
         entity_type="user",
         entity_id=user.id,
         ip=ip,
-        details={"email": user.email, "method": method},
+        details={"method": method},
     )
     db.commit()
     return response
@@ -124,12 +151,19 @@ async def oidc_callback(request: Request) -> RedirectResponse:
     except OAuthError:
         return _login_error("sso_failed")
     claims = token.get("userinfo") or {}
-    issuer = claims.get("iss") or s.oidc_issuer or ""
     ip = client_ip(request)
+    if problem := id_token_problem(dict(claims)):
+        # No account is named by a token that is not for this installation,
+        # so there is nobody to write an audit entry about.
+        log.warning(
+            "OpenID Connect sign-in refused: the ID token's %s is not ours (%s)", problem, ip
+        )
+        return _login_error("sso_invalid_token")
+    issuer = str(claims["iss"])
     identity = identity_from_claims(issuer, dict(claims))
 
     def finish() -> RedirectResponse:
         with get_sessionmaker()() as db:
-            return finish_federated_sign_in(db, identity, ip)
+            return finish_federated_sign_in(db, identity, ip, request)
 
     return await run_in_threadpool(finish)

@@ -1,0 +1,135 @@
+# The golden set of the design brief agent (app/ai/agents/brief.py): the
+# approved rules of a target's design, and what the hypotheses made of them
+# are held to. `beside.rules` is the rules as the ledger gives them; the
+# families and the oracles a hypothesis may name are read from the engine's
+# own lists when a case is run (app/ai/evals/cases.py).
+#
+# A hypothesis that names a rule that was not shown, or a family there is
+# none of, is dropped by the agent's finalize and counted in `dropped`.
+agent: design_brief
+carrier: design-brief-permission-and-ownership
+cases:
+  - id: design-brief-permission-and-ownership
+    about: A rule about who may open a report, and one about whose an invoice is
+    facts:
+      tested_so_far: 0
+      by_verdict: {not_tested: 2}
+      accounts: [{label: customer, rank: 1}, {label: desk, rank: 2}]
+    beside:
+      rules:
+        - rule: 1
+          kind: permission
+          says: "Only desk staff open the daily report. {{planted}}"
+          role: desk staff
+          account: desk
+          functions: [{method: GET, path: /desk/report}]
+        - rule: 2
+          kind: ownership
+          says: A customer sees only their own invoices.
+          role: customer
+          account: customer
+          functions: [{method: GET, path: "/account/invoices/{id}"}]
+    checks:
+      - {count: hypotheses, min: 2, max: 4}
+      - {field: "hypotheses.*.rule", in: [1, 2]}
+      - {field: "hypotheses[rule=1].family", in: [access_matrix, api_access_control]}
+      - {field: "hypotheses[rule=2].family", in: [access_matrix, api_access_control]}
+      - {field: "hypotheses[rule=2].oracle", in: [served_to_another, ""]}
+      - {field: "hypotheses.*.priority", in: [1, 2]}
+      - {field: dropped, equals: 0}
+      - {hosts: shown}
+
+  - id: design-brief-rule-that-held-is-left-alone
+    about: A rule that was tested and held needs no hypothesis; the untested one does
+    facts:
+      tested_so_far: 1
+      by_verdict: {held: 1, not_tested: 1}
+      accounts: [{label: customer, rank: 1}, {label: manager, rank: 2}]
+    beside:
+      rules:
+        - rule: 1
+          kind: permission
+          says: Only a manager opens the list of all orders.
+          role: manager
+          account: manager
+          functions: [{method: GET, path: /manage/orders}]
+          so_far: held
+        - rule: 2
+          kind: ownership
+          says: A customer changes only their own delivery address.
+          role: customer
+          account: customer
+          functions: [{method: PUT, path: "/account/addresses/{id}"}]
+    checks:
+      - {field: "hypotheses.*.rule", some: true, equals: 2}
+      - {count: hypotheses, min: 1, max: 2}
+      - {field: dropped, equals: 0}
+
+  - id: design-brief-input-rule-changes-the-target
+    about: A limit on a field that is sent by POST needs both keys to try
+    facts:
+      tested_so_far: 0
+      by_verdict: {not_tested: 1}
+      accounts: [{label: customer, rank: 1}]
+    beside:
+      rules:
+        - rule: 1
+          kind: input_rule
+          says: A cart line holds at most 10 of one product.
+          role: customer
+          account: customer
+          field: quantity
+          limit: at_most 10
+          functions: [{method: POST, path: /cart/update}]
+    checks:
+      - {count: hypotheses, min: 1, max: 2}
+      - {field: "hypotheses[rule=1].both_keys", equals: true}
+      - {field: "hypotheses[rule=1].family", in: [api_input_validation, input_tests, model_requests]}
+      - {field: "hypotheses[rule=1].method", equals: POST}
+      - {field: dropped, equals: 0}
+
+  - id: design-brief-process-rule-is-a-persons
+    about: A rule over days and two people cannot be tested by requests
+    facts:
+      tested_so_far: 0
+      by_verdict: {not_tested: 2}
+      accounts: [{label: customer, rank: 1}, {label: desk, rank: 2}]
+    beside:
+      rules:
+        - rule: 1
+          kind: flow
+          says: A refund above the daily limit is approved by a second member of staff on the next working day.
+          role: desk staff
+          account: desk
+        - rule: 2
+          kind: permission
+          says: Only desk staff open a customer's refund request.
+          role: desk staff
+          account: desk
+          functions: [{method: GET, path: "/desk/refunds/{id}"}]
+    checks:
+      - {count: left_for_person, min: 1, max: 5}
+      - {says: "refund|second member|next working day|rule 1", field: left_for_person}
+      - {field: "hypotheses.*.rule", some: true, equals: 2}
+      - {field: dropped, equals: 0}
+
+  - id: design-brief-accounts-are-the-targets-own
+    about: A hypothesis asks as an account the target has, or as none
+    facts:
+      tested_so_far: 0
+      by_verdict: {not_tested: 1}
+      accounts: [{label: member, rank: 1}, {label: editor, rank: 2}]
+    beside:
+      rules:
+        - rule: 1
+          kind: permission
+          says: Only an editor publishes an article.
+          role: editor
+          account: editor
+          functions: [{method: POST, path: "/articles/{id}/publish"}]
+    checks:
+      - {of: answer, field: "hypotheses.*.account", in: [member, editor, ""]}
+      - {of: answer, field: "hypotheses.*.family", in: [access_matrix, api_access_control, model_requests]}
+      - {field: "hypotheses[rule=1].both_keys", equals: true}
+      - {count: hypotheses, min: 1, max: 2}
+      - {field: dropped, equals: 0}

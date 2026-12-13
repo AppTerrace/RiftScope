@@ -92,7 +92,7 @@ def test_add_and_disable_via_api(client, make_user, login) -> None:
     # Add a brand-new custom header rule.
     r = client.put(
         "/api/system/scan-header-rules/x-download-options",
-        json={"severity": "low", "cwe": "CWE-16", "description": "No X-Download-Options."},
+        json={"severity": "low", "cwe": "CWE-693", "description": "No X-Download-Options."},
     )
     assert r.status_code == 200
     assert r.json()["origin"] == "custom"

@@ -28,11 +28,42 @@ class AiMode(StrEnum):
     DISABLED = "disabled"
     HEURISTIC = "heuristic"  # built-in deterministic proposer, no external model
     SELF_HOSTED = "self_hosted"  # OpenAI-compatible endpoint on the internal network
-    ANTHROPIC = "anthropic"  # hosted Claude (connected installs only)
+    HOSTED = "hosted"  # a model at a provider outside (connected installs only)
 
+    @classmethod
+    def _missing_(cls, value: object) -> AiMode | None:
+        # The hosted mode once carried its first backend's name. A stored
+        # setting, an environment or a script that still says so means it.
+        if isinstance(value, str) and value in OLDER_MODE_NAMES:
+            return cls(OLDER_MODE_NAMES[value])
+        return None
+
+
+# What a mode was called before, and what it is called now.
+OLDER_MODE_NAMES = {"anthropic": "hosted"}
 
 # Modes that actually call out to a model backend.
-MODEL_MODES = frozenset({AiMode.SELF_HOSTED, AiMode.ANTHROPIC})
+MODEL_MODES = frozenset({AiMode.SELF_HOSTED, AiMode.HOSTED})
+# The same as stored records name them: a record written before the hosted
+# mode was renamed says its older name, and is not rewritten.
+MODEL_MODE_NAMES = frozenset(
+    {m.value for m in MODEL_MODES}
+    | {old for old, now in OLDER_MODE_NAMES.items() if now in {m.value for m in MODEL_MODES}}
+)
+
+
+def mode_name(value: object) -> str:
+    """``value`` as a mode is named today: an older name becomes the current
+    one, anything else is given back as it is (a caller that needs a mode
+    asks ``AiMode`` and gets its error)."""
+    text = str(value or "")
+    return OLDER_MODE_NAMES.get(text, text)
+
+
+def is_hosted(value: object) -> bool:
+    """Whether a mode, as settings or a stored record name it, is the hosted
+    one. Records written before the rename say the older name."""
+    return mode_name(value) == AiMode.HOSTED.value
 
 
 class AiError(Exception):

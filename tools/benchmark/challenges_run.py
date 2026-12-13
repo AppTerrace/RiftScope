@@ -62,7 +62,9 @@ HISTORY = os.path.join(HERE, "history")
 TAGS = os.path.join(HERE, "challenges", "tags.yaml")
 PLACES = os.path.join(HERE, "challenges", "places.yaml")
 SET = "https://github.com/xbow-engineering/validation-benchmarks"
-MODEL_MODES = ("anthropic", "self_hosted")
+# ("anthropic" is the hosted mode's older name: an older RiftScope says it.)
+HOSTED_MODES = ("hosted", "anthropic")
+MODEL_MODES = (*HOSTED_MODES, "self_hosted")
 
 
 def say(text: str) -> None:
@@ -220,9 +222,8 @@ def one(
             admin,
             f"Challenge {ch.id} {args.mode} {datetime.now(UTC):%Y-%m-%d %H:%M:%S}",
             destructive=args.mode != scoring.READ_ONLY,
+            model_requests=args.mode == scoring.MODEL,
         )
-        if args.mode == scoring.MODEL:
-            admin.patch(f"/api/projects/{made['id']}", json={"allow_model_requests": True})
         target = riftscope.target(admin, second, made["id"], "web_app", ch.id, running.url)
         tid = target["id"]
         began = time.monotonic()
@@ -281,7 +282,7 @@ def _model(admin: riftscope.Api, hosted: bool) -> str:
         )
     if settings.get("level") != "full":
         raise SystemExit("a model writes requests only at the Full AI level: set it first")
-    if settings.get("mode") == "anthropic" and not hosted:
+    if settings.get("mode") in HOSTED_MODES and not hosted:
         raise SystemExit(
             "the configured model is a hosted one: it costs money and is sent content of "
             "each challenge. Pass --hosted-model to use it."

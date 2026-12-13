@@ -20,11 +20,12 @@ from app.scanning.crawl import path_template
 
 # One line of a host's inventory, as ``netscan._line`` writes it:
 # ``22/tcp  SSH — said: SSH-2.0-OpenSSH_8.9`` or
-# ``8080/tcp  HTTP (by its port number)``. What the service said is the
-# target's own text and is not read.
+# ``8080/tcp  HTTP (by its port number)`` or
+# ``6379/tcp  Redis (answered a greeting) — said: +PONG``. What the service
+# said is the target's own text and is not read.
 _PORT_LINE = re.compile(
     r"^(?P<port>\d{1,5})/tcp  (?P<service>.+?)"
-    r"(?P<assumed> \(by its port number\))?(?: — said: .*)?$"
+    r"(?P<assumed> \(by its port number\))?(?: \(answered a greeting\))?(?: — said: .*)?$"
 )
 # A placeholder of a catalog function's path: ``/orders/{orderId}``.
 _PLACEHOLDER = re.compile(r"\{[^{}/]+\}")

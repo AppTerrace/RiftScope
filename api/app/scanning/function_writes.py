@@ -1497,6 +1497,7 @@ def _raises(
         test_class=_ACCESS.value,
         proof=exchanges.proof(answer, f"sent as '{asker.label}'")
         + exchanges.compared(read, f"the account, as '{top.label}' read it back"),
+        check="api_access_control.role_raised_by_lower_account",
     )
 
 
@@ -1718,6 +1719,7 @@ def _escalates(
         ),
         test_class=_ACCESS.value,
         proof=_proof(attempt, top),
+        check="api_access_control.higher_role_account_made",
     )
 
 
@@ -1774,6 +1776,7 @@ def _taken_marked(
         ),
         test_class=_ACCESS.value,
         proof=_proof(attempt, top),
+        check="api_access_control.higher_role_function_taken",
     )
 
 
@@ -1808,6 +1811,7 @@ def _makes_accounts_finding(
         ),
         test_class=_ACCESS.value,
         proof=_proof(attempt, top),
+        check="api_access_control.account_maker_taken",
     )
 
 
@@ -1885,6 +1889,7 @@ def _remove_as_lower(
             test_class=_ACCESS.value,
             proof=exchanges.proof(sent, f"sent as {as_whom}")
             + exchanges.compared(read, f"the collection as '{top.label}' read it afterwards"),
+            check="api_access_control.account_removed",
         )
         return finding, True
     return None, held == 2

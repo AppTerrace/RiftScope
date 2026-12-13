@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 
 import { AgentsPanel } from "./AgentsPanel";
 import { type Period } from "./impact";
+import { isHosted } from "./levels";
 import { ImpactPanel, OversightExport } from "./ImpactPanel";
 import { NewProposalButton } from "./NewProposalDialog";
 import { DecidedRow, WaitingCard } from "./ProposalCard";
@@ -277,11 +278,11 @@ export function AiConsolePage() {
 }
 
 /** Who answers a request for a proposal, and where: "Built-in proposer,
- *  offline", "Claude, hosted", "Llama 3, self-hosted". */
+ *  offline", "a model's name, hosted", "Llama 3, self-hosted". */
 function answeredBy(s: AiStatus): string {
   // The API's label already ends "(hosted)" or "(self-hosted)": say it once.
   const model = s.model_label.replace(/\s*\((?:self-)?hosted\)$/, "");
-  if (s.mode === "anthropic") return `${model}, hosted`;
+  if (isHosted(s.mode)) return `${model}, hosted`;
   if (s.mode === "self_hosted") return `${model}, self-hosted${s.air_gapped ? ", air-gapped" : ""}`;
   return `Built-in proposer${s.offline ? ", offline" : ""}`;
 }

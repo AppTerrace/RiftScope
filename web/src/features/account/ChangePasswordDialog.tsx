@@ -73,7 +73,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; on
               onChange={(e) => setForm({ ...form, current: e.target.value })}
             />
           </Field>
-          <Field id="pw-new" label="New password" hint={`At least ${MIN_PASSWORD_LENGTH} characters.`} error={nextError}>
+          <Field id="pw-new" label="New password" hint={`At least ${MIN_PASSWORD_LENGTH} characters, and not a common password.`} error={nextError}>
             <Input
               id="pw-new"
               type="password"

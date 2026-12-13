@@ -166,9 +166,9 @@ function RoundView({ roundId, onBack }: { roundId: string; onBack: () => void })
     onSuccess: (r) => {
       qc.setQueryData(roundKey(roundId), r);
       void qc.invalidateQueries({ queryKey: projectRoundsKey(r.project_id) });
-      toast("Round taken up again", { tone: "success" });
+      toast("Round started", { tone: "success" });
     },
-    onError: (e) => toast("Couldn't take the round up again", { tone: "error", description: (e as ApiError).message }),
+    onError: (e) => toast("Couldn't start the round", { tone: "error", description: (e as ApiError).message }),
   });
 
   const back = (
@@ -208,10 +208,17 @@ function RoundView({ roundId, onBack }: { roundId: string; onBack: () => void })
         title={r.name || "Retest round"}
         actions={
           <span className="flex items-center gap-2">
-            {leftOver && can("scans:run") && (
+            {r.awaiting_approval && can("scans:run") ? (
               <Button size="sm" loading={resume.isPending} onClick={() => resume.mutate()}>
-                Take up again
+                Approve and start
               </Button>
+            ) : (
+              leftOver &&
+              can("scans:run") && (
+                <Button size="sm" loading={resume.isPending} onClick={() => resume.mutate()}>
+                  Take up again
+                </Button>
+              )
             )}
             {back}
           </span>

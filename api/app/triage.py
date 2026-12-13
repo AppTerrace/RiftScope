@@ -3,6 +3,8 @@ priority proposal. Pure functions — no I/O."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from app.enums import (
     Confidence,
     DataSensitivity,
@@ -10,6 +12,9 @@ from app.enums import (
     Priority,
     Severity,
 )
+
+if TYPE_CHECKING:
+    from app.models import Finding
 
 # Allowed lifecycle transitions. confirm/reject live at OPEN; remediation flows
 # from CONFIRMED; RISK_ACCEPTED and FALSE_POSITIVE are reachable from any active
@@ -115,14 +120,35 @@ def is_active(status: FindingStatus) -> bool:
     return status in _ACTIVE
 
 
-def is_lead(status: FindingStatus, confidence: Confidence, manual: bool = False) -> bool:
-    """Whether a finding is a lead: something an engine reported without being
-    sure of it, that no person has looked at.
+def is_lead(
+    status: FindingStatus,
+    confidence: Confidence,
+    manual: bool = False,
+    signed_off: bool = False,
+) -> bool:
+    """Whether a finding is a lead: something reported that nobody has vouched
+    for, and that no engine of this product was sure of.
 
-    A finding is established when the engine is sure (high confidence), when a
-    person wrote it down, or when a person took a decision on it — confirmed
-    it, accepted its risk, called it false, had it fixed. Everything else is a
-    lead. A report's body, its numbers and its risk rating carry what is
-    established; the leads are listed apart, for the tester, until one is
-    confirmed or dismissed."""
-    return status == FindingStatus.OPEN and confidence != Confidence.HIGH and not manual
+    A finding is established when a person signed it off (app/signoff.py),
+    when the engine is sure (high confidence), or when a person took another
+    decision on it — accepted its risk, called it false, had it fixed.
+    Everything else is a lead: what an engine was not sure of, and what did
+    not come from an engine at all and has no sign-off — a finding imported
+    from another tool, or one typed in with nothing behind it. A report's
+    body, its numbers and its risk rating carry what is established; the
+    leads are listed apart, for the tester, until one is signed off or
+    dismissed.
+
+    Established is not signed off: an open finding the engine is sure of is
+    in a draft's body, marked, and holds the report back from release until
+    a person signs it off (app/reporting/release.py)."""
+    if status != FindingStatus.OPEN or signed_off:
+        return False
+    return manual or confidence != Confidence.HIGH
+
+
+def lead(finding: Finding) -> bool:
+    """:func:`is_lead` of a stored finding."""
+    return is_lead(
+        finding.status, finding.confidence, finding.is_manual, finding.signed_off_at is not None
+    )

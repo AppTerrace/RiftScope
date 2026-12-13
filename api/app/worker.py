@@ -43,12 +43,13 @@ import signal
 import threading
 import time
 
-from app import workdirs
+from app import keys, workdirs
 from app.apk import pipeline
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.design import reader as design_reader
 from app.logquiet import quiet_http_libraries
+from app.offline import standards_package
 from app.scanning import dispatch, killswitch, monitor, runner
 
 log = logging.getLogger("riftscope.worker")
@@ -93,6 +94,8 @@ def startup(owner: str) -> int:
     workdirs.sweep_stale()
     with get_sessionmaker()() as db:
         killswitch.sync_from_db(db)
+        # The standards a signed package delivered, from the release in use.
+        standards_package.sync(db)
         interrupted = runner.recover_interrupted(db, owner=owner)
         # The deep analysis of APKs this worker had claimed: started again
         # once if the file is still there, closed out otherwise.
@@ -110,13 +113,23 @@ def main() -> None:
     # …which would have the HTTP library log every request's address, a
     # credential in it included (app/logquiet.py).
     quiet_http_libraries()
-    # The same key the API refuses to start on: it decrypts the stored target
-    # credentials this process uses.
-    if problem := get_settings().secret_key_problem:
+    # The scanner reads the stored target credentials with the data key, and
+    # signs callback tokens. It needs no session key (app/keys.py).
+    if problem := keys.scanner_problem():
         raise SystemExit(f"{problem}. Generate one with: openssl rand -hex 32")
+    if keys.scanner_holds_session_key():
+        logging.getLogger("riftscope").warning(
+            "The scanner was given RS_SECRET_KEY, which signs sessions. It runs a browser on "
+            "pages a target wrote and does not need that key: give it RS_DATA_KEY (and "
+            "RS_OAST_KEY for callbacks) instead, and remove RS_SECRET_KEY from its environment"
+        )
     if problem := get_settings().scan_executor_problem:
         raise SystemExit(problem)
     if warning := get_settings().database_password_warning:
+        logging.getLogger("riftscope").warning("%s", warning)
+    from app import system_check
+
+    for warning in system_check.egress_warnings():
         logging.getLogger("riftscope").warning("%s", warning)
     owner = dispatch.owner_id(worker=True)
     # Before startup(): that closes out the scans "this" worker left running,

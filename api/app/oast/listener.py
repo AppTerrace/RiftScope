@@ -33,6 +33,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from app import keys
 from app.config import get_settings
 from app.logquiet import quiet_http_libraries
 from app.oast import store, tokens
@@ -240,6 +241,26 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     quiet_http_libraries()
     settings = get_settings()
+    # The one service targets reach: it starts with the callback tokens' key
+    # and no other (app/keys.py).
+    if problem := keys.listener_problem(settings):
+        raise SystemExit(problem)
+    try:
+        from app import dbroles
+
+        with get_sessionmaker()() as db:
+            beyond = dbroles.reach(db)["beyond"]
+        if beyond:
+            log.warning(
+                "The listener's database account can read %d table(s) besides its own (%s, "
+                "...). It is reached by targets: give it a role that reaches the callback "
+                "tables only (RS_CALLBACK_DB_PASSWORD in the shipped stack, or "
+                "python -m app.dbroles grant-listener <role>)",
+                len(beyond),
+                beyond[0],
+            )
+    except Exception:
+        log.exception("could not look at the database account's rights")
     if not tokens.public_url():
         log.warning(
             "RS_OAST_PUBLIC_URL is not set (or is not an http address): the listener runs, "

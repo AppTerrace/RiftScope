@@ -200,6 +200,31 @@ describe("the words a reader sees", () => {
     const used = { ...lead, lead: false, known_exploited: true };
     expect(findingMarkers(used).map((m) => m.label)).toEqual(["Known exploited"]);
     expect(findingMarkers(used, { client: true }).map((m) => m.key)).toEqual(["exploited"]);
+    // Where the finding keeps the catalogue entry, the tip says when and which.
+    expect(findingMarkers(used)[0]!.reason).toMatch(/one step higher for that\.$/);
+    const entry = { ...used, kev_added_on: "2021-12-10", kev_catalog_version: "2026.11.27" };
+    expect(findingMarkers(entry)[0]!.reason).toMatch(
+      /one step higher for that\. CISA added it on 10 Dec 2021 \(catalogue version 2026\.11\.27\)\.$/,
+    );
+    expect(findingMarkers({ ...entry, kev_catalog_version: "" })[0]!.reason).toMatch(/CISA added it on 10 Dec 2021\.$/);
+  });
+
+  it("marks a finding nobody vouched for, and one with nothing behind it", () => {
+    const row = { lead: false, engine: "zap" as const, latest_run: "reported" as const };
+    // Open: its status already says that nobody has decided.
+    expect(findingMarkers({ ...row, status: "open", awaiting: "sign_off" })).toEqual([]);
+    // Past open without a sign-off: the exception, marked.
+    const accepted = findingMarkers({ ...row, status: "risk_accepted", awaiting: "sign_off" });
+    expect(accepted.map((m) => m.label)).toEqual(["Not signed off"]);
+    expect(accepted[0]!.reason).toMatch(/not released until a person signs it off/);
+    const bare = findingMarkers({ ...row, status: "confirmed", awaiting: "evidence" });
+    expect(bare.map((m) => m.label)).toEqual(["No evidence"]);
+    // The client's side is told neither: a draft is not theirs to see.
+    expect(findingMarkers({ ...row, status: "confirmed", awaiting: "evidence" }, { client: true })).toEqual([]);
+    // A lead that did not come from a scan says so.
+    const imported = findingMarkers({ ...row, lead: true, is_manual: true, status: "open", awaiting: "sign_off" });
+    expect(imported.map((m) => m.key)).toEqual(["lead"]);
+    expect(imported[0]!.reason).toMatch(/did not come from a scan of this product/);
   });
 
   it("marks a finding a newer CVE feed filed, and never counts it as seen", () => {

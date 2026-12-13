@@ -40,9 +40,7 @@ def _stamps() -> list[sa.Column]:
 def upgrade() -> None:
     op.add_column(
         "projects",
-        sa.Column(
-            "allow_design_to_model", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        sa.Column("allow_design_to_model", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
     op.create_table(
         "design_documents",

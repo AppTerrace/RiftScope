@@ -1,6 +1,8 @@
 """Phase 6: reporting API. Generate, list and download reports — every one
 rendered from the same stored findings (single source)."""
 
+import base64
+import json
 import re
 import uuid
 from typing import Annotated
@@ -9,15 +11,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, select
 from sqlalchemy.orm import undefer
 
-from app import audit, practice, report_identity
+from app import audit, evidence_integrity, practice, report_identity
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
-from app.enums import ReportKind
+from app.enums import ReportFormat, ReportKind
 from app.models import Project, Report, Target, User
 from app.rbac import Permission, has_permission
-from app.reporting import audit_pack, freshness
+from app.reporting import audit_pack, export_schema, freshness, manifest
 from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
+from app.reporting.html import DOCUMENT_CSP
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
 from app.scoping import get_project_or_404, visible_projects
@@ -66,6 +69,39 @@ def _covers(scope_targets: list[dict] | None, targets: list[Target] | None) -> b
     if targets is None:
         return False  # a narrowed base says nothing about the other targets
     return {str(t.id) for t in targets} <= {str(s.get("id")) for s in scope_targets}
+
+
+@router.get("/report-schemas")
+def report_schemas(_user: Reader) -> list[dict[str, object]]:
+    """The schemas of the JSON exports this release writes, each in every
+    version it carries, and which version an export is written in now
+    (app/reporting/export_schema.py)."""
+    return [
+        {
+            "name": name,
+            "version": version,
+            "current": export_schema.CURRENT.get(name) == version,
+            "href": f"/api/report-schemas/{name}/{version}",
+        }
+        for name, version in export_schema.available()
+    ]
+
+
+@router.get("/report-schemas/{name}/{version}")
+def report_schema(name: str, version: str, _user: Reader) -> Response:
+    """One schema, as a JSON Schema document: what a report's JSON export
+    carries, key by key."""
+    try:
+        body = export_schema.read(name, version)
+    except KeyError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such schema") from None
+    return Response(
+        content=body,
+        media_type="application/schema+json",
+        headers={
+            "Content-Disposition": f'inline; filename="{export_schema.filename(name, version)}"'
+        },
+    )
 
 
 @router.get("/reports", response_model=list[ReportOut])
@@ -239,6 +275,7 @@ def create_report(
         size=len(rendered.body),
         data=rendered.body,
         snapshot=rendered.snapshot,
+        standards=rendered.standards,
         finding_count=rendered.finding_count,
         scope_targets=[{"id": str(t.id), "hostname": t.hostname} for t in targets or []],
         base_report_id=base.id if base else None,
@@ -248,6 +285,8 @@ def create_report(
         version=version,
         replaces_report_id=previous.id if previous is not None else None,
         draft_data=rendered.draft_body,
+        # What these bytes are, from now on (app/evidence_integrity.py).
+        **evidence_integrity.report_digests(rendered.body, rendered.draft_body),
     )
     db.add(report)
     db.flush()
@@ -267,6 +306,10 @@ def create_report(
             "targets": [t.hostname for t in targets] if targets else "all",
             "version": version,
             "replaces": str(previous.id) if previous is not None else None,
+            # The digests of the file as it will be released and of its
+            # draft rendition: the log holds them beside the row.
+            "sha256": report.sha256,
+            "draft_sha256": report.draft_sha256,
         },
     )
     db.commit()
@@ -366,7 +409,9 @@ def release_report(
     with who and when; an API token cannot. Only the newest version of a
     deliverable can be released, and — where the installation asks for it —
     not by the person who generated it."""
-    report = _get_report(db, actor, report_id)
+    report = _get_report(db, actor, report_id, with_data=True)
+    # What is released is what was generated: a file changed since is not.
+    _held_to_digest(db, actor, request, report, report.data, report.sha256, "release")
     try:
         releases.release(db, report, actor)
     except releases.ReleaseRefused as e:
@@ -385,11 +430,110 @@ def release_report(
             "lang": report.lang.value,
             "version": report.version,
             "generated_by": str(report.generated_by),
+            "sha256": report.sha256,
         },
     )
     db.commit()
     db.refresh(report)
     return _one(db, report, actor)
+
+
+def _held_to_digest(
+    db: DbSession,
+    user: User,
+    request: Request,
+    report: Report,
+    content: bytes,
+    digest: str,
+    doing: str,
+) -> None:
+    """Refuse to release or hand out a report's file that is not the one its
+    digest was taken of, and write that to the audit log. A report from
+    before digests that somehow has none is let through: there is nothing
+    to hold it to."""
+    if evidence_integrity.file_intact(content, digest) is not False:
+        return
+    audit.record(
+        db,
+        actor=user,
+        action="report.changed",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={
+            "version": report.version,
+            "found_at": doing,
+            "sha256_on_record": digest,
+            "sha256_of_stored_file": evidence_integrity.file_digest(content),
+        },
+    )
+    db.commit()
+    raise HTTPException(
+        status.HTTP_409_CONFLICT,
+        "This report's stored file no longer matches the digest taken when it was "
+        "generated: it was changed after it was stored. It is not handed out. "
+        "Generate the report again.",
+    )
+
+
+@router.get("/reports/{report_id}/manifest")
+def report_manifest(
+    report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
+    """This installation's signed statement about a released report: what it
+    is, the SHA-256 of its file, who generated and released it, and the audit
+    entries that recorded both (app/reporting/manifest.py). With the file and
+    the installation's public key, anyone can check that the file is the one
+    that was released. A draft has none."""
+    report = _get_report(db, user, report_id, with_data=True)
+    try:
+        signed = manifest.build(db, report, report.data)
+    except manifest.NotReleased:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A draft has no manifest: release the report first.",
+        ) from None
+    except manifest.Changed as e:
+        audit.record(
+            db,
+            actor=user,
+            action="report.changed",
+            entity_type="report",
+            entity_id=report.id,
+            project_id=report.project_id,
+            ip=client_ip(request),
+            details={
+                "version": report.version,
+                "found_at": e.found_at,
+                "sha256_on_record": e.on_record,
+                "sha256_found": e.found,
+            },
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This report is not what the audit log recorded when it was generated: its "
+            "stored file or its digest was changed since. No manifest is signed for it.",
+        ) from None
+    audit.record_read(
+        db,
+        actor=user,
+        action="report.manifest",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={"version": report.version, "sha256": report.sha256},
+    )
+    return Response(
+        content=json.dumps(signed, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.filename}.manifest.json"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _draft_name(filename: str) -> str:
@@ -402,16 +546,17 @@ def _draft_name(filename: str) -> str:
 def download_report(
     report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
 ) -> Response:
-    """The report's file. Until it is released, a PDF or Word report is handed
+    """The report's file. Until it is released, a PDF, HTML or Word report is handed
     out with "Draft" on every page and in its name. Each download is written
     to the audit log: who took which version, and whether it was a draft."""
     report = _get_report(db, user, report_id, with_data=True)
-    content, filename = report.data, report.filename
+    content, filename, digest = report.data, report.filename, report.sha256
     if report.released_at is None:
         marked = db.scalar(select(Report.draft_data).where(Report.id == report.id))
         if marked is not None:
-            content = marked
+            content, digest = marked, report.draft_sha256
         filename = _draft_name(filename)
+    _held_to_digest(db, user, request, report, content, digest, "download")
     audit.record_read(
         db,
         actor=user,
@@ -427,14 +572,23 @@ def download_report(
             "version": report.version,
             "draft": report.released_at is None,
             "filename": filename,
+            # Of the bytes that were handed out.
+            "sha256": digest,
         },
         every=None,
     )
-    return Response(
-        content=content,
-        media_type=report.content_type,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    if report.format == ReportFormat.HTML:
+        # The document carries this policy in its own head, for wherever it
+        # is opened later. Here it is said once more, with ``sandbox``: a
+        # browser that showed the file from this address instead of saving
+        # it would give it no script, no form and none of this site's origin.
+        headers["Content-Security-Policy"] = f"sandbox; {DOCUMENT_CSP}"
+    if digest:
+        # RFC 9530: the digest of the representation, for whoever receives it.
+        encoded = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
+        headers["Repr-Digest"] = f"sha-256=:{encoded}:"
+    return Response(content=content, media_type=report.content_type, headers=headers)

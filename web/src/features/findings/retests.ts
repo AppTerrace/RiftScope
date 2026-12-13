@@ -20,6 +20,12 @@ export interface RetestOptions {
   /** Whether a retest by hand may close it, and reopen it, from where it is. */
   can_close: boolean;
   can_reopen: boolean;
+  /** An engine retest asked for that waits for its approval; nothing was sent. */
+  requested_at?: string | null;
+  requested_by_name?: string;
+  requested_verify?: boolean;
+  /** What it waits for ("" when nothing waits). */
+  waits_for?: string;
 }
 
 /** One retest on record (GET /findings/{id}/retests). */

@@ -1,0 +1,94 @@
+# Scan profiles and intensities, as data. app/scanning/profiles.py reads this
+# file and says what each field means; the planner builds a plan from it.
+#
+# A profile says what a scan keeps and how far it goes; an intensity says
+# which of the built-in checks run. A check is named by its stage
+# (app/enums.py, TestClass). Changing a list here changes what is planned,
+# with no change to the engine; a name the engine does not have is refused
+# when the file is read.
+apiVersion: defs.riftscope/v1
+kind: ScanProfiles
+metadata:
+  id: engine/profiles
+  version: "2026.12.1"
+  description: What each scan profile keeps and each intensity runs
+spec:
+  profiles:
+    # Quick: what is rated High or Critical. CVSS names a base score of 7.0
+    # to 8.9 High and 9.0 to 10.0 Critical (CVSS v4.0 specification, section
+    # 6, "Qualitative Severity Rating Scale"; v3.1 uses the same bands), so
+    # the floor is a score, not a label.
+    quick:
+      keeps_cvss_at_least: 7.0
+      crawls: asked          # only when the scan asks for a crawl
+      functions_only: false
+    # Full: everything, and the application is crawled.
+    full:
+      keeps_cvss_at_least: 0.0
+      crawls: default        # where the installation lets a Full scan crawl
+      functions_only: false
+    # Focus: the functions a person approved from a specification, and
+    # nothing else. Nothing is crawled.
+    focus:
+      keeps_cvss_at_least: 0.0
+      crawls: never
+      functions_only: true
+  intensities:
+    # Passive: reads of what the site serves; nothing made to provoke, but
+    # for one page asked with another site's Origin header.
+    passive:
+      - security_headers
+      - banner_disclosure
+      - insecure_cookies
+      - cors_misconfig
+      - transport_security
+      - tls_certificate
+      - well_known_files
+      - page_content
+      - client_scripts
+    # Active: passive, and probes that carry made-up parameters and paths.
+    active:
+      - security_headers
+      - banner_disclosure
+      - insecure_cookies
+      - cors_misconfig
+      - transport_security
+      - tls_certificate
+      - well_known_files
+      - page_content
+      - client_scripts
+      - verbose_errors
+      - input_reflection
+      - open_redirect
+      - http_methods
+      - api_exposure
+      - host_header
+      - injection_probes
+      - out_of_band
+      - graphql
+      - access_matrix
+      - session_management
+    # Thorough: active, and wider enumeration.
+    thorough:
+      - security_headers
+      - banner_disclosure
+      - insecure_cookies
+      - cors_misconfig
+      - transport_security
+      - tls_certificate
+      - well_known_files
+      - page_content
+      - client_scripts
+      - verbose_errors
+      - input_reflection
+      - open_redirect
+      - http_methods
+      - api_exposure
+      - host_header
+      - injection_probes
+      - out_of_band
+      - graphql
+      - access_matrix
+      - session_management
+      - directory_listing
+      - sensitive_files

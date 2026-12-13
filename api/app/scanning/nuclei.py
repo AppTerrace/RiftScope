@@ -258,7 +258,15 @@ def vendor_templates(db) -> tuple[str, dict] | None:
 def resolve_templates_dir(db) -> str | None:
     """The Nuclei templates directory to use, or None when none is available.
     Precedence: mounted dir (ops override) > direct upload > the vendor's set
-    (a definition package or an imported bundle)."""
+    (a definition package or an imported bundle).
+
+    The check entries a package delivered for its templates are in step with
+    the release in use from here on (app/offline/checks_package.py): a scan
+    takes its templates and what describes them at the same moment. Never at
+    the cost of the templates: a failure to read the entries is logged."""
+    from app.offline import checks_package
+
+    checks_package.in_step(db)
     configured = get_settings().nuclei_templates_dir
     if configured and _looks_like_templates(configured):
         return configured

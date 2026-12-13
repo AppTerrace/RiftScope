@@ -21,6 +21,7 @@ import {
   Coverage,
   EndedNotice,
   FocusScope,
+  ImpactSent,
   IncompleteNotice,
   PartialNotice,
   PlanDetails,
@@ -232,6 +233,7 @@ export function ScanDetailDialog({
             <>
               {scan.partial_reason && !ended && <PartialNotice scan={scan} />}
               <ScanStats scan={scan} />
+              <ImpactSent scan={scan} />
             </>
           ) : running ? (
             <>

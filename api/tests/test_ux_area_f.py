@@ -55,7 +55,7 @@ def test_an_admin_resets_a_password_shown_once(client, db, make_user, login) -> 
 
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "user.password_reset")).one()
     assert entry.entity_id == str(tester.id)
-    assert entry.details == {"email": tester.email, "unlocked": True}
+    assert entry.details == {"unlocked": True} and entry.entity_id == str(tester.id)
     assert password not in str(entry.details)
 
 

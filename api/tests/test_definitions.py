@@ -115,7 +115,7 @@ def test_a_v2_bundle_installs_each_package_and_says_what_it_did(admin, db) -> No
         _web_rules({"header": CSP, "severity": "high"}, {"header": "x-vendor-new"}),
         defpack.package("probe-lists", {"dirs.yaml": defpack.probe_list("dir", "/vendor/")}),
         defpack.package("cve-db", {"cve-db.jsonl": feed}),
-        defpack.package("taxonomy", {"t.yaml": "apiVersion: defs.riftscope/v1\n"}),
+        defpack.package("remediation-kb", {"t.yaml": "apiVersion: defs.riftscope/v1\n"}),
     )
     got = _results(r)
     assert r.json()["format"] == "v2" and r.json()["license_id"] == "RS-TEST"
@@ -123,9 +123,9 @@ def test_a_v2_bundle_installs_each_package_and_says_what_it_did(admin, db) -> No
         "web-rules": "installed",
         "probe-lists": "installed",
         "cve-db": "installed",
-        "taxonomy": "refused",
+        "remediation-kb": "refused",
     }
-    assert got["taxonomy"]["code"] == "unsupported"
+    assert got["remediation-kb"]["code"] == "unsupported"
 
     listed = admin.get("/api/system/definitions").json()
     assert [(p["package"], p["version"], p["active"]) for p in listed] == [

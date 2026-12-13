@@ -14,8 +14,10 @@ export type SevFilter = Severity | "all";
 export type PriorityFilter = Priority | "all";
 /** A status a link narrows a view to (the addresses from before the saved
  *  views say `status=…`): one status, the leads ("leads") or everything but
- *  them ("established"). "unresolved" was Open work itself. */
-export type Narrow = FindingStatus | "leads" | "established" | "unresolved" | "";
+ *  them ("established"), or what holds a report back from release — nobody
+ *  signed it off, or nothing is on record behind it ("unsigned").
+ *  "unresolved" was Open work itself. */
+export type Narrow = FindingStatus | "leads" | "established" | "unsigned" | "unresolved" | "";
 
 export const STATUSES: FindingStatus[] = [
   "open", "confirmed", "assigned", "in_progress", "fix_claimed",
@@ -49,6 +51,8 @@ export const STATUS_VIEW: Record<Exclude<Narrow, "">, FindingView> = {
   unresolved: "open",
   leads: "triage",
   established: "open",
+  // In any state: a finding past open that nobody vouched for is one of them.
+  unsigned: "all",
   open: "triage",
   reopened: "triage",
   confirmed: "open",
@@ -65,6 +69,7 @@ export const STATUS_VIEW: Record<Exclude<Narrow, "">, FindingView> = {
 export function narrowLabel(n: Exclude<Narrow, "" | "unresolved">): string {
   if (n === "leads") return "Unconfirmed only";
   if (n === "established") return "Without unconfirmed";
+  if (n === "unsigned") return "Holding a report back only";
   return `${FINDING_STATUS[n].label} only`;
 }
 
@@ -86,6 +91,7 @@ export function filterParams({ view, q, sev, narrow, priority, rule }: Filters):
   if (sev !== "all") p.set("severity", sev);
   if (narrow === "leads") p.set("lead", "true");
   else if (narrow === "established") p.set("lead", "false");
+  else if (narrow === "unsigned") p.set("awaiting", "true");
   else if (narrow && narrow !== "unresolved") p.set("status", narrow);
   if (priority !== "all") p.set("priority", priority);
   if (rule) p.set("rule", rule);
@@ -111,7 +117,7 @@ export function readQueue(
   views: readonly QueueView[] = ALL_VIEWS,
 ): { filters: Filters; sort: SortState<FindingSortKey> } {
   const get = (k: string) => params.get(k) ?? "";
-  const narrow = oneOf<Narrow>(get("status"), ["", "unresolved", "leads", "established", ...STATUSES], "");
+  const narrow = oneOf<Narrow>(get("status"), ["", "unresolved", "leads", "established", "unsigned", ...STATUSES], "");
   const fallback = narrow && views.includes(STATUS_VIEW[narrow]) ? STATUS_VIEW[narrow] : defaultView;
   return {
     filters: {

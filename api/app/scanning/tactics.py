@@ -409,6 +409,7 @@ def sql_error(run: Run, place: Place) -> Outcome:
                 "two quotes: it does not" if established else "the page as it is",
                 around=line[:60],
             ),
+            check="input_reflection.sql_error",
         )
     )
     return out
@@ -543,6 +544,7 @@ def redirect_allow_list(run: Run, place: Place) -> Outcome:
                         f"Location: {location[:200]}"
                     ),
                     proof=_proved(resp, "sent to our address", around="ocation"),
+                    check="open_redirect.behind_allow_list",
                 )
             )
             break
@@ -631,6 +633,7 @@ def nosql_operator(run: Run, place: Place) -> Outcome:
                     f"answered ({len(absent.text or '')} bytes)"
                 ),
                 proof=_proved(unequal, "not equal: a match", equal, "equal: none"),
+                check="injection_probes.nosql_operator",
             )
         )
     return out

@@ -255,7 +255,7 @@ function aiArea(s: AiStatus | undefined, waiting: AiProposal[] | undefined): Are
   // The API's label already ends "(hosted)" or "(self-hosted)": say it once.
   const model = s.model_label.replace(/\s*\((?:self-)?hosted\)$/, "");
   const answers =
-    s.mode === "anthropic"
+    s.mode === "hosted" || s.mode === "anthropic"
       ? `${model}, hosted`
       : s.mode === "self_hosted"
         ? `${model}, self-hosted`
