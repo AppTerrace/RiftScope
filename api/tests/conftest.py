@@ -36,29 +36,23 @@ os.environ.setdefault("RS_ENGINE_HOLD", "off")
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from alembic import command
-from app.config import get_settings
 from app.db import get_sessionmaker
 from app.main import create_app
 from app.models import User
 from app.rbac import Role
 from app.security import hash_password
+from tests.database import reset_database
 
 PASSWORD = "correct-horse-battery"
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _database() -> Iterator[None]:
-    url = make_url(get_settings().database_url)
-    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)'))
-        conn.execute(text(f'CREATE DATABASE "{url.database}"'))
-    admin.dispose()
+    reset_database()
     command.upgrade(Config(os.path.join(os.path.dirname(__file__), "..", "alembic.ini")), "head")
     # The resolution library is reference data; startup seeding doesn't run under
     # the TestClient, so seed it here (survives per-test TRUNCATE).

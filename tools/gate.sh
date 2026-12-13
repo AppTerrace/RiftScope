@@ -15,8 +15,9 @@
 #                                        and a network)
 #
 # It needs PostgreSQL on localhost with the role the tests use
-# (riftscope/riftscope), uv, and for the web app Node with pnpm. Each shard of
-# the suite gets its own database (riftscope_gate_1 ...): two runs of the suite
+# (riftscope/riftscope), uv, and for the web app Node with pnpm. For
+# a different server set RS_GATE_DB_BASE to the URL without a database name.
+# Each shard of the suite gets its own database (riftscope_gate_1 ...): two runs of the suite
 # on one database break each other (tests/conftest.py creates it afresh).
 #
 # The last line says how the gate ended; the exit status is 0 only if every
@@ -43,6 +44,10 @@ files=()
 while [ $# -gt 0 ]; do
     case "$1" in
     --shards)
+        if [[ ! ${2:-} =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo "gate: --shards needs a positive number of test shards" >&2
+            exit 2
+        fi
         shards=$2
         shift
         ;;
@@ -60,7 +65,7 @@ done
 
 out=${GATE_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/riftscope-gate.XXXXXX")}
 mkdir -p "$out"
-db_base="postgresql+psycopg://riftscope:riftscope@localhost:5432"
+db_base="${RS_GATE_DB_BASE:-postgresql+psycopg://riftscope:riftscope@localhost:5432}"
 
 failed=()
 summary=()
@@ -81,9 +86,7 @@ step() {
 
 migrations() {
     export RS_DATABASE_URL="$db_base/riftscope_gate_m"
-    PGPASSWORD=riftscope psql -h localhost -U riftscope -d postgres -q \
-        -c 'DROP DATABASE IF EXISTS "riftscope_gate_m" WITH (FORCE)' \
-        -c 'CREATE DATABASE "riftscope_gate_m"' &&
+    uv run python -m tests.database &&
         uv run alembic upgrade head && uv run alembic downgrade base
 }
 
@@ -111,6 +114,10 @@ else
     # The suite's files dealt into shards, largest first, so that the shards
     # take about as long as each other.
     mapfile -t all < <(cd "$root/api" && ls -S tests/test_*.py)
+    if (( shards > ${#all[@]} )); then
+        echo "gate: more shards than API test files" >&2
+        exit 2
+    fi
     pids=()
     began=$SECONDS
     for n in $(seq 1 "$shards"); do
