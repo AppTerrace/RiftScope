@@ -6,6 +6,53 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ## Unreleased
 
+### Upgrading
+
+- Apply migrations through `0097` before starting this API. Migration
+  `0096` stores round reviews and `0097` adds optional independent checks.
+  Reapply the database role grants after the migration, including the
+  scanner restrictions. Deploy the API and web client together. The
+  updated client requires a versioned engagement before it allows approval.
+  Back up first. Downgrading to `0096` removes independent checks and
+  downgrading to `0095` removes the reviews. Reviews saved with the earlier
+  development build may appear as changed because the result fingerprint
+  now includes the saved plan, result entries and start time.
+- **Runs → Pentest → Round reviews** lists saved results for human review.
+  Changed results are flagged again. Closure makes decisions read-only
+  and cancels current engagements. Older closed records cannot be approved
+  again. An administrator can cancel a remaining historical engagement.
+- **Quality summary** separates recorded check outcomes, durations and
+  independent decisions. **Awaiting check** lets a different authorized
+  reviewer agree or return a decision. Changes require a fresh check.
+  See [Assessment quality](docs/assessment-quality.md) for the limits.
+- The API now checks access again when saving a review or closing a pentest.
+  Closure uses a consistent snapshot of the saved results. If the project
+  closes during editing, you can copy your draft from the read-only dialog.
+- **API integrations** should use check status flags and counts. Scan detail,
+  list, schedule and comparison responses now reserve diagnostic text for
+  users with `system:manage`. Other readers receive generic status labels.
+  The web client flags missing completion evidence and invalid durations.
+- **Ask** keeps every distinct cited record with new answers, even beyond
+  60 links, and rechecks references on display. Unsupported references
+  can hide a sentence. Ordinary bracketed notes and times are preserved.
+  An advisory reminds readers to check numeric totals.
+- Closing notes and review notes are masked on save and display. New
+  audit events omit the note text. Original audit chain exports and
+  previously issued reports keep their original content.
+
+- Regenerate any **unreleased draft** created before the saved wording check.
+  Editing the underlying text cannot change an already generated file. Issued
+  reports remain available, with their original contents and digests.
+- Configure restart checks to call `/api/live` and traffic readiness checks to
+  call `/api/ready`. The existing `/api/health` URL still checks database access.
+- **Review notes** on the target's Test coverage panel highlights missing
+  explanations, conflicting records and newer evidence. The editor protects
+  saved decisions against concurrent updates. Integrations can opt into the
+  same protection with `if_revision`.
+- New manual coverage notes use the evidence masking rules. Existing notes
+  are masked when displayed and used in newly generated reports. Historical
+  audit records and previously generated files are unchanged.
+
 ### Added
 
 - **Web and API coverage.** New checks find a script that posts a web

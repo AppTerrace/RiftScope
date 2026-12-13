@@ -271,6 +271,8 @@ HUMAN_ONLY = {
     ("POST", "/api/ai/proposals/{proposal_id}/approve-and-start"),
     # Not an approval, but a statement that an assessment is over.
     ("POST", "/api/pentests/{pentest_id}/close"),
+    ("PUT", "/api/pentests/{pentest_id}/rounds/{scan_id}/review"),
+    ("PUT", "/api/pentests/{pentest_id}/rounds/{scan_id}/review/check"),
     # Approving an engagement approves every round that stays inside it.
     ("POST", "/api/pentests/{pentest_id}/engagement/approve"),
     ("POST", "/api/findings/{finding_id}/risk-accept"),
@@ -409,6 +411,7 @@ def test_a_token_is_refused_on_every_human_only_route(client, db, make_user, log
         url = path
         for name in (
             "scan_id",
+            "pentest_id",
             "target_id",
             "project_id",
             "document_id",

@@ -142,6 +142,8 @@ def test_the_scanners_role_cannot_touch_accounts_or_what_vouches_for_the_install
             "SELECT 1 FROM user_recovery_codes",
             "SELECT 1 FROM saml_replay",
             "SELECT 1 FROM user_sessions",
+            "SELECT 1 FROM pentest_round_reviews",
+            "UPDATE pentest_round_reviews SET note = 'x'",
             "UPDATE sign_in_settings SET group_mapping_enabled = true",
             "UPDATE agent_access_settings SET id = id",
             "DELETE FROM license_records",

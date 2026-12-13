@@ -124,6 +124,11 @@ base component and token.
 
 ## Checks
 
+The [runtime support calendar](docs/support-calendar.md) lists the image
+support deadlines and the procedure for reviewing expiring exceptions.
+The [three-year maintenance plan](docs/maintenance-plan.md) covers the
+upgrade sequence, review responsibilities and evidence to keep.
+
 Use a dedicated, disposable PostgreSQL database for tests. The test suite
 drops and recreates it. Keep the development URL in the server shell. In a
 separate shell set `RS_DATABASE_URL` to a database ending in `_test` and

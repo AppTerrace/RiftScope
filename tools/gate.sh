@@ -63,6 +63,17 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# Record the input tree before creating logs, including staged and new files.
+revision=unknown
+if head=$(git -C "$root" rev-parse --short HEAD 2>/dev/null); then
+    revision=$head
+    if changes=$(git -C "$root" status --porcelain=v1 --untracked-files=normal 2>/dev/null); then
+        if [[ -n $changes ]]; then revision+=" with uncommitted changes"; fi
+    else
+        revision+=" (worktree state unknown)"
+    fi
+fi
+
 out=${GATE_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/riftscope-gate.XXXXXX")}
 mkdir -p "$out"
 db_base="${RS_GATE_DB_BASE:-postgresql+psycopg://riftscope:riftscope@localhost:5432}"
@@ -86,18 +97,23 @@ step() {
 
 migrations() {
     export RS_DATABASE_URL="$db_base/riftscope_gate_m"
-    uv run python -m tests.database &&
-        uv run alembic upgrade head && uv run alembic downgrade base
+    uv run --frozen python -m tests.database &&
+        uv run --frozen alembic upgrade head && uv run --frozen alembic check && uv run --frozen alembic downgrade base
 }
 
 # The commands below are the `run:` lines of the workflow's API job, in its
 # order. tests/test_gate_script.py holds the two together.
-step "api: ruff check" "$root/api" uv run ruff check .
-step "api: ruff format" "$root/api" uv run ruff format --check .
-step "api: mypy" "$root/api" uv run mypy app
+step "api: lockfile" "$root/api" uv lock --check
+step "api: ruff check" "$root/api" uv run --frozen ruff check .
+step "api: ruff format" "$root/api" uv run --frozen ruff format --check .
+step "api: mypy" "$root/api" uv run --frozen mypy app
 step "api: migrations round trip" "$root/api" migrations
-step "repo: secret scan" "$root/api" uv run python ../tools/secret_scan.py
-step "repo: static checks" "$root/api" uv run python ../tools/static_checks.py
+step "repo: support deadlines" "$root/api" uv run --frozen python ../tools/support_calendar.py
+step "repo: standards alignment" "$root/api" uv run --frozen python ../tools/standards_watch.py --alignment
+step "repo: review accuracy calculations" "$root/api" uv run --frozen python ../tools/review_accuracy.py --self-check
+grep -hE '^(REVIEW|UNKNOWN|OVERDUE|ERROR)' "$out/repo:_support_deadlines.log" "$out/repo:_standards_alignment.log" || true
+step "repo: secret scan" "$root/api" uv run --frozen python ../tools/secret_scan.py
+step "repo: static checks" "$root/api" uv run --frozen python ../tools/static_checks.py
 
 tests_line() { # the "N passed" line of a pytest log
     grep -E '^[0-9]+ (passed|failed)|^=+ .*(passed|failed|error)' "$1" | tail -1
@@ -106,8 +122,9 @@ tests_line() { # the "N passed" line of a pytest log
 if [ "$mode" = quick ]; then
     if [ ${#files[@]} -gt 0 ]; then
         export RS_DATABASE_URL="$db_base/riftscope_gate_q"
-        step "api: pytest ${files[*]}" "$root/api" uv run pytest -q "${files[@]}"
-        summary+=("      $(tests_line "$out/$(echo "api: pytest ${files[*]}" | tr ' /' '__').log")")
+        summary+=("      selected: ${files[*]}")
+        step "api: pytest selected" "$root/api" uv run --frozen pytest -q "${files[@]}"
+        summary+=("      $(tests_line "$out/api:_pytest_selected.log")")
         echo "${summary[-1]}"
     fi
 else
@@ -127,7 +144,7 @@ else
         done
         (
             cd "$root/api" &&
-                RS_DATABASE_URL="$db_base/riftscope_gate_$n" uv run pytest -q -p no:cacheprovider "${part[@]}"
+                RS_DATABASE_URL="$db_base/riftscope_gate_$n" uv run --frozen pytest -q -p no:cacheprovider "${part[@]}"
         ) >"$out/pytest-shard-$n.log" 2>&1 &
         pids+=($!)
     done
@@ -146,7 +163,7 @@ else
     # and the run is held against the stored baseline. A few seconds, no
     # network, no database, no model. It is not a `run:` line of the
     # workflow: there the same is run by the suite (tests/test_ai_evals_gate.py).
-    step "api: AI evaluation (scripted stand-in)" "$root/api" uv run python -m app.ai.evals gate
+    step "api: AI evaluation (scripted stand-in)" "$root/api" uv run --frozen python -m app.ai.evals gate
     if [ "$web" = 1 ]; then
         step "web: install" "$root/web" pnpm install --frozen-lockfile
         step "web: eslint" "$root/web" pnpm lint
@@ -157,7 +174,7 @@ else
 fi
 
 audit_api() {
-    uv export --no-dev --no-hashes --no-emit-project -o "$out/requirements.txt" &&
+    uv export --no-dev --no-hashes --no-emit-project --locked -o "$out/requirements.txt" &&
         uvx pip-audit -r "$out/requirements.txt" --no-deps --disable-pip
 }
 if [ "$audit" = 1 ]; then
@@ -172,7 +189,7 @@ if [ "$images" = 1 ]; then
 fi
 
 {
-    echo "gate $mode at $(git -C "$root" rev-parse --short HEAD 2>/dev/null)$(git -C "$root" diff --quiet 2>/dev/null || echo ' with uncommitted changes'), $(date -u +%Y-%m-%dT%H:%MZ)"
+    echo "gate $mode at $revision, $(date -u +%Y-%m-%dT%H:%MZ)"
     printf '%s\n' "${summary[@]}"
 } >"$out/summary.txt"
 

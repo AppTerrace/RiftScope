@@ -1,6 +1,6 @@
 """How many requests are inside the application at once.
 
-Every route is a plain ``def``: FastAPI runs each of a request's dependencies,
+Most routes are plain ``def``: FastAPI runs each of a request's dependencies,
 and then its handler, as separate jobs on a pool of 40 threads, and the request
 keeps its database connection from the first query until it ends. Left to
 itself that deadlocks under load: requests holding a connection wait for a
@@ -31,9 +31,8 @@ THREAD_POOL_SIZE = 40
 # Requests allowed to wait, per admitted one. Past that a new arrival is refused
 # at once: a queue nobody will reach the head of only costs memory.
 WAITING_PER_SLOT = 20
-# Answered without a slot: the health check must tell a busy server from a dead
-# one, and it is what the orchestrator restarts on.
-EXEMPT_PATHS = frozenset({"/api/health"})
+# Probes have their own bound on database work and must bypass a busy queue.
+EXEMPT_PATHS = frozenset({"/api/health", "/api/live", "/api/ready"})
 # A refused request's body is read and dropped up to this size before the
 # answer, so a proxy still sending it does not see a reset in place of the 503.
 _DRAIN_BYTES = 4 * 1024 * 1024

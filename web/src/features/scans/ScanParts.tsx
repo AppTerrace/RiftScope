@@ -25,11 +25,9 @@ import { usePagination } from "@/lib/usePagination";
 import {
   CHECK_STATE,
   RUN_DETAILS_PERMISSION,
-  checkState,
   coverageNotes,
-  coverageRows,
-  summarizeCoverage,
   type CheckState,
+  type SavedCoverage,
 } from "./coverage";
 import { IMPACT_LABEL, sentByImpact, WRITES } from "./impact";
 import { ImpactTip } from "./PlanSummary";
@@ -161,16 +159,6 @@ export function EndedNotice({ scan, again = true }: { scan: Scan; again?: boolea
   );
 }
 
-/** Checks that broke off, where the run gives no reason of its own. */
-export function IncompleteNotice({ count, scanId }: { count: number; scanId: string }) {
-  return (
-    <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
-      {count} check{count !== 1 ? "s" : ""} did not finish, so this result is incomplete. See{" "}
-      <CoverageLink scanId={scanId} />.
-    </p>
-  );
-}
-
 /** Coverage is a tab of the scan's page: the notices that send a reader
  *  there link to it rather than name a place to find. */
 function CoverageLink({ scanId }: { scanId: string }) {
@@ -185,9 +173,18 @@ function CoverageLink({ scanId }: { scanId: string }) {
  *  broke off). It says how many checks finished; which ones did not is in
  *  Coverage. Why, in the run's own words, is in the tip, for whoever may
  *  read that (RunDetails). */
-export function PartialNotice({ scan }: { scan: Scan }) {
+export function ResultNotice({ scan, coverage: sum }: { scan: Scan; coverage: SavedCoverage }) {
   const { can } = useAuth();
-  const sum = summarizeCoverage(coverageRows(scan).map((r) => checkState(r.c)));
+  const failed = sum.others.find(({ state }) => state === "failed")?.n;
+  if (failed && !scan.partial_reason?.trim() && !["blocked", "rejected"].includes(scan.status)) {
+    return (
+      <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
+        {failed} check{failed !== 1 ? "s" : ""} did not finish, so this result is incomplete. See{" "}
+        <CoverageLink scanId={scan.id} />.
+      </p>
+    );
+  }
+  if (!sum.partial) return null;
   return (
     <div className={DANGER_BOX}>
       <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
@@ -219,7 +216,7 @@ export function PartialNotice({ scan }: { scan: Scan }) {
           </>
         ) : (
           <>
-            This run did not finish its plan. See <CoverageLink scanId={scan.id} />.
+            No check results were recorded. See <CoverageLink scanId={scan.id} />.
           </>
         )}
       </p>
@@ -444,6 +441,7 @@ const CHECK_TONE: Record<CheckState, string> = {
   failed: "text-danger",
   unavailable: "text-danger",
   not_run: "text-fg-subtle",
+  unknown: "text-fg-muted",
 };
 
 const COVERAGE_ROW = "grid grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5";
@@ -455,17 +453,18 @@ const COVERAGE_ROW = "grid grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.
  *  RunDetails. */
 export function Coverage({
   scan,
+  coverage: sum,
   selected,
   onSelect,
 }: {
   scan: Scan;
+  coverage: SavedCoverage;
   /** The check whose requests are listed beside this table; left out where
    *  choosing one goes to its requests elsewhere. */
   selected?: string | null;
   onSelect: (tc: string | null) => void;
 }) {
-  const rows = coverageRows(scan).map((r) => ({ ...r, state: checkState(r.c) }));
-  const sum = summarizeCoverage(rows.map((r) => r.state));
+  const { rows } = sum;
   const filtered = rows.reduce((n, r) => n + (r.c?.below_floor ?? 0), 0);
   return (
     <div>
@@ -507,7 +506,7 @@ export function Coverage({
                 </span>
               )}
               {/* A range's scan: the hosts discovery found, whose services were then asked. */}
-              {c?.hosts && (
+              {Array.isArray(c?.hosts) && (
                 <span className="relative z-10 ml-1.5 text-fg-subtle" title={c.hosts.join(", ")}>
                   · {c.hosts.length} host{c.hosts.length === 1 ? "" : "s"} {tc === "host_discovery" ? "found" : "asked"}
                 </span>
@@ -519,7 +518,7 @@ export function Coverage({
               <RunDetails about={checkLabel(tc)} notes={coverageNotes(c)} />
             </span>
             <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests?.toLocaleString() ?? "—"}</span>
-            <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings.toLocaleString() : "—"}</span>
+            <span className="text-right font-mono tabular-nums text-fg">{c?.findings?.toLocaleString() ?? "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg-subtle">{c?.below_floor?.toLocaleString() ?? "—"}</span>
           </div>
         ))}

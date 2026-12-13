@@ -9,6 +9,8 @@ the renderers' job (via i18n).
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
@@ -24,6 +26,7 @@ from app import (
     crypto_inventory,
     evidence_integrity,
     exploitation,
+    finding_text,
     mappings,
     methodology,
     methods,
@@ -1107,7 +1110,7 @@ def _rounds(db: Session, target: Target) -> list[dict]:
     scans = [s for s in pentests.rounds(db, pentest.id) if s.started_at is not None]
     approvers = {s.approved_by for s in scans if s.approved_by is not None}
     names = (
-        {u.id: (u.name or u.email) for u in db.scalars(select(User).where(User.id.in_(approvers)))}
+        {u.id: firm.display_name(u) for u in db.scalars(select(User).where(User.id.in_(approvers)))}
         if approvers
         else {}
     )
@@ -1180,6 +1183,25 @@ def _methodology(
     return out
 
 
+def finding_revision(f: Finding, behind: str) -> str:
+    """A private comparison key for what a person wrote and vouched for.
+
+    Keep the evidence and prose out of the snapshot. Seeing a finding again
+    without changing this record does not invalidate a report.
+    """
+    fields = {name: getattr(f, name) for name in finding_text.editable_fields(f)}
+    fields.update(
+        fix_note=f.fix_note,
+        triage_note=f.triage_note,
+        person_cvss3_vector=f.person_cvss3_vector,
+        evidence_state=behind,
+        signed_off_at=f.signed_off_at.astimezone(UTC).isoformat() if f.signed_off_at else None,
+        signed_off_by=str(f.signed_off_by) if f.signed_off_by else None,
+        signed_off_origin=f.signed_off_origin if f.signed_off_at else "",
+    )
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
 def build_dataset(
     db: Session,
     project: Project,
@@ -1188,8 +1210,12 @@ def build_dataset(
     target_ids: Collection[uuid.UUID] | None = None,
     *,
     with_proof: bool = False,
+    revisions: dict[str, str] | None = None,
 ) -> dict:
     """The single source every renderer consumes.
+
+    ``revisions`` receives private snapshot keys from the same rows as the
+    report, without putting them in a renderer or an export.
 
     ``with_proof`` adds to each finding the requests and answers kept as its
     proof and its screenshot (the technical report prints them).
@@ -1229,7 +1255,10 @@ def build_dataset(
     findings = db.scalars(stmt).all()
     signer_ids = {f.signed_off_by for f in findings if f.signed_off_by is not None}
     signers = (
-        {u.id: u.name or u.email for u in db.scalars(select(User).where(User.id.in_(signer_ids)))}
+        {
+            u.id: firm.display_name(u)
+            for u in db.scalars(select(User).where(User.id.in_(signer_ids)))
+        }
         if signer_ids
         else {}
     )
@@ -1293,6 +1322,8 @@ def build_dataset(
             leads.append(d)
         elif observed or not triage.is_active(f.status):
             current.append(d)
+            if revisions is not None:
+                revisions[d["id"]] = finding_revision(f, behind)
         else:
             not_observed.append(d)
     # A lead rated High or Critical is described in the body of a report as
@@ -1378,7 +1409,7 @@ def build_dataset(
             "version": APP_VERSION,
             "lang": lang,
             "generated_at": datetime.now(UTC).isoformat(),
-            "generated_by": generated_by.name or generated_by.email,
+            "generated_by": firm.display_name(generated_by),
         },
         "project": {
             "id": str(project.id),

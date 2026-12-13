@@ -22,6 +22,28 @@ const entry = (over: Partial<NamedAuditEntry>): NamedAuditEntry => ({
 });
 
 describe("auditSentence", () => {
+  it("describes the manual round decision without quoting evidence", () => {
+    const describeRound = (outcome: string) =>
+      sentenceText(auditSentence(entry({
+        action: "pentest.round_review", entity_type: "pentest",
+        details: { round: 2, outcome, note: "private reference" },
+      })));
+    expect(describeRound("reviewed")).toBe("Maya Okafor reviewed round 2 on Patient portal");
+    expect(describeRound("follow_up")).toBe("Maya Okafor marked round 2 for follow-up on Patient portal");
+    expect(describeRound("inconclusive")).toBe("Maya Okafor marked round 2 as inconclusive on Patient portal");
+  });
+
+  it("describes an independent decision without quoting either note", () => {
+    const describeCheck = (decision: string) =>
+      sentenceText(auditSentence(entry({
+        action: "pentest.review_check", entity_type: "pentest",
+        details: { round: 2, decision, note: "private reference", verification_note: "private check" },
+      })));
+    expect(describeCheck("agree")).toBe("Maya Okafor agreed with the review of round 2 on Patient portal");
+    expect(describeCheck("return")).toBe("Maya Okafor returned the review of round 2 on Patient portal for revision");
+    expect(describeCheck("other")).toBe("Maya Okafor checked the review of round 2 on Patient portal");
+  });
+
   it("names the person and links what they acted on", () => {
     const s = auditSentence(entry({ action: "scan.plan", details: { profile: "full" } }));
     expect(sentenceText(s)).toBe("Maya Okafor planned a full scan of Patient portal");

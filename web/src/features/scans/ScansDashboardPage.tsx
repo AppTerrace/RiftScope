@@ -35,6 +35,7 @@ import { usePagination, useStoredPageSize } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
+import { partialResults } from "./coverage";
 import { KillSwitch } from "./KillSwitch";
 import { runWords, useLiveScans } from "./liveScans";
 import { NewScanButton, NewScanFromAddress } from "./NewScan";
@@ -65,13 +66,14 @@ const SCAN_FILTER_LABEL: Record<ScanFilter, string> = {
 };
 
 // Pentests: each by its open round, or else by how its rounds came out.
-const PENTEST_FILTERS = ["all", "active", "awaiting_approval", "completed", "unfinished"] as const;
+const PENTEST_FILTERS = ["all", "active", "awaiting_approval", "completed", "partial", "unfinished"] as const;
 type PentestFilter = (typeof PENTEST_FILTERS)[number];
 const PENTEST_FILTER_LABEL: Record<PentestFilter, string> = {
   all: "All",
   active: "In progress",
   awaiting_approval: "Needs approval",
   completed: "Completed",
+  partial: "Partial",
   unfinished: "Didn't finish",
 };
 
@@ -79,17 +81,15 @@ const PENTEST_FILTER_LABEL: Record<PentestFilter, string> = {
 const PAGE_SIZES = [10, 25, 50] as const;
 
 /** A run that ran to its end. */
-const completed = (s: ScanRow) => s.status === "completed" && !s.partial_reason;
+const completed = (s: ScanRow) => s.status === "completed" && !partialResults(s);
 /** A run that did not finish: it failed, the kill switch halted it, or the gate refused it. */
 const failed = (s: ScanRow) => ["failed", "killed", "blocked"].includes(s.status);
-/** A run that ended with part of its plan undone (a budget, a time limit). */
-const partial = (s: ScanRow) => s.status === "completed" && !!s.partial_reason;
 
 const SCAN_SHOWN: Record<ScanFilter, (s: ScanRow) => boolean> = {
   all: () => true,
   awaiting_approval: (s) => s.status === "awaiting_approval",
   completed,
-  partial,
+  partial: partialResults,
   failed,
   cancelled: (s) => s.status === "cancelled",
 };
@@ -98,7 +98,8 @@ const PENTEST_SHOWN: Record<PentestFilter, (p: PentestSummary) => boolean> = {
   all: () => true,
   active: (p) => !!p.open && IN_FLIGHT.has(p.open.status),
   awaiting_approval: (p) => p.open?.status === "awaiting_approval",
-  completed: (p) => !p.open && p.shown.status === "completed",
+  completed: (p) => !p.open && p.shown.status === "completed" && !p.partial,
+  partial: (p) => p.partial,
   unfinished: (p) => !p.open && p.shown.status !== "completed",
 };
 
@@ -369,7 +370,7 @@ function ScansList({
   const sortBy: Record<ScanSortKey, (s: ScanRow) => string | number | null> = {
     target: (s) => targetOf(s).name.toLowerCase(),
     scan: (s) => `${SCAN_PROFILE[s.profile].label} ${SCAN_INTENSITY[s.intensity].label}`,
-    status: (s) => SCAN_STATUS[s.status].label,
+    status: (s) => partialResults(s) ? "Partial" : SCAN_STATUS[s.status].label,
     findings: (s) => (s.status === "completed" ? s.findings_total : null),
     asked: (s) => s.requested_by_name?.toLowerCase() ?? "",
     when: (s) => Date.parse(s.started_at ?? s.created_at),
@@ -506,7 +507,7 @@ function PentestsList({
   const sortBy: Record<PentestSortKey, (p: PentestLine) => string | number | null> = {
     target: (p) => targetOf(p.rounds[0]!).name.toLowerCase(),
     rounds: (p) => p.rounds.length,
-    status: (p) => SCAN_STATUS[p.summary.shown.status].label,
+    status: (p) => p.summary.partial ? "Partial" : SCAN_STATUS[p.summary.shown.status].label,
     findings: (p) => p.summary.findings,
     asked: (p) => p.rounds[0]!.requested_by_name?.toLowerCase() ?? "",
     when: (p) => Date.parse(p.summary.at),
@@ -639,10 +640,9 @@ function TargetCell({ target, to, label }: { target: RunTarget; to?: string; lab
   );
 }
 
-/** A scan's status as its line shows it: a chip, and "partial" beside one
- *  that completed without finishing its plan. */
+/** Use the same evidence for the row label and the list filters. */
 function ScanStatus({ scan: s }: { scan: ScanRow }) {
-  return <RunStatusChip status={s.status} label={runWords(s)} partial={s.status === "completed" && !!s.partial_reason} />;
+  return <RunStatusChip status={s.status} label={runWords(s)} partial={partialResults(s)} />;
 }
 
 /** One scan's line: the target and its project, the scan, how it stands,
@@ -664,7 +664,7 @@ function ScanLine({
   const navigate = useNavigate();
   const pending = IN_FLIGHT.has(s.status) || s.status === "awaiting_approval";
   const kind = `${SCAN_PROFILE[s.profile].label} · ${SCAN_INTENSITY[s.intensity].label}`;
-  const label = `Open the scan: ${round ? `round ${s.round}, ` : ""}${target.name}, ${SCAN_PROFILE[s.profile].label}, ${scanStatusLabel(s)}`;
+  const label = `Open the scan: ${round ? `round ${s.round}, ` : ""}${target.name}, ${SCAN_PROFILE[s.profile].label}, ${partialResults(s) ? "Partial" : scanStatusLabel(s)}`;
   return (
     <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={rowClick(() => navigate(scanPath(s.id)))}>
       <Td className="max-w-[18rem]">
@@ -737,7 +737,7 @@ function RoundSquares({ rounds }: { rounds: readonly ScanRow[] }) {
         {rounds.map((r) => (
           <span
             key={r.id}
-            title={`Round ${r.round}: ${SCAN_STATUS[r.status].label}`}
+            title={`Round ${r.round}: ${partialResults(r) ? "Partial" : SCAN_STATUS[r.status].label}`}
             className={cn("size-2.5 shrink-0 rounded-[2px]", ROUND_SQUARE[r.status] ?? "bg-surface-active")}
           />
         ))}
@@ -776,7 +776,7 @@ function PentestLines({
 }) {
   const p = pentestSummary(rounds);
   const words = pentestWords(p, rounds.length);
-  const status = <RunStatusChip status={p.open?.status ?? p.shown.status} label={words} />;
+  const status = <RunStatusChip status={p.open?.status ?? p.shown.status} label={words} partial={p.partial} />;
   const count = roundCount(rounds.length);
   return (
     <>

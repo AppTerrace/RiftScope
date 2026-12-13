@@ -263,3 +263,38 @@ def test_a_report_is_up_to_date_until_what_it_lists_changes(
     # Generated again, it is up to date.
     again = _gen(client, pid, "technical", "json").json()
     assert again["up_to_date"] is True and fresh()[again["id"]] is True
+
+
+def test_saved_edits_and_new_signatures_age_only_reports_in_scope(
+    client, make_user, login, make_target, db
+):
+    from datetime import timedelta
+
+    login(make_user(Role.LEAD))
+    api, shop, on_api, _ = _two_targets(db, make_target)
+    pid = api.project_id
+    other = _gen(client, pid, "tracker", "csv", targets=[shop]).json()["id"]
+    first = _gen(client, pid, "technical", "json").json()["id"]
+    assert client.post(f"/api/reports/{first}/release").status_code == 200
+    original = _download(client, first)
+    assert b"revision_v1" not in original and b"wording_refusal" not in original
+
+    def fresh():
+        return {r["id"]: r["up_to_date"] for r in client.get(f"/api/projects/{pid}/reports").json()}
+
+    assert fresh() == {first: True, other: True}
+    edited = client.patch(
+        f"/api/findings/{on_api[0].id}/text", json={"impact": "Payment details unavailable."}
+    )
+    assert edited.status_code == 200, edited.text
+    assert fresh() == {first: False, other: True}
+    assert client.get(f"/api/reports/{first}").json()["up_to_date"] is False
+    second = _gen(client, pid, "technical", "json").json()["id"]
+    assert fresh()[second] is True
+
+    # Both versions have a signature and the same evidence state.
+    db.expire_all()
+    on_api[1].signed_off_at += timedelta(seconds=1)
+    db.commit()
+    assert fresh() == {first: False, second: False, other: True}
+    assert _download(client, first) == original

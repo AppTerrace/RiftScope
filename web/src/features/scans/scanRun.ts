@@ -29,7 +29,7 @@ export const isLive = (scan: Pick<Scan, "status"> | null | undefined) =>
 /** A run that was halted, stopped or interrupted keeps what it found before that. */
 export const hasRun = (scan: Pick<Scan, "status" | "engines">) =>
   scan.status === "completed" ||
-  (["killed", "cancelled", "failed"].includes(scan.status) && Object.keys(scan.engines).length > 0);
+  (["killed", "cancelled", "failed"].includes(scan.status) && Object.keys(scan.engines ?? {}).length > 0);
 
 /** Ended before its plan did: failed, halted by the kill switch, or stopped. */
 export const endedEarly = (scan: Pick<Scan, "status">) => ["failed", "killed", "cancelled"].includes(scan.status);

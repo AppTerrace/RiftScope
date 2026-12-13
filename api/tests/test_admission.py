@@ -107,13 +107,14 @@ def test_a_full_queue_refuses_at_once() -> None:
     asyncio.run(run())
 
 
-def test_the_health_check_does_not_wait() -> None:
+@pytest.mark.parametrize("path", ["/api/health", "/api/live", "/api/ready"])
+def test_the_health_check_does_not_wait(path: str) -> None:
     async def run() -> None:
         app = _App()
         gate = AdmissionMiddleware(app, limit=1, queue_seconds=30)
         busy = asyncio.create_task(_request(gate))
         await _settle()
-        health = asyncio.create_task(_request(gate, "/api/health"))
+        health = asyncio.create_task(_request(gate, path))
         await _settle()
         assert app.inside == 2  # let through beside the request that holds the only slot
         app.release.set()

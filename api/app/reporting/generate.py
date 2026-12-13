@@ -15,7 +15,7 @@ from app.enums import REPORT_FORMATS, ReportFormat, ReportKind, ReportLang
 from app.models import Finding, Project, Report, Target, User
 from app.reporting import dataset as ds
 from app.reporting import delta as delta_mod
-from app.reporting import docx_report, firm_text, machine, sysreptor, tracker
+from app.reporting import docx_report, firm_text, machine, sysreptor, tracker, wording
 from app.reporting import html as html_r
 from app.reporting.i18n import t
 from app.reporting.pdf import html_to_pdf
@@ -192,6 +192,7 @@ def generate(
     # Scrubbed once, here, so no renderer meets a character it cannot write and
     # every format still describes exactly the same findings.
     target_ids = None if targets is None else [t.id for t in targets]
+    revisions: dict[str, str] = {}
     data = scrub(
         ds.build_dataset(
             db,
@@ -201,8 +202,13 @@ def generate(
             target_ids,
             # What showed each finding goes into the report a tester works from.
             with_proof=kind == ReportKind.TECHNICAL,
+            revisions=revisions,
         )
     )
+    snapshot = delta_mod.build_snapshot(data)
+    for fid, revision in revisions.items():
+        snapshot[fid]["revision_v1"] = revision
+    snapshot[delta_mod.GATE]["wording_refusal"] = wording.for_dataset(data)
     data["meta"]["report_version"] = version
     data["meta"]["replaces"] = (
         {
@@ -283,7 +289,7 @@ def generate(
         filename=filename,
         content_type=_CONTENT_TYPE[fmt],
         body=body,
-        snapshot=delta_mod.build_snapshot(data),
+        snapshot=snapshot,
         title=firm_text.title_for(lang.value, kind.value, data["stats"]),
         finding_count=data["stats"]["total"],
         draft_body=draft_body,

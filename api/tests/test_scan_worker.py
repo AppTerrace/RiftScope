@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import AuditLog, Scan, SystemState
 from app.rbac import Role
 from app.scanning import checks, dispatch, killswitch, runner
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_scan_queue import approve, plan, wait_for
 from tests.test_scans import _ready_scannable_target
 
@@ -136,7 +137,7 @@ def test_the_worker_observes_a_stop_request_from_the_database(
     assert sid in runner._STOP_REQUESTED
     release.set()
     final = wait_for(client, scan["id"])
-    assert final["status"] == "cancelled" and "Stopped" in final["error"]
+    assert final["status"] == "cancelled" and "Stopped" in stored_diagnostics(db, final).error
     assert not killswitch.is_halted()
 
 

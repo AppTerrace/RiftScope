@@ -13,6 +13,7 @@ This product includes software and data written by others. This file lists what 
 | anyio | 4.15.1 | MIT |
 | argon2-cffi | 25.1.0 | MIT |
 | argon2-cffi-bindings | 26.1.0 | MIT |
+| attrs | 26.1.0 | MIT |
 | authlib | 1.9.1 | BSD License |
 | certifi | 2026.10.23 | Mozilla Public License 2.0 (MPL 2.0) |
 | cffi | 2.1.1 | MIT-0 |
@@ -34,9 +35,13 @@ This product includes software and data written by others. This file lists what 
 | itsdangerous | 2.2.0 | BSD License |
 | jiter | 0.19.0 | MIT |
 | joserfc | 1.7.7 | BSD License |
+| jsonschema | 4.26.0 | MIT |
+| jsonschema-specifications | 2025.9.1 | MIT |
 | lxml | 6.1.3 | BSD-3-Clause |
 | mako | 1.4.3 | MIT |
 | markupsafe | 3.0.4 | BSD-3-Clause |
+| mcp | 2.3.0 | MIT License |
+| mcp-types | 2.3.0 | MIT License |
 | openpyxl | 3.1.5 | MIT License |
 | opentelemetry-api | 1.45.2 | Apache-2.0 |
 | psycopg | 3.3.6 | LGPL-3.0-only |
@@ -50,10 +55,14 @@ This product includes software and data written by others. This file lists what 
 | python-docx | 1.2.0 | MIT License |
 | python-dotenv | 1.2.4 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
+| pywin32 | ? | not installed here |
 | pyyaml | 6.0.3 | MIT License |
+| referencing | 0.37.0 | MIT |
+| rpds-py | 2026.9.1 | MIT |
 | signxml | 5.3.1 | Apache Software License |
 | sniffio | 1.3.1 | MIT License; Apache Software License |
 | sqlalchemy | 2.1.6 | MIT |
+| sse-starlette | 3.7.1 | BSD-3-Clause |
 | starlette | 1.10.0 | BSD-3-Clause |
 | truststore | 0.10.5 | MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
@@ -129,8 +138,8 @@ This product includes software and data written by others. This file lists what 
 | react-dom | 19.3.1 | MIT |
 | react-remove-scroll | 2.7.2 | MIT |
 | react-remove-scroll-bar | 2.3.8 | MIT |
-| react-router | 7.18.4 | MIT |
-| react-router-dom | 7.18.4 | MIT |
+| react-router | 7.18.7 | MIT |
+| react-router-dom | 7.18.7 | MIT |
 | react-style-singleton | 2.2.3 | MIT |
 | scheduler | 0.28.0 | MIT |
 | set-cookie-parser | 2.7.3 | MIT |

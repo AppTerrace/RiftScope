@@ -30,6 +30,7 @@ from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.stages import RunStages
 from app.scanning.transport import ScanHalted, ScopedHttpClient
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_scan_engine import _approved_scan
 from tests.test_scan_queue import approve, plan, wait_for
 from tests.test_scans import _ready_scannable_target
@@ -139,7 +140,11 @@ def test_a_finished_scan_says_what_it_went_through(
     assert all(s["started_at"] and s["seconds"] is not None for s in timeline)
     # The stages account for every request the run sent.
     assert sum(s["requests"] for s in timeline) == done["requests_made"] > 0
-    assert timeline[-1]["detail"].startswith(f"{done['findings_total']} finding(s) stored")
+    assert (
+        stored_diagnostics(db, done)
+        .timeline[-1]["detail"]
+        .startswith(f"{done['findings_total']} finding(s) stored")
+    )
     assert done["claimed_by"] == "api"
     # A list of scans does not carry every run's stages; the detail does.
     [row] = client.get("/api/scans").json()
@@ -434,7 +439,10 @@ def test_stop_closes_a_scan_whose_executor_is_gone(
     r = client.post(f"/api/scans/{scan.id}/stop")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "cancelled"
-    assert r.json()["error"] == "Stopped; the executor that was running it is no longer there"
+    assert (
+        stored_diagnostics(db, r.json()).error
+        == "Stopped; the executor that was running it is no longer there"
+    )
 
 
 def test_a_run_that_could_not_record_its_end_is_closed_out(db, make_project, vuln_server) -> None:
@@ -478,11 +486,12 @@ def test_a_scan_nobody_can_stop_any_more_stops_itself(
     runner.disarm_signal_watch()
 
     assert done["status"] == "failed"
-    assert done["error"].startswith(
+    stored = stored_diagnostics(db, done)
+    assert stored.error.startswith(
         "Interrupted: the executor could not read the kill switch or stop requests for"
     )
-    assert "what it had found is kept" in done["error"]
-    assert done["partial_reason"] == done["error"][len("Interrupted: ") :].split(";")[0]
+    assert "what it had found is kept" in stored.error
+    assert stored.partial_reason == stored.error[len("Interrupted: ") :].split(";")[0]
     states = {s["key"]: s["state"] for s in done["timeline"]}
     assert states["security_headers"] == "stopped" and states["store"] == "done"
     assert "skipped" in states.values()
@@ -546,11 +555,12 @@ def test_a_shutdown_drains_instead_of_dropping(
 
     done = client.get(f"/api/scans/{first['id']}").json()
     assert done["status"] == "failed"
-    assert done["error"] == (
+    stored = stored_diagnostics(db, done)
+    assert stored.error == (
         "Interrupted: the scan executor was shut down; what it had found is kept. "
         "Plan the scan again."
     )
-    assert done["partial_reason"] == "the scan executor was shut down"
+    assert stored.partial_reason == "the scan executor was shut down"
     assert done["timeline"][-1]["key"] == "store" and done["timeline"][-1]["state"] == "done"
     # Nothing new starts in a process that is leaving: the queue is the next one's.
     assert client.get(f"/api/scans/{second['id']}").json()["status"] == "queued"

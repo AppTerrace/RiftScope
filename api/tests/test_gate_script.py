@@ -3,7 +3,8 @@
 `tools/gate.sh` exists so that the checks of `.github/workflows/ci.yml` can be
 run where the CI service cannot. That is only worth something while the two run
 the same commands, and while a release cannot be published past them. These
-tests read the files; they start nothing.
+tests read the workflows and exercise the gate against an isolated Git fixture
+with a stubbed uv command.
 """
 
 from __future__ import annotations
@@ -122,3 +123,83 @@ def test_the_short_benchmark_names_targets_that_exist() -> None:
     if not targets:
         pytest.skip("the benchmark keeps its targets elsewhere")
     assert {"standin", "standin-hardened"} <= targets
+
+
+def test_weekly_reviews_run_independently_after_a_failure() -> None:
+    job = _workflow("maintenance.yml")["jobs"]["deadlines"]
+    checks = [s for s in job["steps"] if "run" in s]
+    assert checks[0]["run"] == "uv lock --check"
+    assert {s["run"] for s in checks[1:]} >= {
+        "uv run --frozen python ../tools/support_calendar.py",
+        "uv run --frozen python ../tools/standards_watch.py --alignment",
+        "uv run --frozen python ../tools/review_accuracy.py --self-check",
+        "uv run --frozen python ../tools/standards_watch.py",
+    }
+    for step in checks[1:]:
+        assert step.get("if") == "${{ !cancelled() }}"
+        assert not step.get("continue-on-error")
+
+
+def test_ci_checks_the_lock_before_using_it() -> None:
+    jobs = _workflow("ci.yml")["jobs"]
+    api = [step["run"] for step in jobs["api"]["steps"] if "run" in step]
+    assert api[:2] == ["uv lock --check", "uv sync --frozen"]
+    for line in _commands(jobs["api"]):
+        if line.startswith("uv run "):
+            assert line.startswith("uv run --frozen ")
+    for source in (GATE.read_text(), "\n".join(_commands(jobs["audit"]))):
+        assert "uv export --no-dev --no-hashes --no-emit-project --locked" in source
+
+
+@pytest.mark.parametrize("state", ["clean", "staged", "untracked", "stale-lock"])
+def test_quick_gate_records_input_state_and_accepts_long_selections(
+    tmp_path: Path, state: str
+) -> None:
+    git = shutil.which("git")
+    assert git
+    tree = tmp_path / "checkout"
+    (tree / "tools").mkdir(parents=True)
+    (tree / "api").mkdir()
+    gate = tree / "tools/gate.sh"
+    shutil.copy2(GATE, gate)
+    # Run only this fixture's stub. Do not inherit an alternate index or Git directory.
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$HOME/calls"\n'
+        'if [ "$*" = "lock --check" ]; then exit "$LOCK_EXIT"; fi\n'
+        'if [ "$3" = "pytest" ]; then echo "9 passed"; fi\n'
+    )
+    uv.chmod(0o700)
+    env = {
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "LOCK_EXIT": "1" if state == "stale-lock" else "0",
+        "GATE_OUT": str(tree / "gate-output"),
+    }
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed Git commands and a local fixture
+            args, cwd=tree, env=env, capture_output=True, text=True, timeout=15
+        )
+
+    assert run(git, "init", "--quiet").returncode == 0
+    assert run(git, "add", "tools/gate.sh").returncode == 0
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.test"]
+    assert run(git, *identity, "commit", "-qm", "fixture").returncode == 0
+    if state in {"staged", "untracked"}:
+        (tree / "api/extra.py").touch()
+        if state == "staged":
+            assert run(git, "add", "api/extra.py").returncode == 0
+
+    selection = [f"tests/test_example_with_long_name_{i}.py" for i in range(9)]
+    result = run(str(gate), "quick", *selection)
+    assert result.returncode == (1 if state == "stale-lock" else 0), result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[0] == "lock --check"
+    assert calls[-1] == "run --frozen pytest -q " + " ".join(selection)
+    summary = (tree / "gate-output/summary.txt").read_text()
+    assert ("with uncommitted changes" in summary) == (state in {"staged", "untracked"})
+    assert ("FAIL  api: lockfile" in summary) == (state == "stale-lock")
+    assert " ".join(selection) in summary and "9 passed" in summary

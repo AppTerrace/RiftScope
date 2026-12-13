@@ -281,8 +281,65 @@ A scan's page shows what it found and what it tested.
   earlier scan looked for says *not compared*. A target's first scan and a
   retest say nothing here.
 
-A result that says **Partial results** means some checks did not finish; ask
-an administrator, who can see why, and plan the scan again.
+**Partial results** means at least one check did not finish, the record
+includes a limitation, or there is too little evidence to confirm completion.
+An administrator can review the saved diagnostics. A missing or reversed
+time interval has no usable duration. Equal start and finish times count as zero.
+
+### Reviewing pentest rounds
+
+Open the target's **Runs** tab. In **Pentest**, choose **Round reviews →
+Needs review**. This shows finished rounds without a decision, changed
+results and decisions a second reviewer returned for changes. The **Unfinished**
+filter lists rounds that cannot be reviewed yet.
+
+1. Choose **View record** to compare the saved findings and coverage with
+   the authorized scope. The record opens in another tab.
+2. Choose **Review round**. A signed-in Tester, Lead or Admin can record a
+   decision while the project and pentest are open. An API token cannot.
+3. Select **Reviewed** when you have examined the record, **Follow-up** for
+   outstanding work, or **Inconclusive** when the evidence is insufficient.
+   Add a short explanation and a reference to the retained evidence. For a
+   follow-up, include the owner and due date. Keep credentials, personal
+   data and raw evidence out of notes. Other staff with access to the
+   target can see them.
+4. Choose **Save review**. When the result or another person's review has
+   changed, compare the latest record with your draft. **Use latest
+   version** keeps your draft for editing. Save again to confirm the
+   reconciled decision. If the project or pentest closes during editing,
+   the dialog keeps your draft read-only. Copy it before closing the dialog.
+   A draft is held in the open dialog only.
+
+**Reviewed** means someone read the result. It cannot establish complete
+coverage, close a finding, sign off a report or approve another round.
+A failed or partial result keeps its original status. Changes to an
+individual finding are tracked separately from the saved round.
+
+Open **Quality summary** for the number of finished, partial, failed and
+stopped rounds, individual check outcomes, durations and independent decisions.
+A missing result for a planned check is listed under **Not run**. **Unknown**
+means the stored record cannot establish how the check ended. A completed
+round with no usable completion evidence appears as **Partial**.
+
+For an optional independent review, a different signed-in Tester, Lead or
+Admin opens **Awaiting check** and selects **Check review for round**.
+Compare the evidence and decision. Choose **Agree** or **Return for changes**,
+add a short reason and select **Save check**. A returned decision keeps its
+original outcome and reappears in **Needs review**. Editing the assessment
+clears its independent check. A changed record needs a fresh assessment.
+If the reviewed version changes while you write, copy the note and reopen
+the record before deciding again.
+
+Before **Close the pentest**, record outstanding limitations and transfer
+follow-up work to its owner. An unfinished round blocks closure. Pending,
+returned or inconclusive decisions remain visible and cannot be edited after
+closure. Independent checks are optional.
+Closing cancels every current engagement for this pentest. If another
+reviewer changed a decision or a saved result changed while the dialog was
+open, compare the updated record even if the counts look the same. Open
+**Earlier pentests → Round reviews** for the read-only history. The list
+includes the latest 20 pentests, counting any open one. A missing review on
+an older pentest means no decision was recorded in this feature.
 
 ## 6. Work the findings
 
@@ -392,6 +449,35 @@ The round shows each finding as *Waiting*, *Running*, *Fixed*, *Still there*,
 and when. A round the kill switch or a restart stopped is resumed with **Take
 up again**. A report's JSON export carries the project's rounds
 (`retest_rounds`), each as the round's page shows it.
+
+### Reviewing manual evidence
+
+In **Test coverage**, choose **Review notes**. The number counts records
+with one or more documentation issues. Expand a group to see each reason.
+
+- Supply the missing explanation, including the date and a reference to
+  the approved evidence where relevant. Keep secrets out of free text.
+- If a case marked *Not applicable* has a related finding, check both
+  records. Saving a mark as *Not applicable* unlinks a directly linked
+  finding and preserves it in the findings register. An independently
+  associated finding can keep the warning visible.
+- When newer evidence exists, compare it with the saved decision. Saving
+  again confirms your review and records your identity and the time.
+
+These prompts never change the recorded outcome, approve a finding or
+start a test. A zero count says only that these checks found no issues in
+the existing notes. It says nothing about unrecorded work.
+
+If someone saves first, the editor shows the current record beside your
+draft. **Keep my draft** lets you reconcile the differences before another
+save. **Use latest record** replaces your draft. Unsaved text stays in
+memory and can be lost if the tab closes.
+
+For API integrations, read the mark's `revision` and submit it as the
+`if_revision` query parameter on PUT or DELETE. For the first PUT, use
+`if_revision=absent`. On HTTP 409, reload the record and compare before
+retrying. Old clients that omit this parameter retain unconditional writes.
+The ordinary permission and closed-project checks still apply.
 
 ### Writing on a finding
 
@@ -574,6 +660,17 @@ a held draft links to **Findings** narrowed to *Holding a report back only*:
 every finding past a lead that nobody signed off or that has nothing on
 record behind it, in any project you can see
 (`/findings?status=unsigned`).
+
+**Wording and older drafts.** RiftScope checks the wording when it generates
+the report. If a claim blocks release, edit the source text and generate a
+new version. The original draft still contains the claim. After upgrading,
+regenerate any draft that lacks a saved wording check before releasing it.
+Reports already released stay available with their original files.
+
+For new reports, editing the text of a finding in the report body or
+replacing its sign-off also marks the report out of date. Reports scoped
+to other targets stay current. Older reports can only show changes to
+fields they recorded.
 
 **The file's digest.** Each stored report has the SHA-256 digest of its
 file, taken when it was generated; the ⓘ beside a report's status shows it,

@@ -16,6 +16,7 @@ import pytest
 
 from app.rbac import Role
 from tests.attack_target import serving as serving_a_shop
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_graphql_check import GRAPHIQL_PAGE, _field, _ref
 from tests.test_pentest_rounds import _family, _finished, _first_round, _open, _target
 
@@ -160,7 +161,10 @@ def test_a_round_asks_a_graphql_api_as_its_pages_do(
         assert {method for method, _p, _b in api.requests} == {"GET"}
         seen = recon["engines"]["graphql"]
         assert (seen["endpoint"], seen["asked_by"]) == ("/graphql", "GET")
-        assert seen["complete"] is False and "were not tested" in seen["detail"]
+        assert (
+            seen["complete"] is False
+            and "were not tested" in stored_diagnostics(db, recon).engines["graphql"]["detail"]
+        )
         found = _findings(c, target)
         assert found["graphql-console"]["title"] == (
             "GraphQL console is served to anyone: /graphiql (GraphiQL)"

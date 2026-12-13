@@ -36,12 +36,13 @@ import type { ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
+import { partialResults } from "./coverage";
 import { IN_FLIGHT, scanStatusLabel } from "./queue";
 import { RowActions } from "./RowActions";
 import { rowClick } from "./scanRun";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 import { fullDate } from "./scanWords";
-import { COMPARABLE, entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
+import { COMPARABLE, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
 import { RoundsWhen, ScanWhen } from "./ScanWhen";
 
 const PAGE_SIZE = 25;
@@ -52,8 +53,10 @@ const ENTRY_SORT: Record<SortKey, (e: ScanEntry) => string | number | null> = {
   scan: (e) =>
     e.kind === "pentest" ? "Pentest" : `${SCAN_PROFILE[e.scan.profile].label} ${SCAN_INTENSITY[e.scan.intensity].label}`,
   status: (e) => {
-    const s = entryScan(e);
-    return `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`;
+    const { shown: s, partial } = e.kind === "pentest"
+      ? pentestSummary(e.rounds)
+      : { shown: e.scan, partial: partialResults(e.scan) };
+    return `${partial ? "Partial" : SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`;
   },
   findings: (e) =>
     e.kind === "pentest"
@@ -285,7 +288,9 @@ function ScanLine({
   round?: boolean;
 }) {
   const navigate = useNavigate();
-  const st = SCAN_STATUS[s.status];
+  const partial = partialResults(s);
+  const label = partial ? "Partial" : scanStatusLabel(s);
+  const tone = partial ? "neutral" : SCAN_STATUS[s.status].tone;
   const name = round ? `Round ${s.round}` : SCAN_PROFILE[s.profile].label;
   return (
     <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={rowClick(() => navigate(scanPath(s.id)))}>
@@ -310,7 +315,7 @@ function ScanLine({
             <Link
               to={scanPath(s.id)}
               className="block text-left text-sm text-fg hover:underline"
-              aria-label={`Open the scan: ${round ? `round ${s.round}, ` : ""}${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${fullDate(s.created_at)}`}
+              aria-label={`Open the scan: ${round ? `round ${s.round}, ` : ""}${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${label}, ${fullDate(s.created_at)}`}
               onClick={(e) => e.stopPropagation()}
             >
               {name}
@@ -323,13 +328,13 @@ function ScanLine({
             </div>
             {/* The Status column folds in here when the table is narrow. */}
             <div className="mt-1 @sm:hidden">
-              <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
+              <StatusDot tone={tone} label={label} pulse={s.status === "running"} />
             </div>
           </div>
         </div>
       </Td>
       <Td>
-        <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
+        <StatusDot tone={tone} label={label} pulse={s.status === "running"} />
       </Td>
       <Td className="font-mono text-xs tabular-nums text-fg">
         {s.status === "completed" ? s.findings_total.toLocaleString() : "—"}
@@ -377,8 +382,8 @@ function PentestLines({
   operator: boolean;
 }) {
   const p = pentestSummary(rounds);
-  const st = SCAN_STATUS[p.shown.status];
-  const label = scanStatusLabel(p.shown);
+  const tone = p.partial ? "neutral" : SCAN_STATUS[p.shown.status].tone;
+  const label = p.partial ? "Partial" : scanStatusLabel(p.shown);
   const count = roundCount(rounds.length);
   const status = p.open && rounds.length > 1 ? `Round ${p.open.round}: ${label}` : label;
   return (
@@ -402,13 +407,13 @@ function PentestLines({
               <div className="text-sm text-fg">Pentest</div>
               <div className="text-xs text-fg-subtle">{count}</div>
               <div className="mt-1 @sm:hidden">
-                <StatusDot tone={st.tone} label={status} pulse={p.shown.status === "running"} />
+                <StatusDot tone={tone} label={status} pulse={p.shown.status === "running"} />
               </div>
             </div>
           </div>
         </Td>
         <Td>
-          <StatusDot tone={st.tone} label={status} pulse={p.shown.status === "running"} />
+          <StatusDot tone={tone} label={status} pulse={p.shown.status === "running"} />
         </Td>
         <Td
           className="font-mono text-xs tabular-nums text-fg"

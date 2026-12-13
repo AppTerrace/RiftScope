@@ -15,6 +15,7 @@ from app.scanning import api_attacks, api_properties, attacks
 from app.scanning.api_attacks import functions_of
 from app.scanning.transport import NonDestructiveViolation
 from tests.objects_api import Api, scoped, serving
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_api_objects import RANK, _run
 
 ACCESS = DestructiveClass.API_ACCESS_CONTROL
@@ -412,4 +413,5 @@ def test_one_scan_notes_and_a_later_plan_lists_what_it_sends(
             for number, was in before[kind].items():
                 now = after[kind][number]
                 assert {**now, "revision": 0} == {**was, "revision": 0}, (kind, number)
-        assert done["engines"]["api_access_control"]["said"].count("holds it again") == 3
+        saved = stored_diagnostics(db, done)
+        assert saved.engines["api_access_control"]["said"].count("holds it again") == 3

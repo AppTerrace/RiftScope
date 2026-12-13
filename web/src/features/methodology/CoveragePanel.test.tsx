@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MethodologyItem, MethodologyMatrix, TargetRow } from "@/lib/types_ext";
-import { renderApp, stubApi } from "@/test/harness";
+import { apiError, renderApp, stubApi } from "@/test/harness";
 import { CoveragePanel } from "./CoveragePanel";
 
 const TARGET = { id: "t1", project_id: "p1", project_status: "active", type: "web_app" } as unknown as TargetRow;
@@ -122,14 +122,14 @@ describe("CoveragePanel", () => {
         ? {
             ...i,
             status: "by_hand" as const,
-            mark: { status: "tested" as const, note: "Ends at logout.", finding_id: null, marked_by: "u1", marked_by_name: "Sari", marked_at: "2026-11-21T08:00:00Z" },
+            mark: { revision: "r1", status: "tested" as const, note: "Ends at logout.", finding_id: null, marked_by: "u1", marked_by_name: "Sari", marked_at: "2026-11-21T08:00:00Z" },
           }
         : i,
     );
     let current = ITEMS;
     const bodies: unknown[] = [];
     const calls = stubApi((method, path, body) => {
-      if (path !== "/targets/t1/methodology" && path !== "/targets/t1/methodology/WSTG-SESS-06") return undefined;
+      if (path !== "/targets/t1/methodology" && !path.startsWith("/targets/t1/methodology/WSTG-SESS-06?if_revision=")) return undefined;
       if (method === "PUT") {
         bodies.push(body);
         current = marked;
@@ -145,6 +145,7 @@ describe("CoveragePanel", () => {
     expect(within(dialog).getByText("For a person: Whether a session still works after logging out.")).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText("Note"), "Ends at logout.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(calls).toContain("PUT /targets/t1/methodology/WSTG-SESS-06?if_revision=absent");
     expect(bodies).toEqual([{ status: "tested", note: "Ends at logout.", finding_id: null }]);
 
     // Done by hand: it left "To do" for "Done", with who recorded it.
@@ -154,8 +155,59 @@ describe("CoveragePanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Mark WSTG-SESS-06" }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove mark" }));
-    expect(calls).toContain("DELETE /targets/t1/methodology/WSTG-SESS-06");
+    expect(calls).toContain("DELETE /targets/t1/methodology/WSTG-SESS-06?if_revision=r1");
     expect(await screen.findByRole("radio", { name: /To do/ })).toHaveTextContent("2");
+  });
+
+  it("automatically groups incomplete records without changing the recorded outcome", async () => {
+    const saved = item({
+      status: "not_applicable",
+      mark: {
+        revision: "r1", status: "not_applicable", note: "", finding_id: "f1",
+        marked_by: "u1", marked_by_name: "Sari", marked_at: "2026-11-21T08:00:00Z",
+        review_reasons: ["missing_note", "finding_conflict", "newer_record"],
+      },
+    });
+    const calls = stubApi(() => matrix([saved, ...ITEMS.slice(1, 2)]));
+    renderApp(<CoveragePanel target={TARGET} />, { permissions: ["targets:read"] });
+    await userEvent.click(await screen.findByRole("radio", { name: "Review notes 1" }));
+    await userEvent.click(screen.getByRole("button", { name: /Information gathering/ }));
+    expect(screen.getByText(/reviewer left no explanation/)).toBeInTheDocument();
+    expect(screen.getByText(/finding is associated/)).toBeInTheDocument();
+    expect(screen.getByText(/newer record is available/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark WSTG/ })).not.toBeInTheDocument();
+    expect(calls).toEqual(["GET /targets/t1/methodology"]);
+  });
+
+  it("keeps the draft and asks the reviewer to reconcile a competing save", async () => {
+    const changed = item({
+      ...ITEMS[3],
+      status: "by_hand",
+      mark: {
+        revision: "r2", status: "tested", note: "Other review", finding_id: null,
+        marked_by: "u2", marked_by_name: "Maya", marked_at: "2026-11-21T09:00:00Z",
+      },
+    });
+    let current = ITEMS;
+    const calls = stubApi((method, path) => {
+      if (method === "PUT" && path.endsWith("if_revision=absent")) {
+        current = [changed];
+        return apiError(409, "Record changed");
+      }
+      return matrix(current);
+    });
+    renderApp(<CoveragePanel target={TARGET} />, { permissions: ["targets:read", "findings:write"] });
+    await userEvent.click(await screen.findByRole("button", { name: /Session management/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark WSTG-SESS-06" }));
+    const d = within(await screen.findByRole("dialog"));
+    await userEvent.type(d.getByLabelText("Note"), "My draft");
+    await userEvent.click(d.getByRole("button", { name: "Save" }));
+    expect(await d.findByText("Other review")).toBeInTheDocument();
+    expect(d.getByLabelText("Note")).toHaveValue("My draft");
+    expect(d.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.click(d.getByRole("button", { name: "Keep my draft" }));
+    await userEvent.click(d.getByRole("button", { name: "Save" }));
+    expect(calls).toContain("PUT /targets/t1/methodology/WSTG-SESS-06?if_revision=r2");
   });
 
   it("offers no marking on a closed project, and nothing for a target the method does not apply to", async () => {

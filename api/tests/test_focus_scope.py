@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from app.rbac import Role
+from tests.stored_diagnostics import stored_diagnostics
 from tests.test_specs import _ingest_text, _ready_scannable_target, _run_scan
 
 SPEC = """# Shop API
@@ -133,8 +134,9 @@ def test_a_function_that_is_not_there_is_asked_once_and_left_alone(
     assert _Shop.asked["/api/gone"] == 1 and _Shop.asked["/api/broken"] == 1
     assert _Shop.asked["/api/orders"] > 1
     # The result says so, and nothing is filed on an error page.
-    assert "2 scoped function(s) are not there and were not tested" in scan["partial_reason"]
-    assert "/api/gone (HTTP 404, not found)" in scan["partial_reason"]
+    stored = stored_diagnostics(db, scan)
+    assert "2 scoped function(s) are not there and were not tested" in stored.partial_reason
+    assert "/api/gone (HTTP 404, not found)" in stored.partial_reason
     endpoints = {row["endpoint"] for row in client.get(f"/api/targets/{target.id}/findings").json()}
     assert endpoints == {"/api/orders"}, endpoints
     coverage = scan["engines"]["security_headers"]

@@ -215,6 +215,67 @@ describe("a scan's page · a finished run", () => {
     expect(within(list).queryByRole("link", { name: /Admin panel/ })).not.toBeInTheDocument();
   });
 
+  it.each(["completed", "failed", "cancelled", "rejected", "blocked"] as const)(
+    "keeps planned checks visible when a %s record has no results", async (status) => {
+      const saved = { ...DONE, status, engines: {} };
+      serve(saved);
+      open(saved);
+      const tab = await screen.findByRole("tab", { name: /^Coverage.*0 of 2 checks done$/ });
+      await userEvent.click(tab);
+      expect(await screen.findByText(/^Coverage · /)).toHaveTextContent("2 checks · 0 done · 2 not run");
+    },
+  );
+
+  it("labels the summary partial when planned checks have no saved results", async () => {
+    const saved = { ...DONE, partial_reason: "", engines: {} };
+    serve(saved);
+    open(saved);
+    await screen.findByRole("tab", { name: /^Coverage.*0 of 2 checks done$/ });
+    expect(screen.getByText("Partial results")).toBeVisible();
+    expect(screen.getByText(/0 of 2 checks finished/)).toBeVisible();
+    expect(screen.queryByText(/^Finished /)).not.toBeInTheDocument();
+  });
+
+  it("treats missing flags and missing check records as limitations", async () => {
+    const saved = { ...DONE, engines: { ...DONE.engines, security_headers: { available: true, findings: 0, detail: "" } } };
+    serve(saved);
+    open(saved);
+    const tab = await screen.findByRole("tab", { name: /^Coverage.*1 of 2 checks done$/ });
+    expect(screen.getByText("Partial results")).toBeVisible();
+    await userEvent.click(tab);
+    expect(await screen.findByText(/^Coverage · /)).toHaveTextContent("1 unknown");
+  });
+
+  it("does not present an empty historical record as complete", async () => {
+    const saved = { ...DONE, test_classes: [], plan: {}, engines: {} };
+    serve(saved);
+    open(saved);
+    expect(await screen.findByText("Partial results")).toBeVisible();
+    expect(screen.getByText(/No check results were recorded/)).toBeVisible();
+  });
+
+  it("keeps the explicit failed-check notice when there is no partial reason", async () => {
+    const saved = {
+      ...DONE,
+      engines: { ...DONE.engines, security_headers: { available: true, failed: true, findings: 0, detail: "" } },
+    };
+    serve(saved);
+    open(saved);
+    expect(await screen.findByText(/1 check did not finish/)).toBeVisible();
+  });
+
+  it.each([
+    { finished_at: DONE.started_at, expected: "ran 0 s" },
+    { finished_at: "2026-11-26T04:04:00Z", expected: "duration unavailable" },
+    { finished_at: "broken", expected: "duration unavailable" },
+  ])("shows $expected for a finish time of $finished_at", async ({ finished_at, expected }) => {
+    const saved = { ...DONE, finished_at };
+    serve(saved);
+    open(saved);
+    expect(await screen.findByText(/^Finished /)).toHaveTextContent(expected);
+    expect(screen.queryByText(/NaN|Invalid Date/)).not.toBeInTheDocument();
+  });
+
   it("says how it ran and what it tested beside them", async () => {
     serve(DONE);
     open(DONE);

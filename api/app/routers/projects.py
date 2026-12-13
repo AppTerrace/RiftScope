@@ -838,7 +838,7 @@ def set_access(
     and be left unable to open it again.
 
     Granting access is a person's to do: an API token is refused."""
-    eng = get_project_or_404(db, actor, project_id)
+    eng = get_project_or_404(db, actor, project_id, lock_access=True)
     wanted = set(body.member_ids)
     people = {u.id: u for u in db.scalars(select(User).where(User.id.in_(wanted)))}
     if any(

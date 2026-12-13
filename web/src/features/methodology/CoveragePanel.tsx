@@ -23,6 +23,7 @@ import {
   Skeleton,
   inputClass,
 } from "@/components/ui";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import { useAuth } from "@/features/auth/useAuth";
 import { ManualFindingDialog } from "@/features/findings/ManualFindingDialog";
 import { api, ApiError } from "@/lib/api";
@@ -31,7 +32,9 @@ import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Finding } from "@/lib/types";
 import type {
+  MarkReviewReason,
   MethodologyItem,
+  MethodologyMark,
   MethodologyMatrix,
   MethodologySource,
   MethodologyStatus,
@@ -50,10 +53,17 @@ const STATUS: Record<MethodologyStatus, { label: string; dot: string }> = {
   not_applicable: { label: "Not applicable", dot: "bg-fg-subtle" },
 };
 
-type Filter = "all" | "open" | "finding" | "tested";
+type Filter = "all" | "open" | "finding" | "tested" | "review";
 
-const IN_FILTER: Record<Filter, (s: MethodologyStatus) => boolean> = {
+const REVIEW: Record<MarkReviewReason, string> = {
+  missing_note: "The reviewer left no explanation.",
+  finding_conflict: "A finding is associated with a case marked not applicable.",
+  newer_record: "A newer record is available since the last manual review.",
+};
+
+const IN_FILTER: Record<Filter, (s: MethodologyStatus, item: MethodologyItem) => boolean> = {
   all: () => true,
+  review: (_, item) => !!item.mark?.review_reasons?.length,
   // What still asks something of someone: a scan to run, or a person to test.
   open: (s) => s === "not_tested" || s === "person" || s === "incomplete" || s === "partly",
   finding: (s) => s === "finding",
@@ -63,6 +73,7 @@ const IN_FILTER: Record<Filter, (s: MethodologyStatus) => boolean> = {
 /** What an area's count is of, under each filter: "7 to do", never "7 of 10". */
 const IN_AREA: Record<Exclude<Filter, "all">, string> = {
   open: "to do",
+  review: "to review",
   finding: "with findings",
   tested: "done",
 };
@@ -92,9 +103,9 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
   });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const counts = useMemo(() => {
-    const out: Record<Filter, number> = { all: 0, open: 0, finding: 0, tested: 0 };
+    const out: Record<Filter, number> = { all: 0, open: 0, finding: 0, tested: 0, review: 0 };
     for (const item of items) {
-      for (const key of Object.keys(out) as Filter[]) if (IN_FILTER[key](item.status)) out[key] += 1;
+      for (const key of Object.keys(out) as Filter[]) if (IN_FILTER[key](item.status, item)) out[key] += 1;
     }
     return out;
   }, [items]);
@@ -104,7 +115,7 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
       let group = out.find((g) => g.area === item.area);
       if (!group) out.push((group = { area: item.area, title: item.area_title, all: [], shown: [] }));
       group.all.push(item);
-      if (IN_FILTER[filter](item.status)) group.shown.push(item);
+      if (IN_FILTER[filter](item.status, item)) group.shown.push(item);
     }
     return out.filter((g) => g.shown.length > 0);
   }, [items, filter]);
@@ -143,6 +154,7 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
             { value: "open", label: "To do", count: counts.open },
             { value: "finding", label: "Findings", count: counts.finding },
             { value: "tested", label: "Done", count: counts.tested },
+            { value: "review", label: "Review notes", count: counts.review },
             { value: "all", label: "All", count: counts.all },
           ]}
         />
@@ -150,6 +162,11 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
           {Object.values(query.data?.frameworks ?? {}).join(" · ")}
         </p>
       </PanelToolbar>
+      {filter === "review" && query.isSuccess && counts.review > 0 && (
+        <p className="border-b border-border px-3.5 py-2 text-xs text-fg-muted">
+          These notes may need another look. A reviewer decides whether to change or confirm each record.
+        </p>
+      )}
       {query.isLoading ? (
         <div className="space-y-2 p-3.5">
           <Skeleton className="h-5 w-2/3" />
@@ -159,7 +176,9 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
       ) : query.isError ? (
         <ErrorState title="Couldn't load the coverage" message={(query.error as ApiError).message} onRetry={() => query.refetch()} />
       ) : areas.length === 0 ? (
-        <p className="px-3.5 py-6 text-center text-sm text-fg-subtle">No test case stands here.</p>
+        <p className="px-3.5 py-6 text-center text-sm text-fg-subtle">
+          {filter === "review" ? "No manual notes need review." : "No test case stands here."}
+        </p>
       ) : (
         <ul>
           {areas.map((group) => {
@@ -191,7 +210,14 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
           })}
         </ul>
       )}
-      {marking && <MarkDialog target={target} item={marking} onClose={() => setMarking(null)} />}
+      {marking && (
+        <MarkDialog
+          target={target}
+          item={marking}
+          latest={items.find((row) => row.id === marking.id)?.mark ?? null}
+          onClose={() => setMarking(null)}
+        />
+      )}
     </Panel>
   );
 }
@@ -234,6 +260,11 @@ function CaseRow({ item, canMark, onMark }: { item: MethodologyItem; canMark: bo
         {item.left && item.status !== "not_applicable" && (
           <p className="text-xs text-fg-subtle">For a person: {item.left}</p>
         )}
+        {item.mark?.review_reasons?.map((reason) => (
+          <p key={reason} className="flex items-start gap-1.5 text-xs text-fg-muted">
+            <ClipboardCheck aria-hidden className="size-3.5 shrink-0" /> {REVIEW[reason]}
+          </p>
+        ))}
         {item.mark && (
           <p className="text-xs text-fg-muted">
             <Badge tone="outline" mono>
@@ -255,54 +286,97 @@ function CaseRow({ item, canMark, onMark }: { item: MethodologyItem; canMark: bo
 
 /** Record what a person did about one case: tested it by hand, or found that
  *  it does not apply here — and, from the same place, the finding it led to. */
-function MarkDialog({ target, item, onClose }: { target: TargetRow; item: MethodologyItem; onClose: () => void }) {
+function MarkDialog({ target, item, latest, onClose }: {
+  target: TargetRow;
+  item: MethodologyItem;
+  latest: MethodologyMark | null;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<"tested" | "not_applicable">(item.mark?.status ?? "tested");
   const [note, setNote] = useState(item.mark?.note ?? "");
   const [findingId, setFindingId] = useState<string | null>(item.mark?.finding_id ?? null);
-  const url = `/targets/${target.id}/methodology/${encodeURIComponent(item.id)}`;
-  const done = (matrix: MethodologyMatrix, message: string) => {
+  const [base, setBase] = useState(item.mark);
+  const conflict = latest?.revision !== base?.revision;
+  const dirty = note !== (base?.note ?? "") || status !== (base?.status ?? "tested")
+    || findingId !== (base?.finding_id ?? null);
+  const revision = base?.revision ?? "absent";
+  const url = `/targets/${target.id}/methodology/${encodeURIComponent(item.id)}?if_revision=${encodeURIComponent(revision)}`;
+  const refresh = () => qc.invalidateQueries({ queryKey: ["methodology", target.id] });
+  const failed = async (error: Error) => {
+    if (error instanceof ApiError && error.status === 409) await refresh();
+    toast("Couldn't update the mark", { tone: "error", description: error.message });
+  };
+  const done = async (matrix: MethodologyMatrix, message: string) => {
+    await qc.cancelQueries({ queryKey: ["methodology", target.id] });
     qc.setQueryData(["methodology", target.id], matrix);
     qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
     toast(message, { tone: "success" });
     onClose();
   };
   const save = useMutation({
-    mutationFn: () => api.putJson<MethodologyMatrix>(url, { status, note, finding_id: findingId }),
+    mutationFn: () => api.putJson<MethodologyMatrix>(url, { status, note, finding_id: status === "tested" ? findingId : null }),
     onSuccess: (matrix) => done(matrix, "Coverage recorded"),
-    onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+    onError: failed,
   });
   const remove = useMutation({
     mutationFn: () => api.del<MethodologyMatrix>(url),
     onSuccess: (matrix) => done(matrix, "Mark removed"),
-    onError: (e) => toast("Couldn't remove", { tone: "error", description: (e as ApiError).message }),
+    onError: failed,
   });
+  const busy = save.isPending || remove.isPending;
+  useUnsavedChanges({ dirty, saving: busy, what: "the manual review note" });
+  const tooLong = Array.from(note).length > 2000;
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent
+        dirty={dirty && !busy}
         style={{ maxWidth: "32rem" }}
         title={`${item.id} · ${item.title}`}
         description="What you record here goes into the report beside what the scans say."
         footer={
           <>
-            {item.mark && (
-              <Button size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate()}>
+            {base && (
+              <Button size="sm" variant="ghost" disabled={busy || conflict || dirty} loading={remove.isPending} onClick={() => remove.mutate()}>
                 Remove mark
               </Button>
             )}
             <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
+              <Button size="sm" disabled={busy}>{dirty ? "Discard changes" : "Cancel"}</Button>
             </DialogClose>
-            <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
+            <Button size="sm" variant="primary" disabled={busy || conflict || tooLong} loading={save.isPending} onClick={() => save.mutate()}>
               Save
             </Button>
           </>
         }
       >
         <div className="space-y-3">
+          {conflict && (
+            <div role="alert" className="space-y-2 rounded-md border border-border p-3 text-sm">
+              <p>This record changed while you were editing. Compare it with your draft below.</p>
+              {latest ? (
+                <>
+                  <p className="font-medium">
+                    {latest.marked_by_name || "Reviewer"} · {latest.status === "tested" ? "Tested by hand" : "Not applicable"}
+                    {latest.finding_id && " · Finding linked"}
+                  </p>
+                  <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{latest.note || "No note"}</p>
+                </>
+              ) : <p>The saved mark was removed.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={busy} onClick={() => setBase(latest)}>Keep my draft</Button>
+                <Button size="sm" disabled={busy} onClick={() => {
+                  setBase(latest);
+                  setStatus(latest?.status ?? "tested");
+                  setNote(latest?.note ?? "");
+                  setFindingId(latest?.finding_id ?? null);
+                }}>Use latest record</Button>
+              </div>
+            </div>
+          )}
           {item.left && <p className="text-xs text-fg-subtle">For a person: {item.left}</p>}
           <Field id="mm-status" label="What you found">
-            <Select value={status} onValueChange={(v) => setStatus(v as "tested" | "not_applicable")}>
+            <Select disabled={busy} value={status} onValueChange={(v) => setStatus(v as "tested" | "not_applicable")}>
               <SelectTrigger id="mm-status">
                 <SelectValue />
               </SelectTrigger>
@@ -316,12 +390,17 @@ function MarkDialog({ target, item, onClose }: { target: TargetRow; item: Method
             <textarea
               id="mm-note"
               rows={4}
-              maxLength={2000}
+              readOnly={busy}
+              aria-invalid={tooLong}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className={cn(inputClass, "h-auto py-2")}
             />
           </Field>
+          {tooLong && <p role="alert" className="text-xs text-danger">Shorten the note to 2,000 characters to save it.</p>}
+          {status === "not_applicable" && findingId && (
+            <p className="text-xs text-fg-muted">Saving will unlink the finding from this mark. The finding will be kept.</p>
+          )}
           {status === "tested" && (
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-fg-subtle">
@@ -335,7 +414,7 @@ function MarkDialog({ target, item, onClose }: { target: TargetRow; item: Method
                   test_case_id: item.id,
                 }}
                 trigger={
-                  <Button size="sm" variant="secondary">
+                  <Button size="sm" variant="secondary" disabled={busy}>
                     <Plus /> Record a finding
                   </Button>
                 }

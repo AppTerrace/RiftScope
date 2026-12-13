@@ -22,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -580,6 +581,20 @@ class VerificationAttempt(Base):
     )
 
 
+def _audit_search_index() -> Index:
+    # Same tree as migration 0017 and audit.search_text. PostgreSQL reflects
+    # explicit casts and left grouping, which Alembic compares as strings.
+    expr = "action::text"
+    for field in ("actor_email", "entity_type", "entity_id", "details"):
+        expr = f"(({expr} || ' '::text) || {field}::text)"
+    return Index(
+        "ix_audit_log_search",
+        literal_column(expr).label("audit_search"),
+        postgresql_using="gin",
+        postgresql_ops={"audit_search": "gin_trgm_ops"},
+    )
+
+
 class AuditLog(Base):
     """Append-only, hash-chained record of privileged actions.
 
@@ -590,11 +605,12 @@ class AuditLog(Base):
 
     __tablename__ = "audit_log"
     # The list endpoint always orders by id DESC, so filter columns pair with id.
-    # The trigram search index is expression-based and lives in migration 0017.
+    # Match the existing expression and operator class from migration 0017.
     __table_args__ = (
         Index("ix_audit_log_action_id", "action", "id"),
         Index("ix_audit_log_entity_type_id", "entity_type", "id"),
         Index("ix_audit_log_actor_email_id", "actor_email", "id"),
+        _audit_search_index(),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -632,6 +648,7 @@ class Scan(TimestampMixin, Base):
     """One engine run against one target. The gate is checked before it starts."""
 
     __tablename__ = "scans"
+    __table_args__ = (Index("ix_scans_status_approved_at", "status", "approved_at"),)
 
     id: Mapped[uuid.UUID] = uuid_pk()
     project_id: Mapped[uuid.UUID] = mapped_column(
@@ -2756,6 +2773,13 @@ class ScanSchedule(TimestampMixin, Base):
     or when it runs clears that approval. See app/scanning/schedules.py."""
 
     __tablename__ = "scan_schedules"
+    __table_args__ = (
+        Index(
+            "ix_scan_schedules_due",
+            "next_run_at",
+            postgresql_where=text("enabled AND approved_at IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     project_id: Mapped[uuid.UUID] = mapped_column(
@@ -3265,6 +3289,52 @@ class Pentest(TimestampMixin, Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
 
     target: Mapped[Target] = relationship(lazy="joined")
+
+
+class PentestRoundReview(Base):
+    """One human decision about a saved round, independent of its result."""
+
+    __tablename__ = "pentest_round_reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('reviewed', 'follow_up', 'inconclusive')",
+            name="ck_pentest_round_review_outcome",
+        ),
+        CheckConstraint(
+            "verified_by IS NULL OR reviewer_id IS NULL OR verified_by <> reviewer_id",
+            name="ck_round_review_verifier",
+        ),
+        CheckConstraint(
+            "(verification_decision IS NULL AND verified_at IS NULL AND verified_by IS NULL "
+            "AND verification_note IS NULL) OR "
+            "(verification_decision IS NOT NULL AND verification_decision IN ('agree','return') "
+            "AND verified_at IS NOT NULL AND verification_note IS NOT NULL "
+            "AND length(btrim(verification_note)) > 0)",
+            name="ck_round_review_verification",
+        ),
+    )
+
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    pentest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("pentests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revision: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    result_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_round_review_verifier", ondelete="SET NULL")
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verification_decision: Mapped[str | None] = mapped_column(String(8))
+    verification_note: Mapped[str | None] = mapped_column(Text)
+
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class FindingIssueLink(TimestampMixin, Base):

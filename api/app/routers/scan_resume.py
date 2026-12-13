@@ -165,4 +165,4 @@ def resume_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Reque
     )
     notify.scan_awaiting_approval(db, scan)
     db.commit()
-    return scan_out(scan)
+    return scan_out(scan, viewer=actor)

@@ -22,6 +22,7 @@ from app.scanning.engines import ZapEngine
 from app.scanning.planner import build_plan
 from app.scanning.runner import zap_rate_for
 from app.scanning.settings import ScanSettings
+from tests.stored_diagnostics import stored_diagnostics
 
 PROXY = "http://127.0.0.1:9911"
 
@@ -1061,8 +1062,12 @@ def test_a_scan_with_both_keys_has_zap_attack_what_the_run_found(
         assert ("POST", "/account/delete") not in seeds and ("POST", "/upload") not in seeds
         assert not any("/login" in s.url for s in attacked.seeds)
         entry = done["engines"]["zap"]
-        assert "active scan of 9 request(s)" in entry["detail"]
-        assert "named for what sending them does were not handed to ZAP" in entry["detail"]
+        stored = stored_diagnostics(db, done)
+        assert "active scan of 9 request(s)" in stored.engines["zap"]["detail"]
+        assert (
+            "named for what sending them does were not handed to ZAP"
+            in stored.engines["zap"]["detail"]
+        )
         assert {"/", "/item", "/lookup"} <= set(entry["attacked"])
 
         # ZAP's SQL injection at /item?id is the one the built-in class filed.

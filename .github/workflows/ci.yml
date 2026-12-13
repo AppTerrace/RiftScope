@@ -41,29 +41,37 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         with:
           enable-cache: true
-      - run: uv sync
+      - run: uv lock --check
+      - run: uv sync --frozen
       - name: Ruff (lint)
-        run: uv run ruff check .
+        run: uv run --frozen ruff check .
       - name: Ruff (format)
-        run: uv run ruff format --check .
+        run: uv run --frozen ruff format --check .
       - name: Mypy
-        run: uv run mypy app
+        run: uv run --frozen mypy app
       - name: Migrations round-trip
         run: |
-          uv run python -m tests.database
-          uv run alembic upgrade head
-          uv run alembic downgrade base
+          uv run --frozen python -m tests.database
+          uv run --frozen alembic upgrade head
+          uv run --frozen alembic check
+          uv run --frozen alembic downgrade base
       # Credentials in the tracked files (tools/secret_scan.py says which
       # rules, and tools/secret-scan-allow.txt which samples are meant).
+      - name: Check runtime and image exception deadlines
+        run: uv run --frozen python ../tools/support_calendar.py
+      - name: Check local standards catalog alignment
+        run: uv run --frozen python ../tools/standards_watch.py --alignment
+      - name: Verify the review accuracy calculations
+        run: uv run --frozen python ../tools/review_accuracy.py --self-check
       - name: Secret scan
-        run: uv run python ../tools/secret_scan.py
+        run: uv run --frozen python ../tools/secret_scan.py
       # What the linters do not read: the workflows themselves (the token's
       # permissions, actions named by commit, nothing an outsider writes put
       # into a command), and the places where the application tells the
       # linter an injection rule does not apply, each of which has a written
       # reason (tools/static_checks.py, tools/static-suppressions.txt).
       - name: Static checks of the workflows and of the lint suppressions
-        run: uv run python ../tools/static_checks.py
+        run: uv run --frozen python ../tools/static_checks.py
       # The report tests render real PDFs through app/reporting/html_to_pdf.cjs,
       # the same Node + Playwright + Chromium path the API image ships.
       - name: PDF toolchain (Playwright + Chromium)
@@ -71,7 +79,7 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Pytest
-        run: uv run pytest -q
+        run: uv run --frozen pytest -q
 
   web:
     name: Web (lint, types, tests, build)
@@ -111,7 +119,7 @@ jobs:
           # What `uv sync --no-dev` puts in the image, asked of the Python
           # advisory database. A finding here is fixed by raising that package
           # in uv.lock (uv lock --upgrade-package <name>).
-          uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          uv export --no-dev --no-hashes --no-emit-project --locked -o "$RUNNER_TEMP/requirements.txt"
           uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1  # v4.3.0
         with:

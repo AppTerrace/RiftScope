@@ -1,10 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Finding, FindingRow, Me } from "@/lib/types";
-import { renderApp, stubApi } from "@/test/harness";
+import { apiError, renderApp, stubApi } from "@/test/harness";
 import { FindingDetailDialog } from "./FindingDetailDialog";
 import { FindingsTable } from "./FindingsTable";
 import { ManualFindingDialog } from "./ManualFindingDialog";
@@ -391,6 +391,80 @@ describe("ManualFindingDialog", () => {
     { id: "t3", label: "Partner API", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8104", project_name: "Shipment Tracking & Partner API", project_status: "active" },
     { id: "t4", label: "Telehealth booking", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8105", project_name: "Telehealth Pilot Review", project_status: "closed" },
   ];
+
+  it("keeps the draft during a target list failure, retry and accidental close", async () => {
+    let failed = true;
+    stubApi(() => failed ? apiError(503, "Unavailable") : TARGETS);
+    renderApp(<ManualFindingDialog />, { permissions: TESTER });
+    await userEvent.click(screen.getByRole("button", { name: "New finding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New finding" }));
+    const retry = await dialog.findByRole("button", { name: "Retry loading targets" });
+    const title = dialog.getByLabelText("Title");
+    fireEvent.change(title, { target: { value: "Documented issue" } });
+    expect(dialog.getByRole("button", { name: "Add finding" })).toBeDisabled();
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    failed = false;
+    await userEvent.click(retry);
+    await userEvent.click(dialog.getByRole("combobox", { name: "Target" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Patient portal/ }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await dialog.findByRole("button", { name: "Keep editing" }));
+    expect(title).toHaveValue("Documented issue");
+    expect(dialog.getByRole("button", { name: "Add finding" })).toBeEnabled();
+    await userEvent.click(dialog.getByRole("button", { name: "Discard" }));
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  });
+
+  it("keeps long pasted notes intact and explains why they cannot yet be saved", async () => {
+    renderApp(<ManualFindingDialog preset={{ target_id: "t1" }} />, { permissions: TESTER });
+    await userEvent.click(screen.getByRole("button", { name: "New finding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New finding" }));
+    const save = dialog.getByRole("button", { name: "Add finding" });
+    expect(save).toHaveAccessibleDescription("Enter a title.");
+    fireEvent.change(dialog.getByLabelText("Title"), { target: { value: "Observation" } });
+    const notes = dialog.getByLabelText("Evidence");
+    const long = "a".repeat(5000) + "!";
+    await userEvent.click(notes);
+    await userEvent.paste(long);
+    expect(notes).toHaveValue(long);
+    expect(notes).toHaveAttribute("aria-invalid", "true");
+    expect(notes).toHaveAccessibleDescription(/5000 characters.*5001/);
+    expect(save).toBeDisabled();
+    fireEvent.change(notes, { target: { value: "a".repeat(4999) + "📄" } });
+    expect(save).toBeEnabled();
+    const ids = dialog.getByLabelText("CVE");
+    fireEvent.change(ids, { target: { value: "CVE-2024-1234, CVE-2024-1" } });
+    expect(ids).toHaveAccessibleDescription(/separated by commas/);
+    expect(save).toBeDisabled();
+    fireEvent.change(ids, { target: { value: "CVE-2024-1234, CVE-2024-12345" } });
+    expect(save).toBeEnabled();
+  });
+
+  it("prevents edits and dismissal during a save, then lets the author correct a refused submission", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const send = vi.fn(() => pending);
+    vi.stubGlobal("fetch", send);
+    renderApp(<ManualFindingDialog preset={{ target_id: "t1", title: "Observation" }} />, { permissions: TESTER });
+    await userEvent.click(screen.getByRole("button", { name: "New finding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New finding" }));
+    const notes = dialog.getByLabelText("Description");
+    fireEvent.change(notes, { target: { value: "Preserve this note" } });
+    const save = dialog.getByRole("button", { name: "Add finding" });
+    await userEvent.click(save);
+    expect(save).toBeDisabled();
+    expect(notes).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(notes).toBeInTheDocument();
+    finish(apiError(422, "Please correct the title"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Please correct the title");
+    expect(notes).toBeEnabled();
+    expect(notes).toHaveValue("Preserve this note");
+    fireEvent.change(dialog.getByLabelText("Title"), { target: { value: "Corrected title" } });
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 
   it("names each target first, by project, and leaves a closed project's out", async () => {
     stubApi((_method, path) => (path === "/targets" ? TARGETS : undefined));

@@ -45,8 +45,9 @@ SECTIONS = ("executive_summary", "conclusion", "limitations")
 MAX_TEXT = 20000
 
 
-def _name(user: User | None) -> str:
-    return (user.name or user.email) if user is not None else ""
+def display_name(user: User | None) -> str:
+    """A report can be handed to a client. A missing staff name stays blank."""
+    return (user.name or "").strip() if user is not None else ""
 
 
 def writing(db: Session, project: Project, lang: str) -> dict[str, dict | None]:
@@ -62,7 +63,7 @@ def writing(db: Session, project: Project, lang: str) -> dict[str, dict | None]:
         if row.section in out and row.text.strip():
             out[row.section] = {
                 "text": row.text.strip(),
-                "by": _name(row.writer),
+                "by": display_name(row.writer),
                 "at": row.updated_at.isoformat() if row.updated_at else None,
             }
     return out
@@ -76,7 +77,7 @@ def testers(db: Session, project: Project) -> list[dict]:
     ).all()
     return [
         {
-            "name": _name(row.user),
+            "name": display_name(row.user),
             "role_in_test": row.role_in_test,
             "qualifications": row.qualifications,
         }
@@ -200,7 +201,7 @@ def timeline(db: Session, project: Project, targets: list[Target], whole: bool) 
 
     actor_ids = {row.actor_id for row, _k, _f in kept if row.actor_id is not None}
     names = (
-        {u.id: _name(u) for u in db.scalars(select(User).where(User.id.in_(actor_ids)))}
+        {u.id: display_name(u) for u in db.scalars(select(User).where(User.id.in_(actor_ids)))}
         if actor_ids
         else {}
     )
@@ -211,7 +212,7 @@ def timeline(db: Session, project: Project, targets: list[Target], whole: bool) 
             "fill": fill,
             "who": ""
             if row.action in _NO_ACTOR
-            else (names.get(row.actor_id, "") if row.actor_id else "") or row.actor_email,
+            else (names.get(row.actor_id, "") if row.actor_id else ""),
             "target": hosts.get(row.target_id, "") if row.target_id else "",
         }
         for row, key, fill in kept
@@ -326,7 +327,7 @@ def acceptances(db: Session, findings: list[dict]) -> list[dict]:
                 "ref": f.get("ref", ""),
                 "title": f["title"],
                 "severity": f["severity"],
-                "accepted_by": _name(who),
+                "accepted_by": display_name(who),
                 "capacity": who.role.value if who is not None else "",
                 "on_behalf_of": (row.risk_accepted_on_behalf_of if row is not None else "").strip(),
                 "accepted_at": entry.created_at.isoformat() if entry is not None else None,

@@ -138,8 +138,8 @@ def refusal(db: Session, report: Report, actor: User) -> str | None:
     if held:
         return held
     # What people wrote for it claims nothing an auditor decides
-    # (app/reporting/wording.py). Asked last: it reads the findings.
-    return wording.refusal(db, report)
+    # (app/reporting/wording.py). Only the generated version counts.
+    return wording.refusal(report)
 
 
 def _some(refs: list, count: int) -> str:

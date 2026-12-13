@@ -10,6 +10,7 @@ import { scanPath } from "@/lib/nav";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Project, Scan } from "@/lib/types";
 import type { ScanPageData } from "@/lib/types_scans";
+import { savedCoverage } from "./coverage";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanStatusLabel } from "./queue";
 import { ResumeButton } from "./ResumeButton";
@@ -22,11 +23,10 @@ import {
   EndedNotice,
   FocusScope,
   ImpactSent,
-  IncompleteNotice,
-  PartialNotice,
   PlanDetails,
   QueuedNotice,
   RequestLog,
+  ResultNotice,
   RunningNow,
   ScanFindings,
   ScanStats,
@@ -98,7 +98,7 @@ export function ScanDetailDialog({
   const stages = (running ? scan.progress?.stages : scan.timeline) ?? [];
   const ended = endedEarly(scan);
   const sent = ran || running || ended;
-  const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
+  const covered = savedCoverage(scan);
   const plan = scan.plan;
   const scopedEndpoints = plan.scoped_endpoints ?? [];
   const words = targetWords({ ...page, ...(initial as Partial<ScanPageData> | null) }, target);
@@ -203,7 +203,11 @@ export function ScanDetailDialog({
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {targetName}
             {targetName && <span aria-hidden>·</span>}
-            <StatusDot tone={st.tone} label={scanStatusLabel(scan)} pulse={scan.status === "running"} />
+            <StatusDot
+              tone={covered.partial ? "neutral" : st.tone}
+              label={covered.partial ? "Partial" : scanStatusLabel(scan)}
+              pulse={scan.status === "running"}
+            />
             <span className="font-mono text-xs">· {kind}</span>
             {scheduled}
             <Link to={scanPath(scan.id)} className="text-xs text-fg underline underline-offset-2">
@@ -225,13 +229,12 @@ export function ScanDetailDialog({
           {queued && <QueuedNotice scan={scan} />}
           {/* A run that ended early says so first: its numbers are not a clean result. */}
           {ended && <EndedNotice scan={scan} />}
-          {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} scanId={scan.id} />}
+          <ResultNotice scan={scan} coverage={covered} />
 
           {scan.status === "blocked" ? (
             <BlockedNotice reasons={scan.blocked_reasons} />
           ) : ran ? (
             <>
-              {scan.partial_reason && !ended && <PartialNotice scan={scan} />}
               <ScanStats scan={scan} />
               <ImpactSent scan={scan} />
             </>
@@ -264,8 +267,8 @@ export function ScanDetailDialog({
           {ran && <InputTestResults key={`input-tests-${scan.id}`} scan={scan} />}
           {ran && <FoundSpecification key={`found-spec-${scan.id}`} scan={scan} />}
           {ran && <SeenApi key={`seen-api-${scan.id}`} scan={scan} />}
-          {ran && Object.keys(scan.engines).length > 0 && (
-            <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
+          {covered.total > 0 && (
+            <Coverage scan={scan} coverage={covered} selected={checkFilter} onSelect={setCheckFilter} />
           )}
           {ran && <ScanInputs key={`inputs-${scan.id}`} scan={scan} />}
           {sent && (
