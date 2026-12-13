@@ -77,6 +77,15 @@ def test_the_gate_script_is_executable_and_explains_itself() -> None:
     assert parsed.returncode == 0
 
 
+@pytest.mark.parametrize("count", ["0", "-1", "one", ""])
+def test_empty_or_invalid_shards_cannot_skip_the_suite(count: str) -> None:
+    result = subprocess.run(  # noqa: S603
+        [str(GATE), "full", "--shards", count], capture_output=True, text=True, timeout=5
+    )
+    assert result.returncode == 2
+    assert "--shards" in result.stderr
+
+
 def test_a_release_publishes_nothing_before_ci_and_the_short_benchmark_pass() -> None:
     release = _workflow("release.yml")["jobs"]
     assert release["ci"]["uses"] == "./.github/workflows/ci.yml"

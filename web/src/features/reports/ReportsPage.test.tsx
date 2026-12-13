@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -59,8 +59,29 @@ const REPORTS: Report[] = [
   },
 ];
 
+function reportList(path: string, reports: Report[]) {
+  if (path === "/reports/projects") {
+    const ids = new Set(reports.map((r) => r.project_id));
+    return [...ids].map((id) => ({
+      id, name: reports.find((r) => r.project_id === id)!.project_name,
+      count: reports.filter((r) => r.project_id === id).length,
+    }));
+  }
+  if (!path.startsWith("/reports?")) return;
+  const p = new URLSearchParams(path.split("?")[1]);
+  const matches = reports.filter((r) =>
+    (!p.has("project_id") || r.project_id === p.get("project_id")) &&
+    (!p.has("kind") || r.kind === p.get("kind")) &&
+    (!p.has("q") || [r.title, r.generated_by_name].join(" ").toLowerCase().includes(p.get("q")!.toLowerCase())),
+  );
+  const offset = Number(p.get("offset"));
+  return Response.json(matches.slice(offset, offset + Number(p.get("limit"))), {
+    headers: { "X-Total-Count": String(matches.length) },
+  });
+}
+
 function page(reports = REPORTS) {
-  const calls = stubApi((_method, path) => (path === "/reports?limit=500" ? reports : undefined));
+  const calls = stubApi((_method, path) => reportList(path, reports));
   renderApp(<ReportsPage />, { permissions: ["reports:read", "projects:read"], url: "/reports" });
   return calls;
 }
@@ -111,27 +132,47 @@ describe("ReportsPage", () => {
 
     await user.click(screen.getByRole("combobox", { name: "Project" }));
     await user.click(await screen.findByRole("option", { name: "Patient portal retest" }));
-    expect(rows()).toHaveLength(1);
+    await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.getByText("Closure Letter")).toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox", { name: "Project" }));
     await user.click(await screen.findByRole("option", { name: "All projects" }));
     await user.click(screen.getByRole("combobox", { name: "Kind" }));
     await user.click(await screen.findByRole("option", { name: "Technical report" }));
-    expect(rows()).toHaveLength(1);
+    await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.getByText("Laporan Teknis")).toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox", { name: "Kind" }));
     await user.click(await screen.findByRole("option", { name: "All kinds" }));
     await user.type(screen.getByRole("searchbox", { name: "Search reports" }), "riko");
-    expect(rows()).toHaveLength(1);
-    expect(screen.getByText("Closure Letter")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(rows()).toHaveLength(1);
+      expect(screen.getByText("Closure Letter")).toBeInTheDocument();
+    });
 
     await user.clear(screen.getByRole("searchbox", { name: "Search reports" }));
     await user.type(screen.getByRole("searchbox", { name: "Search reports" }), "nothing like it");
     expect(await screen.findByText("No report matches")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(rows()).toHaveLength(3);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+  });
+
+  it("searches reports older than 500 and pages through the server's total", async () => {
+    const calls = page([
+      ...Array.from({ length: 500 }, (_, n) => ({ ...base, id: String(n) })),
+      { ...REPORTS[2]!, id: "archive", title: "Oldest report" },
+    ]);
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    expect(await screen.findByText("501 reports from 2 projects")).toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+    await user.click(screen.getByRole("button", { name: "Last page" }));
+    expect(await screen.findByText("Oldest report")).toBeInTheDocument();
+    expect(calls).toContain("GET /reports?limit=25&offset=500");
+    await user.type(screen.getByRole("searchbox", { name: "Search reports" }), "oldest");
+    await waitFor(() => expect(calls).toContain("GET /reports?limit=25&offset=0&q=oldest"));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByText("Oldest report")).toBeInTheDocument();
   });
 
   it("points to a project when there is no report yet", async () => {
@@ -157,7 +198,7 @@ describe("ReportsPage · generating", () => {
   function serve({ second = false, sample = false } = {}) {
     const posted: { path: string; body: unknown }[] = [];
     stubApi((method, path, body) => {
-      if (path === "/reports?limit=500") return REPORTS;
+      if (path.startsWith("/reports")) return reportList(path, REPORTS);
       if (method === "GET" && path === "/projects")
         return [
           { id: "pr1", name: "Q4 External Assessment", organization_name: "Acme", status: "active" },

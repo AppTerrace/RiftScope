@@ -121,6 +121,23 @@ describe("the command palette", () => {
     expect(screen.getByText("Patient portal")).toBeInTheDocument();
   });
 
+  it("looks up reports on the server, including older matches outside the recent list", async () => {
+    const calls = stubApi((_m, path) =>
+      path === "/reports?q=oldest&limit=20"
+        ? [{ id: "old", project_id: "p", title: "Oldest annual report", project_name: "Archive" }]
+        : [],
+    );
+    renderApp(
+      <ThemeProvider>
+        <CommandPalette open onOpenChange={() => {}} />
+      </ThemeProvider>,
+      { permissions: ["reports:read"] },
+    );
+    await userEvent.type(screen.getByRole("combobox"), "oldest");
+    expect(await screen.findByText("Oldest annual report")).toBeInTheDocument();
+    expect(calls).toContain("GET /reports?q=oldest&limit=20");
+  });
+
   it("offers every finding that matches what was typed", async () => {
     stubApi((_m, path) => (path.startsWith("/findings") ? { items: [], total: 0 } : []));
     renderApp(

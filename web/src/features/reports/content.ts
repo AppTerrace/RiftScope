@@ -20,6 +20,7 @@ export interface ReportIdentity {
 export type ReportSection = "executive_summary" | "conclusion" | "limitations";
 
 export interface ReportText {
+  revision: string;
   section: ReportSection;
   lang: ReportLang;
   text: string;

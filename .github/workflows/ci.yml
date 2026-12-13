@@ -24,17 +24,17 @@ jobs:
         env:
           POSTGRES_USER: riftscope
           POSTGRES_PASSWORD: riftscope
-          POSTGRES_DB: riftscope
+          POSTGRES_DB: riftscope_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U riftscope"
+          --health-cmd "pg_isready -U riftscope -d riftscope_test"
           --health-interval 5s --health-timeout 3s --health-retries 10
     defaults:
       run:
         working-directory: api
     env:
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
+      RS_DATABASE_URL: postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope_test
       RS_SECRET_KEY: ci-secret-key-not-for-production-0123456789abcdef
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -50,6 +50,7 @@ jobs:
         run: uv run mypy app
       - name: Migrations round-trip
         run: |
+          uv run python -m tests.database
           uv run alembic upgrade head
           uv run alembic downgrade base
       # Credentials in the tracked files (tools/secret_scan.py says which

@@ -288,13 +288,15 @@ def test_the_texts_written_for_the_report_are_read_in_its_language_only(
     project_id = target.project_id
     _finding(db, target, "Verbose errors")
 
-    def write(section: str, lang: str, text: str) -> None:
+    def write(section: str, lang: str, text: str, revision: str | None = None) -> str:
         saved = client.put(
-            f"/api/projects/{project_id}/report-texts/{section}/{lang}", json={"text": text}
+            f"/api/projects/{project_id}/report-texts/{section}/{lang}",
+            json={"text": text, "revision": revision},
         )
         assert saved.status_code == 200, saved.text
+        return saved.json()["revision"]
 
-    write("conclusion", "id", f"Aplikasi belum {ID_MEETS} terhadap ketentuan.")
+    revision = write("conclusion", "id", f"Aplikasi belum {ID_MEETS} terhadap ketentuan.")
     english = _gen(client, project_id, lang="en")
     indonesian = _gen(client, project_id, lang="id")
     # The English report does not print the Indonesian conclusion.
@@ -303,7 +305,7 @@ def test_the_texts_written_for_the_report_are_read_in_its_language_only(
     assert refused.status_code == 409
     assert "the conclusion written for this project's reports" in refused.json()["detail"]
 
-    write("conclusion", "id", "Aplikasi belum memenuhi ketentuan pada tiga butir.")
+    write("conclusion", "id", "Aplikasi belum memenuhi ketentuan pada tiga butir.", revision)
     login(make_user(Role.ADMIN))
     identity = client.put(
         "/api/system/report-identity",

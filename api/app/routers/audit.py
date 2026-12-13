@@ -351,13 +351,16 @@ def export_audit(
     db: DbSession,
     after: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=EXPORT_PAGE)] = EXPORT_PAGE,
+    through: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
 ) -> StreamingResponse:
     """The audit log as it is stored, one JSON object a line, oldest first:
     every entry with the hash of the one before it and its own, so that
     whoever keeps a copy elsewhere (a SIEM, an archive) can check the chain
     without asking this installation. ``after`` is the id of the last entry
     already held; the ``X-Audit-Last-Id`` header says where this lot ended,
-    and ``X-Audit-More`` whether there is more.
+    and ``X-Audit-More`` whether there is more. Pass the first page’s
+    ``X-Audit-Through`` as ``through`` on each following request for a finite
+    export. Omit it to keep reading the live log.
 
     The screen's list shows names in place of ids and is paged for reading;
     this is the record itself, for a machine. Asking for it is written to
@@ -368,8 +371,15 @@ def export_audit(
     what it says: its id, the hash before it and its own, and ``withheld``.
     The chain's links can still be followed across it; ``X-Audit-Withheld``
     says how many there were."""
+    # Reading the export appends an event. Freeze the upper bound before
+    # recording that event, including for a one-row page or an empty log.
+    latest = db.scalar(select(func.max(AuditLog.id))) or 0
+    upper = latest if through is None else min(through, latest)
     rows = db.scalars(
-        select(AuditLog).where(AuditLog.id > after).order_by(AuditLog.id).limit(limit + 1)
+        select(AuditLog)
+        .where(AuditLog.id > after, AuditLog.id <= upper)
+        .order_by(AuditLog.id)
+        .limit(limit + 1)
     ).all()
     more, rows = len(rows) > limit, list(rows[:limit])
     last = rows[-1].id if rows else after
@@ -396,13 +406,20 @@ def export_audit(
         action="audit.export",
         entity_type="audit",
         entity_id="",
-        details={"after": after, "entries": len(rows), "last_id": last, "withheld": withheld},
+        details={
+            "after": after,
+            "through": upper,
+            "entries": len(rows),
+            "last_id": last,
+            "withheld": withheld,
+        },
     )
     db.commit()
     return StreamingResponse(
         lines(),
         media_type="application/x-ndjson",
         headers={
+            "X-Audit-Through": str(upper),
             "X-Audit-Last-Id": str(last),
             "X-Audit-More": "true" if more else "false",
             "X-Audit-Withheld": str(withheld),

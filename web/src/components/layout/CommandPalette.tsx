@@ -58,8 +58,8 @@ const RECENT_ICON: Record<RecentKind, LucideIcon> = {
   finding: ShieldAlert,
 };
 const RECORD_GROUPS = new Set(["Projects", "Targets", "Scans", "Findings", "Reports"]);
-/** How many findings a search asks the server for. */
-const FINDING_MATCHES = 20;
+/** How many candidates to fetch per server-side search. */
+const SEARCH_MATCHES = 20;
 
 function rank(query: string, c: Command): number {
   return Math.max(
@@ -91,12 +91,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   });
   // Findings are searched on the server, once the typing pauses: there can be
   // far too many to hold here. The best matches come back, most urgent first.
-  const findingQuery = useDebounced(query.trim());
+  const recordQuery = useDebounced(query.trim());
   const findings = useQuery({
-    queryKey: ["findings", "search", findingQuery],
+    queryKey: ["findings", "search", recordQuery],
     queryFn: () =>
-      api.getPage<FindingRow>(`/findings?q=${encodeURIComponent(findingQuery)}&limit=${FINDING_MATCHES}`),
-    enabled: open && can("findings:read") && findingQuery.length >= 2,
+      api.getPage<FindingRow>(`/findings?q=${encodeURIComponent(recordQuery)}&limit=${SEARCH_MATCHES}`),
+    enabled: open && can("findings:read") && recordQuery.length >= 2,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
@@ -108,9 +108,9 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     staleTime: 30_000,
   });
   const reports = useQuery({
-    queryKey: ["reports", "all"],
-    queryFn: () => api.get<Report[]>("/reports?limit=500"),
-    enabled: open && can("reports:read") && query.trim().length >= 2,
+    queryKey: ["reports", "search", recordQuery],
+    queryFn: () => api.get<Report[]>(`/reports?q=${encodeURIComponent(recordQuery)}&limit=${SEARCH_MATCHES}`),
+    enabled: open && can("reports:read") && recordQuery.length >= 2,
     staleTime: 30_000,
   });
   const loadingRecords =
@@ -199,7 +199,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         label: r.title,
         hint: r.project_name ?? "",
         icon: FileText,
-        run: close(() => navigate(`/reports?q=${encodeURIComponent(r.title)}`)),
+        run: close(() => navigate(`/reports?project=${r.project_id}&q=${encodeURIComponent(r.title)}`)),
       })),
       ...(findings.data?.items ?? []).map((f) => ({
         id: `finding-${f.id}`,
@@ -210,28 +210,31 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         icon: ShieldAlert,
         run: close(() => navigate(`/findings/${f.id}`)),
       })),
-      ...(can("findings:read") && findingQuery.length >= 2
+      ...(can("findings:read") && recordQuery.length >= 2
         ? [
             {
               id: "findings-all",
               group: "Findings",
-              label: `All findings matching “${findingQuery}”`,
-              keywords: findingQuery,
+              label: `All findings matching “${recordQuery}”`,
+              keywords: recordQuery,
               icon: ListIcon,
-              run: close(() => navigate(`/findings?q=${encodeURIComponent(findingQuery)}`)),
+              run: close(() => navigate(`/findings?q=${encodeURIComponent(recordQuery)}`)),
             },
           ]
         : []),
     ];
   }, [can, logout, navigate, onOpenChange, setTheme, projects.data, targets.data, findings.data, scans.data,
-    reports.data, recent, findingQuery]);
+    reports.data, recent, recordQuery]);
 
   const results = useMemo(() => {
     if (!query) return commands.filter((c) => !RECORD_GROUPS.has(c.group) && !c.searchOnly);
     // Best match first within a group; groups ordered by their best match.
     const groups = new Map<string, { c: Command; s: number }[]>();
     for (const c of commands) {
-      const s = rank(query, c);
+      // An exact server match can span several fields or match only the filename.
+      const s = c.group === "Reports" && query.trim() === recordQuery
+        ? Math.max(0, rank(query, c))
+        : rank(query, c);
       if (s < 0) continue;
       groups.set(c.group, [...(groups.get(c.group) ?? []), { c, s }]);
     }
@@ -242,7 +245,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       })
       .sort((a, b) => b.best - a.best)
       .flatMap((g) => g.hits.map((h) => h.c));
-  }, [commands, query]);
+  }, [commands, query, recordQuery]);
 
   const clamped = Math.min(active, Math.max(results.length - 1, 0));
 
@@ -298,8 +301,8 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               aria-expanded
               aria-controls="rs-command-list"
               aria-activedescendant={results[clamped] ? `cmd-${results[clamped].id}` : undefined}
-              aria-label="Search pages, projects, targets and findings"
-              placeholder="Jump to a page, project, target or finding…"
+              aria-label="Search pages, projects, targets, findings and reports"
+              placeholder="Jump to a page, project, target, finding or report…"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);

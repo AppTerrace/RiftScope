@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderApp, stubApi } from "@/test/harness";
@@ -77,6 +78,55 @@ describe("OrganizationsPage", () => {
     renderApp(<OrganizationsPage />, { permissions: ADMIN, url: "/admin/organizations?org=o1" });
     const panel = await screen.findByRole("dialog", { name: "Brightwater" });
     expect(within(panel).getByText("Tom Lindqvist · developer")).toBeInTheDocument();
+  });
+
+  it("keeps edited notes when Escape is cancelled and discards them only on request", async () => {
+    const bodies = serve();
+    renderApp(<OrganizationsPage />, { permissions: ADMIN, url: "/admin/organizations?org=o1" });
+    const panel = within(await screen.findByRole("dialog", { name: "Brightwater" }));
+    const notes = panel.getByLabelText("Notes");
+    await userEvent.type(notes, " and Ali");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await panel.findByRole("button", { name: "Keep editing" }));
+    expect(notes).toHaveValue("Contact: Ana and Ali");
+    await userEvent.click(panel.getByRole("button", { name: "Close" }));
+    await userEvent.click(await panel.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bodies).toEqual({});
+  });
+
+  it("asks before a project link leaves unfinished organization edits", async () => {
+    serve();
+    renderApp(
+      <Routes>
+        <Route path="/admin/organizations" element={<OrganizationsPage />} />
+        <Route path="/projects/p2" element={<p>Project opened</p>} />
+      </Routes>,
+      { permissions: ADMIN, url: "/admin/organizations?org=o2" },
+    );
+    const panel = within(await screen.findByRole("dialog", { name: "Larkspur Health" }));
+    await userEvent.type(panel.getByLabelText("Notes"), "My draft");
+    const project = await panel.findByRole("link", { name: "Patient Portal Assessment" });
+    await userEvent.click(project);
+    await userEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    expect(panel.getByLabelText("Notes")).toHaveValue("My draft");
+    await userEvent.click(project);
+    await userEvent.click(await screen.findByRole("button", { name: "Leave without saving" }));
+    expect(await screen.findByText("Project opened")).toBeInTheDocument();
+  });
+
+  it("clears discarded drafts when Add organization reopens", async () => {
+    serve();
+    renderApp(<OrganizationsPage />, { permissions: ADMIN, url: "/admin/organizations" });
+    const add = await screen.findByRole("button", { name: "Add organization" });
+    await userEvent.click(add);
+    const panel = within(await screen.findByRole("dialog", { name: "Add organization" }));
+    await userEvent.type(panel.getByLabelText("Notes"), "Draft notes");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await panel.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await userEvent.click(add);
+    expect(await screen.findByLabelText("Notes")).toHaveValue("");
   });
 });
 

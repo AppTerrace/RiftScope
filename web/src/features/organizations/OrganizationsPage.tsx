@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import {
   Badge,
   Button,
@@ -228,7 +229,9 @@ function OrganizationPanel({
     ...(name.trim() !== org.name ? { name: name.trim() } : {}),
     ...(notes !== org.notes ? { notes } : {}),
   };
-  const dirty = Object.keys(changed).length > 0;
+  const dirty = canManage && Object.keys(changed).length > 0;
+  // Project links leave this page without dismissing the dialog first.
+  useUnsavedChanges({ dirty, what: "the organization" });
   const save = useMutation({
     mutationFn: () => api.patch<Organization>(`/organizations/${org.id}`, changed),
     onSuccess: (o) => {
@@ -253,11 +256,12 @@ function OrganizationPanel({
       className="max-w-[560px]"
       title={org.name}
       description={`Added ${stamp(org.created_at)}`}
+      dirty={dirty}
       footer={
         canManage ? (
           <>
             <DialogClose asChild>
-              <Button size="sm">Close</Button>
+              <Button size="sm">{dirty ? "Discard changes" : "Close"}</Button>
             </DialogClose>
             <Button
               type="submit"
@@ -416,6 +420,8 @@ function CreateOrgDialog({ disabled }: { disabled?: boolean }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", notes: "" });
+  const dirty = open && !!(form.name.trim() || form.notes.trim());
+  useUnsavedChanges({ dirty, what: "the new organization" });
   const create = useMutation({
     mutationFn: () => api.post<Organization>("/organizations", form),
     onSuccess: (o) => {
@@ -437,7 +443,10 @@ function CreateOrgDialog({ disabled }: { disabled?: boolean }) {
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (!o) create.reset();
+        if (!o) {
+          create.reset();
+          setForm({ name: "", notes: "" });
+        }
       }}
     >
       <Button variant="primary" disabled={disabled} onClick={() => setOpen(true)}>
@@ -446,10 +455,11 @@ function CreateOrgDialog({ disabled }: { disabled?: boolean }) {
       </Button>
       <DialogContent
         title="Add organization"
+        dirty={dirty}
         footer={
           <>
             <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
+              <Button size="sm">{dirty ? "Discard changes" : "Cancel"}</Button>
             </DialogClose>
             <Button type="submit" form="create-org" size="sm" variant="primary" loading={create.isPending}>
               Add organization

@@ -2524,6 +2524,14 @@ class ReportGenerateIn(BaseModel):
     target_ids: list[_uuid.UUID] | None = Field(default=None, max_length=1000)
 
 
+class ReportProjectOut(BaseModel):
+    """One project with reports visible to the current reader."""
+
+    id: _uuid.UUID
+    name: str
+    count: int
+
+
 class ReportTargetOut(BaseModel):
     id: _uuid.UUID
     hostname: str
@@ -2657,6 +2665,8 @@ class ReportIdentityOut(BaseModel):
 
 
 class ReportTextIn(BaseModel):
+    # Omit only for a new text. Edits and removals echo the version read.
+    revision: str | None = Field(default=None, max_length=64)
     # Empty removes the text: the generated one, where there is one, stands again.
     text: str = Field(default="", max_length=20000)
     # The approved AI draft the text was started from, where it was.
@@ -2664,6 +2674,7 @@ class ReportTextIn(BaseModel):
 
 
 class ReportTextOut(BaseModel):
+    revision: str
     section: str
     lang: ReportLang
     text: str

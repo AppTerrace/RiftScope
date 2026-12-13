@@ -195,7 +195,13 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         # Paged lists carry their total here; a cross-origin UI must be able to read it.
-        expose_headers=["X-Total-Count"],
+        expose_headers=[
+            "X-Total-Count",
+            "X-Audit-Last-Id",
+            "X-Audit-Through",
+            "X-Audit-More",
+            "X-Audit-Withheld",
+        ],
     )
     # Requests take their turn (app/admission.py) before any of the above runs.
     app.add_middleware(

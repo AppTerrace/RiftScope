@@ -29,8 +29,9 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, cast, func, select, tuple_
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from sqlalchemy.orm import Session, aliased
 
 from app import report_identity
 from app.enums import ReportFormat, ReportKind, ReportLang
@@ -69,17 +70,6 @@ def _scope_key(scope_targets: Iterable[dict] | None) -> str:
     return ",".join(sorted(str(t.get("id")) for t in scope_targets or []))
 
 
-def deliverable(report: Report) -> tuple:
-    """What a report is a version of."""
-    return (
-        report.project_id,
-        report.kind,
-        report.format,
-        report.lang,
-        _scope_key(report.scope_targets),
-    )
-
-
 def newest_version(
     db: Session,
     project_id: uuid.UUID,
@@ -104,38 +94,40 @@ def newest_version(
     return next((r for r in rows if _scope_key(r.scope_targets) == wanted), None)
 
 
-def superseded_ids(reports: Iterable[Report]) -> set[uuid.UUID]:
-    """Of ``reports`` — every report of the projects concerned — the ones a
-    later version of the same deliverable replaced."""
-    newest: dict[tuple, Report] = {}
-    rows = list(reports)
-    for report in rows:
-        held = newest.get(deliverable(report))
-        if held is None or (report.version, report.created_at) > (held.version, held.created_at):
-            newest[deliverable(report)] = report
-    keep = {r.id for r in newest.values()}
-    return {r.id for r in rows if r.id not in keep}
+def superseded_ids(db: Session, reports: Iterable[Report], user: User | None) -> set[uuid.UUID]:
+    """IDs on this page with a newer visible version anywhere in their history.
 
-
-def is_superseded(db: Session, report: Report) -> bool:
-    rows = db.scalars(
-        select(Report).where(
-            Report.project_id == report.project_id,
-            Report.kind == report.kind,
-            Report.format == report.format,
-            Report.lang == report.lang,
-            Report.version > report.version,
-        )
+    Project access has already been checked for the page. Compare the target
+    IDs as sets, independent of their order and of any hostname changes.
+    Only the release guard (no viewer) considers drafts unconditionally.
+    """
+    ids = [r.id for r in reports]
+    if not ids:
+        return set()
+    page = aliased(Report)
+    path = cast("$[*].id", JSONPATH)
+    scope = func.jsonb_path_query_array(page.scope_targets, path, type_=JSONB)
+    other = func.jsonb_path_query_array(Report.scope_targets, path, type_=JSONB)
+    newer = select(Report.id).where(
+        Report.project_id == page.project_id,
+        Report.kind == page.kind,
+        Report.format == page.format,
+        Report.lang == page.lang,
+        tuple_(Report.version, Report.created_at, Report.id)
+        > tuple_(page.version, page.created_at, page.id),
+        other.contains(scope),
+        scope.contains(other),
     )
-    mine = _scope_key(report.scope_targets)
-    return any(_scope_key(r.scope_targets) == mine for r in rows)
+    if user is not None:
+        newer = visible(newer, user)
+    return set(db.scalars(select(page.id).where(page.id.in_(ids), newer.exists())))
 
 
 def refusal(db: Session, report: Report, actor: User) -> str | None:
     """Why ``actor`` cannot release ``report`` now, or ``None`` if they can."""
     if report.released_at is not None:
         return "This report is already released"
-    if is_superseded(db, report):
+    if superseded_ids(db, [report], None):
         return "A newer version of this report exists: release that one"
     if report_identity.requires_separate_releaser(db) and report.generated_by == actor.id:
         return (

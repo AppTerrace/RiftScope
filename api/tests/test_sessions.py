@@ -546,3 +546,36 @@ def test_the_scanners_database_account_has_nothing_on_the_records() -> None:
     assert "user_sessions" in dbroles.SCANNER_NOTHING
     revoked = [s for s in dbroles.scanner_statements("rs_scan_x") if s.startswith("REVOKE ALL")]
     assert any("user_sessions" in s for s in revoked)
+
+
+def test_hourly_cleanup_includes_dormant_accounts_and_is_bounded(db, make_user) -> None:
+    from app import sweeps
+
+    dormant = make_user()
+    active = make_user(Role.LEAD)
+    now = datetime.now(UTC)
+    old = now - sessions.KEPT_AFTER_END - timedelta(days=1)
+    for user, label, expiry, end in [
+        (dormant, "expired", old, None),
+        (dormant, "ended", now, old),
+        (dormant, "recent", now, now),
+        (active, "live", now + timedelta(hours=1), None),
+    ]:
+        db.add(
+            UserSession(
+                user_id=user.id,
+                session_version=user.session_version,
+                method="password",
+                user_agent=label,
+                last_seen_at=old,
+                expires_at=expiry,
+                ended_at=end,
+            )
+        )
+    db.commit()
+    assert sessions.prune_expired(db, limit=1) == 1
+    db.commit()
+    assert sweeps.JOBS["session_retention"](db) == {"removed": 1}
+    assert sweeps.JOBS["session_retention"](db) == {"removed": 0}
+    assert [s.user_agent for s in _records(db, dormant)] == ["recent"]
+    assert [s.user_agent for s in _records(db, active)] == ["live"]

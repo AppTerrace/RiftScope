@@ -124,12 +124,21 @@ base component and token.
 
 ## Checks
 
+Use a dedicated, disposable PostgreSQL database for tests. The test suite
+drops and recreates it. Keep the development URL in the server shell. In a
+separate shell set `RS_DATABASE_URL` to a database ending in `_test` and
+clear `RS_MIGRATION_DATABASE_URL` so Alembic uses the same database.
+The local gate reserves `riftscope_gate_m`, `riftscope_gate_q` and numbered
+`riftscope_gate_N` databases for the migration check and test shards.
+
 ```bash
-# API
-cd api && uv run ruff check . && uv run mypy app && uv run pytest
+# API, from the repository root, using the local development PostgreSQL role
+export RS_DATABASE_URL=postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope_test
+export RS_MIGRATION_DATABASE_URL=
+(cd api && uv run ruff check . && uv run mypy app && uv run pytest)
 
 # Web
-cd web && pnpm lint && pnpm exec tsc -b && pnpm test && pnpm build
+(cd web && pnpm lint && pnpm exec tsc -b && pnpm test && pnpm build)
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of the above plus a Docker Compose smoke

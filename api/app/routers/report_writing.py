@@ -10,6 +10,7 @@ a report until a person has saved it as theirs.
 
 import hashlib
 import uuid
+from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -20,7 +21,7 @@ from app import audit, entitlements
 from app.ai.types import AgentKind, ProposalStatus
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import ReportLang
-from app.models import AiProposal, ProjectReportText, ProjectTester, User
+from app.models import AiProposal, Project, ProjectReportText, ProjectTester, User
 from app.rbac import Permission
 from app.reporting import firm
 from app.schemas import (
@@ -44,8 +45,15 @@ def _name(user: User | None) -> str:
     return (user.name or user.email) if user is not None else ""
 
 
+def _revision(row: ProjectReportText) -> str:
+    # Include identity so a deleted and recreated text has a new revision.
+    updated = row.updated_at.astimezone(UTC).isoformat()
+    return hashlib.sha256(f"{row.id}:{updated}:{row.written_by}:{row.text}".encode()).hexdigest()
+
+
 def _text_out(row: ProjectReportText) -> ReportTextOut:
     return ReportTextOut(
+        revision=_revision(row),
         section=row.section,
         lang=ReportLang(row.lang),
         text=row.text,
@@ -117,7 +125,8 @@ def save_text(
     """Save what a person wrote for one section in one language. The person
     saving it is the one a report names. An empty text removes it, and the
     generated text, where there is one, stands again. Reports already
-    generated keep what they were generated with."""
+    generated keep what they were generated with. Supply the revision read
+    for an edit or removal. A stale write returns 409 without changing it."""
     eng = get_project_or_404(db, actor, project_id)
     if section not in firm.SECTIONS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such section of a report")
@@ -126,6 +135,11 @@ def save_text(
         proposal = db.get(AiProposal, body.from_proposal_id)
         if proposal is None or proposal.project_id != eng.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found in this project")
+    # Serialize the read/check/write, including two authors creating the
+    # same section when there is no text row yet to lock.
+    lock = select(Project.id).where(Project.id == eng.id).with_for_update(key_share=True)
+    if db.scalar(lock) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     row = db.scalar(
         select(ProjectReportText).where(
             ProjectReportText.project_id == eng.id,
@@ -133,9 +147,13 @@ def save_text(
             ProjectReportText.lang == lang.value,
         )
     )
+    if body.revision != (_revision(row) if row else None) or (not text and row is None):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This section has changed. Compare your draft with the latest text before saving.",
+        )
     if not text:
-        if row is not None:
-            db.delete(row)
+        db.delete(row)
     elif row is None:
         row = ProjectReportText(
             project_id=eng.id,
@@ -148,7 +166,7 @@ def save_text(
         db.add(row)
     else:
         row.text = text
-        row.written_by = actor.id
+        row.writer = actor
         if body.from_proposal_id is not None:
             row.from_proposal_id = body.from_proposal_id
     audit.record(
@@ -171,11 +189,12 @@ def save_text(
             ),
         },
     )
+    # Return the revision we saved, even if a second transaction writes
+    # immediately after this one commits.
+    db.flush()
+    result = _text_out(row) if text and row is not None else None
     db.commit()
-    if not text or row is None:
-        return None
-    db.refresh(row)
-    return _text_out(row)
+    return result
 
 
 # ── testers ──────────────────────────────────────────────────────────────────

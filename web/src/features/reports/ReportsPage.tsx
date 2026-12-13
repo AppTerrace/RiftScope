@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, FilePlus2, FileText, RotateCw } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -30,8 +30,7 @@ import { api } from "@/lib/api";
 import { dayTime } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_KIND } from "@/lib/labels";
 import type { Report, ReportKind } from "@/lib/types";
-import { usePagination } from "@/lib/usePagination";
-import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
+import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { GenerateReportDialog } from "./GenerateReportDialog";
 import { REPORT_LANGUAGE } from "./language";
 import { useRegenerateReport } from "./regenerate";
@@ -58,12 +57,12 @@ function OutOfDate() {
 }
 
 /** "3 reports from 2 projects · 1 out of date": how the reports stand. */
-function standing(reports: readonly Report[], projects: number): string | undefined {
-  if (reports.length === 0) return undefined;
+function standing(reports: readonly Report[], total: number, projects: number): string | undefined {
+  if (total === 0) return undefined;
   const outdated = reports.filter((r) => !r.up_to_date).length;
   return [
-    `${numbers.format(reports.length)} report${reports.length === 1 ? "" : "s"} from ${numbers.format(projects)} project${projects === 1 ? "" : "s"}`,
-    outdated > 0 && `${numbers.format(outdated)} out of date`,
+    `${numbers.format(total)} report${total === 1 ? "" : "s"} from ${numbers.format(projects)} project${projects === 1 ? "" : "s"}`,
+    outdated > 0 && `${numbers.format(outdated)} out of date${reports.length < total ? " on this page" : ""}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -75,37 +74,55 @@ export function ReportsPage() {
   const { can } = useAuth();
   const canGenerate = can("reports:generate");
   const [params, setParams] = useQueryState({ q: "", project: ANY, kind: ANY, new: "" });
-  const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
-  const query = useQuery({
-    queryKey: ["reports", "all"],
-    queryFn: () => api.get<Report[]>("/reports?limit=500"),
+  const [requested, setPage] = useState(1);
+  const filter = (patch: Partial<typeof params>) => {
+    setPage(1);
+    setParams(patch);
+  };
+  // Keep typing local while a navigation is pending. A palette link or Clear
+  // filters can replace the query while this page is already open.
+  const [search, setSearch] = useState(params.q);
+  const [urlQuery, setUrlQuery] = useState(params.q);
+  if (urlQuery !== params.q) {
+    setUrlQuery(params.q);
+    setSearch(params.q);
+  }
+  useEffect(() => {
+    if (search === params.q) return;
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setParams({ q: search });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search, params.q, setParams]);
+
+  // A project with no reports on the current page is still a filter choice.
+  const choices = useQuery({
+    queryKey: ["reports", "projects"],
+    queryFn: () => api.get<{ id: string; name: string; count: number }[]>("/reports/projects"),
   });
-  const reports = useMemo(() => query.data ?? [], [query.data]);
-
-  // The projects that have reports, by name, for the filter.
-  const projects = useMemo(() => {
-    const byId = new Map<string, string>();
-    for (const r of reports) byId.set(r.project_id, r.project_name || "Project");
-    return [...byId.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [reports]);
-  const project = projects.some(([id]) => id === params.project) ? params.project : ANY;
+  const projects = choices.data ?? [];
+  const all = projects.reduce((n, p) => n + p.count, 0);
+  const project = projects.some((p) => p.id === params.project) ? params.project : ANY;
   const kind = oneOf<ReportKind | typeof ANY>(params.kind, [ANY, ...KINDS], ANY);
-
-  const shown = useMemo(() => {
-    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return reports.filter((r) => {
-      if (project !== ANY && r.project_id !== project) return false;
-      if (kind !== ANY && r.kind !== kind) return false;
-      if (words.length === 0) return true;
-      const hay = [r.title, r.project_name, r.filename, r.generated_by_name, REPORT_KIND[r.kind].label]
-        .join(" ")
-        .toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-  }, [reports, project, kind, search]);
-  const paging = usePagination(shown, PAGE);
-  const filtered = project !== ANY || kind !== ANY || search.trim() !== "";
-  const projectCount = projects.length;
+  const q = params.q.trim();
+  const query = useQuery({
+    queryKey: ["reports", "page", { project, kind, q, requested }],
+    enabled: params.project === ANY || choices.isSuccess,
+    queryFn: () => {
+      const p = new URLSearchParams({ limit: String(PAGE), offset: String((requested - 1) * PAGE) });
+      if (project !== ANY) p.set("project_id", project);
+      if (kind !== ANY) p.set("kind", kind);
+      if (q) p.set("q", q);
+      return api.getPage<Report>(`/reports?${p}`);
+    },
+    placeholderData: keepPreviousData,
+  });
+  const reports = query.data?.items ?? [];
+  const total = query.data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE));
+  if (query.data && !query.isPlaceholderData && requested > pageCount) setPage(pageCount);
+  const filtered = project !== ANY || kind !== ANY || q !== "";
   const regenerate = useRegenerateReport();
   // /reports?new=1 opens Generate report (the N R shortcut, the command palette).
   const generating = canGenerate && params.new === "1";
@@ -119,31 +136,31 @@ export function ReportsPage() {
     <div>
       <PageHeader
         title="Reports"
-        description={query.data ? standing(reports, projectCount) : undefined}
+        description={query.data ? standing(reports, all, projects.length) : undefined}
         info="Every report is built from a project's stored findings: an executive summary, a technical report, a tracker export, a delta or a closure letter. Out of date means the findings, or their status, severity or priority, changed after it was generated; Regenerate makes it again with the same options, as the next version. A report is a draft until a person releases it in its project; client viewers see released reports only."
         actions={canGenerate && generateButton}
       />
       <PageBody>
         <Panel className="@container overflow-hidden">
-          {reports.length > 0 && (
+          {all > 0 && (
             <PanelToolbar>
               <div className="w-full @2xl:w-64">
                 <SearchInput value={search} onChange={setSearch} label="Search reports" placeholder="Search reports" />
               </div>
-              <Select value={project} onValueChange={(v) => setParams({ project: v })}>
+              <Select value={project} onValueChange={(v) => filter({ project: v })}>
                 <SelectTrigger aria-label="Project" className="w-full @2xl:w-56">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={ANY}>All projects</SelectItem>
-                  {projects.map(([id, name]) => (
+                  {projects.map(({ id, name }) => (
                     <SelectItem key={id} value={id}>
                       {name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={kind} onValueChange={(v) => setParams({ kind: v })}>
+              <Select value={kind} onValueChange={(v) => filter({ kind: v })}>
                 <SelectTrigger aria-label="Kind" className="w-full @2xl:w-48">
                   <SelectValue />
                 </SelectTrigger>
@@ -158,11 +175,13 @@ export function ReportsPage() {
               </Select>
             </PanelToolbar>
           )}
-          {query.isPending ? (
+          {choices.isError ? (
+            <ErrorState message={choices.error.message} onRetry={() => void choices.refetch()} />
+          ) : query.isPending || choices.isPending ? (
             <TableSkeleton rows={4} cols={5} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-          ) : reports.length === 0 ? (
+          ) : all === 0 ? (
             <EmptyState
               icon={FileText}
               title="No reports yet"
@@ -181,7 +200,7 @@ export function ReportsPage() {
                 ) : undefined
               }
             />
-          ) : shown.length === 0 ? (
+          ) : reports.length === 0 ? (
             <EmptyState
               icon={FileText}
               title="No report matches"
@@ -189,10 +208,7 @@ export function ReportsPage() {
                 filtered ? (
                   <Button
                     size="sm"
-                    onClick={() => {
-                      setSearch("");
-                      setParams({ q: "", project: ANY, kind: ANY });
-                    }}
+                    onClick={() => filter({ q: "", project: ANY, kind: ANY })}
                   >
                     Clear filters
                   </Button>
@@ -224,7 +240,7 @@ export function ReportsPage() {
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {paging.pageItems.map((r) => {
+                  {reports.map((r) => {
                     const scope = reportScope(r);
                     return (
                       <Tr key={r.id}>
@@ -296,7 +312,7 @@ export function ReportsPage() {
                   })}
                 </Tbody>
               </Table>
-              <Pagination {...paging} />
+              <Pagination page={requested} pageCount={pageCount} total={total} pageSize={PAGE} setPage={setPage} />
             </>
           )}
         </Panel>

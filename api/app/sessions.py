@@ -223,6 +223,25 @@ def end_all(
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def _past_retention(now: datetime) -> ColumnElement[bool]:
+    return func.coalesce(UserSession.ended_at, UserSession.expires_at) < now - KEPT_AFTER_END
+
+
+def prune_expired(db: Session, *, limit: int = 5000) -> int:
+    """Remove a bounded batch, including accounts that never sign in again."""
+    old = (
+        select(UserSession.id)
+        .where(_past_retention(datetime.now(UTC)))
+        .order_by(func.coalesce(UserSession.ended_at, UserSession.expires_at), UserSession.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    removed = db.scalars(
+        delete(UserSession).where(UserSession.id.in_(old)).returning(UserSession.id)
+    ).all()
+    return len(removed)
+
+
 def issue_session(
     response: Response,
     user: User,
@@ -247,7 +266,7 @@ def issue_session(
     db.execute(
         delete(UserSession).where(
             UserSession.user_id == user.id,
-            func.coalesce(UserSession.ended_at, UserSession.expires_at) < now - KEPT_AFTER_END,
+            _past_retention(now),
         )
     )
     record = UserSession(
