@@ -62,3 +62,37 @@ def test_only_who_may_read_the_log_may_take_it(client, make_user, login) -> None
     assert client.get("/api/audit/export").status_code == 403
     login(make_user(Role.CLIENT_VIEWER))
     assert client.get("/api/audit/export").status_code == 403
+
+
+def test_export_with_fixed_upper_id_finishes_even_while_events_arrive(
+    client, make_user, login, db
+) -> None:
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    for _ in range(3):
+        audit.record(db, actor=admin, action="before", entity_type="x")
+    db.commit()
+    page = client.get("/api/audit/export?limit=1")
+    bound = int(page.headers["x-audit-through"])
+    entries = _lines(page)
+    for _ in range(10):
+        if page.headers["x-audit-more"] == "false":
+            break
+        audit.record(db, actor=admin, action="later", entity_type="x")
+        db.commit()
+        page = client.get(
+            "/api/audit/export",
+            params={"after": entries[-1]["id"], "limit": 1, "through": bound},
+        )
+        assert int(page.headers["x-audit-through"]) == bound
+        entries.extend(_lines(page))
+    assert page.headers["x-audit-more"] == "false"
+    assert entries[-1]["id"] == bound
+    assert [e["action"] for e in entries].count("before") == 3
+    assert all(a["hash"] == b["prev_hash"] for a, b in zip(entries, entries[1:], strict=False))
+    assert not {"later", "audit.export"}.intersection(e["action"] for e in entries)
+    empty = client.get(f"/api/audit/export?after={bound}&through={bound}")
+    assert not empty.content and empty.headers["x-audit-more"] == "false"
+    next_batch = client.get(f"/api/audit/export?after={bound}")
+    assert {"later", "audit.export"} <= {e["action"] for e in _lines(next_batch)}
+    assert client.get("/api/audit/export?through=-1").status_code == 422

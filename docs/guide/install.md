@@ -223,6 +223,15 @@ the network over plain HTTP: `RS_AUDIT_FORWARD_ALLOW_HTTP=true`. A private CA:
 `RS_AUDIT_FORWARD_CA_FILE`. A collector named for the first time gets the
 whole log; `RS_AUDIT_FORWARD_START=now` starts it at the newest entry.
 
+For a finite archive, request `GET /api/audit/export` and keep the first
+response's `X-Audit-Through` value. While `X-Audit-More` is true, pass that
+same value as `through` and the most recent `X-Audit-Last-Id` as `after`.
+For example, the next page might be `/api/audit/export?after=50&through=120&limit=50`.
+Start the next archive with only `after` set to the last ID you saved.
+This picks up events written during the export, including the export requests
+themselves. Leaving out `through` on every page follows the live log and may
+never catch up at a page size of one.
+
 The collector can check that nothing was changed or left out. Each line holds
 `prev_hash` and `hash`; the first entry's `prev_hash` is `genesis`:
 
@@ -508,7 +517,8 @@ person at the provider stops their next sign-in; to end what they have open
 now, end their sessions here or turn the account off.
 
 Records of sessions are kept for 30 days after the session ended, then
-removed at the account's next sign-in. They are part of what **What is
+removed at the account's next sign-in or by the hourly background job,
+which removes up to 5,000 records per pass across all accounts. They are part of what **What is
 held about me** shows, and go when an account's personal data is erased.
 
 ## Keys

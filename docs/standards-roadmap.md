@@ -340,7 +340,7 @@ The matrix's rows say, at HEAD, what each requirement has and what it still lack
 
 **Missing in the ASVS annex.** V6.5.2: recovery codes are stored as SHA-256, not with a password hash. V16.1.1: there is no inventory of the logs.
 
-**Session records.** Records of a session that ended more than 30 days ago are removed at that account's next sign-in. An account that never signs in again keeps them until it is erased. A periodic removal would close that.
+**Session records (13 December update).** Sign-in removes session records that ended more than 30 days ago. An hourly sweep also removes up to 5,000 such records across accounts, including those whose owners never sign in again.
 
 **Update Server, second signing key.** As built: once a second key is set, a revocation list must carry both signatures; a role's first key stays Ed25519; `GET /v1/keys` lists the Ed25519 keys only; the second key is read from a file, not from a variable; the console's pages were not changed for it. The Update Server does not yet build or check the check entries (`checks.yaml`) that P2-3 lets a release of the Nuclei templates carry.
 

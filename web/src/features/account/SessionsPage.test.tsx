@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "@/lib/types";
 import type { SessionRow } from "@/lib/types_platform";
 import { apiError, renderApp, stubApi } from "@/test/harness";
-import { browserLabel, SessionsPage } from "./SessionsPage";
+import { browserLabel } from "./browserLabel";
+import { SessionsPage } from "./SessionsPage";
 
 const ME = { id: "u1", email: "maya@example.test", name: "Maya Okafor" } as Me;
 const FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";

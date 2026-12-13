@@ -2,6 +2,7 @@
 is looking.
 
 Once an hour (``JOBS``):
+  - old session records are removed across all accounts;
   - risk acceptances past their date return to ``open``, and the ones about to
     expire are announced (``app/risk_acceptance.py``);
   - findings a false-positive rule marked return to ``open`` once the rule has
@@ -138,6 +139,14 @@ def _audit_checkpoint(db: Session) -> dict[str, Any]:
     return audit_checkpoints.sweep(db)
 
 
+def _session_retention(db: Session) -> dict[str, int]:
+    from app import sessions
+
+    removed = sessions.prune_expired(db)
+    db.commit()
+    return {"removed": removed}
+
+
 def _retention(db: Session) -> dict[str, int]:
     """Remove what is past the retention period an administrator set for
     its class (app/retention.py). Nothing where none is set."""
@@ -151,6 +160,7 @@ JOBS: dict[str, Job] = {
     "audit_checkpoint": _audit_checkpoint,
     "request_log_retention": _request_log_retention,
     "retention": _retention,
+    "session_retention": _session_retention,
     "risk_acceptance": _risk_acceptance,
     "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,

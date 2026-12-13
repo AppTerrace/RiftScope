@@ -249,6 +249,20 @@ def test_the_export_keeps_a_withheld_entry_s_place_in_the_chain(db, make_user, m
     ).first()
     assert last is not None and last.details["withheld"] == 2
 
+    # With a fixed endpoint the same chain, including both placeholders,
+    # can be read one entry at a time despite the intervening exports.
+    reader = _client_for(outsider)
+    after = 0
+    for expected in lines:
+        page = reader.get(
+            "/api/audit/export",
+            params={"after": after, "limit": 1, "through": r.headers["X-Audit-Through"]},
+        )
+        assert [json.loads(item) for item in page.text.splitlines()] == [expected]
+        after = int(page.headers["X-Audit-Last-Id"])
+        assert after == expected["id"]
+        assert page.headers["X-Audit-More"] == str(after < lines[-1]["id"]).lower()
+
 
 def test_the_scan_monitor_counts_a_restricted_project_s_scan_and_does_not_show_it(
     db, make_user, make_target
