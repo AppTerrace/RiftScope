@@ -456,11 +456,60 @@ def test_a_persons_text_stands_in_the_report_marked_as_theirs_in_its_language(
     assert t("id", "sec.conclusion") not in text
 
     # Taken away, the generated text stands as before.
-    assert _write(client, project_id, "executive_summary", "en", "  ").json() is None
+    revision = next(
+        r["revision"] for r in listed if r["section"] == "executive_summary" and r["lang"] == "en"
+    )
+    removed = _write(client, project_id, "executive_summary", "en", "  ", revision=revision)
+    assert removed.status_code == 200 and removed.json() is None
     plain = _text(html_r.render_html(_dataset(db, project_id, "en"), "executive", "en"))
     assert generated in plain and "Written by" not in plain.split("Conclusion")[0]
     actions = set(db.scalars(select(AuditLog.action)))
     assert {"project.report_text", "project.report_text_remove"} <= actions
+
+
+def test_report_text_conflicts_protect_edits_and_deletions(client, login, make_user, scene):
+    lead, target = scene
+    login(lead)
+    args = (client, target.project_id, "conclusion", "en")
+    first = _write(*args, "Original").json()["revision"]
+    login(make_user(Role.ADMIN))
+    assert _write(*args, "Blind overwrite").status_code == 409
+    assert _write(*args, "").status_code == 409
+    changed = _write(*args, "Amended", revision=first).json()
+    assert changed["written_by_name"] == "Admin"
+    assert changed["revision"] != first
+    assert _write(*args, "Stale", revision=first).status_code == 409
+    assert _write(*args, "", revision=first).status_code == 409
+    assert client.get(f"/api/projects/{target.project_id}/report-texts").json() == [changed]
+    assert _write(*args, "", revision=changed["revision"]).status_code == 200
+    assert _write(*args, "Stale", revision=changed["revision"]).status_code == 409
+    assert client.get(f"/api/projects/{target.project_id}/report-texts").json() == []
+
+
+def test_two_report_writers_cannot_both_create_or_change_one_revision(client, login, scene):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi.testclient import TestClient
+
+    lead, target = scene
+    project_id = target.project_id
+    login(lead)
+    revision = None
+    start = Barrier(2, timeout=10)
+
+    def write(value):
+        tab = TestClient(client.app, cookies=client.cookies, headers=client.headers)
+        start.wait()
+        return _write(tab, project_id, "conclusion", "en", value, revision=revision)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for texts in (["First", "Other"], ["Edit A", "Edit B"]):
+            responses = list(pool.map(write, texts))
+            assert sorted(r.status_code for r in responses) == [200, 409]
+            saved = next(r.json() for r in responses if r.status_code == 200)
+            assert client.get(f"/api/projects/{project_id}/report-texts").json() == [saved]
+            revision = saved["revision"]
 
 
 def test_where_nobody_wrote_the_report_reads_as_before(db, scene) -> None:

@@ -32,13 +32,23 @@ Current = dict[str, tuple[str, str, str, str | None, str]]
 def current_findings(db: Session, project_id: uuid.UUID) -> Current:
     """The findings a report of the whole project would list now — the same
     choice app/reporting/dataset.py makes."""
-    findings = list(db.scalars(select(Finding).where(Finding.project_id == project_id)))
+    return for_projects(db, {project_id})[project_id]
+
+
+def for_projects(db: Session, projects: set[uuid.UUID]) -> dict[uuid.UUID, Current]:
+    """Read each input to freshness once across the projects on this page."""
+    current: dict[uuid.UUID, Current] = {pid: {} for pid in projects}
+    findings = list(db.scalars(select(Finding).where(Finding.project_id.in_(projects))))
+    if not findings:
+        return current
     latest = latest_scans(db, {f.target_id for f in findings})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
     # What stands behind each, read as a report reads it (app/signoff.py).
-    behind = signoff.states(db, project_id)
-    return {
-        str(f.id): (
+    behind = signoff.states_for_projects(db, projects)
+    for f in findings:
+        if triage.lead(f) or (triage.is_active(f.status) and not in_latest_scan(f, latest, apk)):
+            continue
+        current[f.project_id][str(f.id)] = (
             str(f.target_id),
             f.status.value,
             f.severity.value,
@@ -47,10 +57,7 @@ def current_findings(db: Session, project_id: uuid.UUID) -> Current:
                 f.status, f.signed_off_at is not None, behind.get(f.id, f.evidence_state)
             ),
         )
-        for f in findings
-        # A lead is in no report's body, so it is in no report's snapshot.
-        if not triage.lead(f) and (in_latest_scan(f, latest, apk) or not triage.is_active(f.status))
-    }
+    return current
 
 
 def up_to_date(report: Report, current: Current) -> bool:

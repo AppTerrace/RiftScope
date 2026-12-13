@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import {
   Button,
   Dialog,
@@ -67,8 +68,16 @@ export function ReportContent({ projectId }: { projectId: string }) {
         </InfoTip>
       </div>
       <ul className="divide-y divide-border">
-        {SECTIONS.map((section) => {
+        {texts.isPending && <li role="status" className="px-3.5 py-2 text-sm">Loading report text…</li>}
+        {texts.isError && (
+          <li role="alert" className="flex items-center justify-between gap-3 px-3.5 py-2 text-sm">
+            Couldn’t load the saved report text.
+            <Button size="sm" onClick={() => void texts.refetch()}>Retry</Button>
+          </li>
+        )}
+        {texts.isSuccess && SECTIONS.map((section) => {
           const langs = written(section);
+          const action = langs.length > 0 ? "Edit" : "Write";
           return (
             <li key={section} className="flex items-center justify-between gap-3 px-3.5 py-2">
               <span className="min-w-0 text-sm">
@@ -79,8 +88,8 @@ export function ReportContent({ projectId }: { projectId: string }) {
                     : REPORT_SECTIONS[section].unwritten}
                 </span>
               </span>
-              <Button size="sm" onClick={() => setEditing(section)} aria-label={`Write ${REPORT_SECTIONS[section].label}`}>
-                {langs.length > 0 ? "Edit" : "Write"}
+              <Button size="sm" onClick={() => setEditing(section)} aria-label={`${action} ${REPORT_SECTIONS[section].label}`}>
+                {action}
               </Button>
             </li>
           );
@@ -95,11 +104,14 @@ export function ReportContent({ projectId }: { projectId: string }) {
           </Button>
         </li>
       </ul>
-      {editing && editing !== "testers" && (
+      {editing && editing !== "testers" && texts.data && (
         <ReportTextDialog
+          key={projectId}
           projectId={projectId}
           section={editing}
-          texts={texts.data ?? []}
+          texts={texts.data}
+          failed={texts.isError}
+          retry={() => void texts.refetch()}
           onClose={() => setEditing(null)}
         />
       )}
@@ -117,15 +129,21 @@ function ReportTextDialog({
   projectId,
   section,
   texts,
+  failed,
+  retry,
   onClose,
 }: {
   projectId: string;
   section: ReportSection;
   texts: ReportText[];
+  failed: boolean;
+  retry: () => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const saved = (l: ReportLang) => texts.find((t) => t.section === section && t.lang === l);
+  // A refetch can change the comparison copy, never the revision the author edited.
+  const [baseline, setBaseline] = useState(texts);
+  const saved = (l: ReportLang) => baseline.find((t) => t.section === section && t.lang === l);
   const [lang, setLang] = useState<ReportLang>("en");
   const [drafts, setDrafts] = useState<Record<ReportLang, string>>({
     en: saved("en")?.text ?? "",
@@ -134,10 +152,26 @@ function ReportTextDialog({
   // The proposal a text was started from, per language, until it is saved.
   const [from, setFrom] = useState<Partial<Record<ReportLang, string>>>({});
   const current = saved(lang);
+  const latest = texts.find((t) => t.section === section && t.lang === lang);
+  const conflict = current?.revision !== latest?.revision;
   const text = drafts[lang];
   const changed = text.trim() !== (current?.text ?? "");
   // Written in either language and not saved: closing would throw it away.
   const unsaved = REPORT_LANGS.some((l) => drafts[l].trim() !== (saved(l)?.text ?? ""));
+  useUnsavedChanges({ dirty: unsaved, what: "the report text" });
+
+  function replace(rows: ReportText[], value?: ReportText | null) {
+    const rest = rows.filter((t) => t.section !== section || t.lang !== lang);
+    return value ? [...rest, value] : rest;
+  }
+
+  function accept(value?: ReportText | null, keepDraft = false) {
+    setBaseline((rows) => replace(rows, value));
+    if (!keepDraft) {
+      setDrafts((d) => ({ ...d, [lang]: value?.text ?? "" }));
+      setFrom((f) => ({ ...f, [lang]: undefined }));
+    }
+  }
 
   const aiDraft = useQuery({
     queryKey: ["report-ai-draft", projectId],
@@ -148,21 +182,29 @@ function ReportTextDialog({
     mutationFn: (value: string) =>
       api.putJson<ReportText | null>(`/projects/${projectId}/report-texts/${section}/${lang}`, {
         text: value,
+        revision: current?.revision,
         from_proposal_id: value.trim() ? (from[lang] ?? null) : null,
       }),
-    onSuccess: (out) => {
-      void qc.invalidateQueries({ queryKey: textKey(projectId) });
-      if (!out) setDrafts((d) => ({ ...d, [lang]: "" }));
+    onSuccess: async (out) => {
+      const queryKey = textKey(projectId);
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ReportText[]>(queryKey, (rows) => replace(rows ?? texts, out));
+      accept(out);
       toast(out ? "Text saved" : "Text removed", {
         tone: "success",
         description: `${REPORT_SECTIONS[section].label} · ${REPORT_LANGUAGE[lang]}`,
       });
     },
-    onError: (e) => toast("Couldn't save the text", { tone: "error", description: (e as ApiError).message }),
+    onError: async (e) => {
+      if (e instanceof ApiError && e.status === 409) {
+        await qc.invalidateQueries({ queryKey: textKey(projectId) });
+      }
+      toast("Couldn't save the text", { tone: "error", description: e.message });
+    },
   });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
       <DialogContent
         className="max-w-[640px]"
         title={REPORT_SECTIONS[section].label}
@@ -170,7 +212,7 @@ function ReportTextDialog({
         footer={
           <>
             {current && (
-              <Button size="sm" variant="ghost" className="mr-auto" disabled={save.isPending} onClick={() => save.mutate("")}>
+              <Button size="sm" variant="ghost" className="mr-auto" disabled={save.isPending || conflict || failed} onClick={() => save.mutate("")}>
                 <Trash2 /> Remove
               </Button>
             )}
@@ -180,7 +222,7 @@ function ReportTextDialog({
             <Button
               size="sm"
               variant="primary"
-              disabled={!changed || !text.trim()}
+              disabled={!changed || !text.trim() || conflict || failed}
               loading={save.isPending}
               onClick={() => save.mutate(text)}
             >
@@ -194,13 +236,14 @@ function ReportTextDialog({
             <Segmented<ReportLang>
               label="Language of the text"
               value={lang}
-              onChange={setLang}
+              onChange={(next) => !save.isPending && setLang(next)}
               options={REPORT_LANGS.map((l) => ({ value: l, label: REPORT_LANGUAGE[l] }))}
             />
             {section === "executive_summary" && aiDraft.data && (
               <span className="flex items-center gap-1.5">
                 <Button
                   size="sm"
+                  disabled={save.isPending}
                   onClick={() => {
                     setDrafts((d) => ({ ...d, [lang]: aiDraft.data!.text }));
                     setFrom((f) => ({ ...f, [lang]: aiDraft.data!.proposal_id }));
@@ -215,6 +258,24 @@ function ReportTextDialog({
               </span>
             )}
           </div>
+          {failed ? (
+            <div role="alert" className="space-y-2 text-sm">
+              <p>Couldn’t check the latest text. Your draft is still here.</p>
+              <Button size="sm" onClick={retry}>Retry</Button>
+            </div>
+          ) : conflict && (
+            <div role="alert" className="space-y-2 rounded-md border border-border p-3 text-sm">
+              <p>This section changed while you were editing. Compare it with your draft below.</p>
+              <p className="font-medium">{latest ? `Latest text by ${latest.written_by_name}` : "The saved text was removed."}</p>
+              {latest && <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{latest.text}</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={save.isPending} onClick={() => accept(latest, true)}>Keep my draft</Button>
+                <Button size="sm" disabled={save.isPending} onClick={() => accept(latest)}>
+                  {latest ? "Use latest text" : "Discard my draft"}
+                </Button>
+              </div>
+            </div>
+          )}
           <Field
             id="report-text"
             label={`${REPORT_SECTIONS[section].label} · ${REPORT_LANGUAGE[lang]}`}
@@ -228,6 +289,7 @@ function ReportTextDialog({
             <textarea
               id="report-text"
               rows={12}
+              readOnly={save.isPending}
               maxLength={MAX_REPORT_TEXT}
               className={cn(area, "min-h-[12rem]")}
               value={text}

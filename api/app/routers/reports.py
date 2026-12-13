@@ -8,7 +8,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import undefer
 
 from app import audit, evidence_integrity, practice, report_identity
@@ -22,8 +22,8 @@ from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.html import DOCUMENT_CSP
 from app.reporting.pdf import PdfUnavailable
-from app.schemas import ReportGenerateIn, ReportOut
-from app.scoping import get_project_or_404, visible_projects
+from app.schemas import ReportGenerateIn, ReportOut, ReportProjectOut
+from app.scoping import get_project_or_404, is_restricted, visible_projects
 from app.serializers import report_out
 
 router = APIRouter(tags=["reports"])
@@ -104,42 +104,78 @@ def report_schema(name: str, version: str, _user: Reader) -> Response:
     )
 
 
+@router.get("/reports/projects", response_model=list[ReportProjectOut])
+def report_projects(user: Reader, db: DbSession) -> list[ReportProjectOut]:
+    """Filter choices and totals across all visible reports, independent of paging."""
+    stmt = (
+        select(Project.id, Project.name, func.count(Report.id))
+        .join(Report, Report.project_id == Project.id)
+        .group_by(Project.id, Project.name)
+        .order_by(func.lower(Project.name), Project.id)
+    )
+    rows = db.execute(releases.visible(visible_projects(stmt, user), user))
+    return [ReportProjectOut(id=pid, name=name, count=count) for pid, name, count in rows]
+
+
+# Match the labels shown in the Reports page, including for translated titles.
+_KIND_NAMES = {
+    ReportKind.EXECUTIVE: "Executive summary",
+    ReportKind.TECHNICAL: "Technical report",
+    ReportKind.TRACKER: "Tracker export",
+    ReportKind.DELTA: "Delta report",
+    ReportKind.CLOSURE: "Closure letter",
+}
+
+
 @router.get("/reports", response_model=list[ReportOut])
 def list_all_reports(
     user: Reader,
     db: DbSession,
+    response: Response,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str, Query(max_length=500)] = "",
+    project_id: uuid.UUID | None = None,
+    kind: ReportKind | None = None,
 ) -> list[ReportOut]:
-    """The reports of every project ``user`` can see, newest first (the Reports
-    page). Each names its project. The client's side is shown released
-    reports only (app/reporting/release.py)."""
-    project_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
-    reports = list(
-        db.scalars(
-            releases.visible(select(Report), user)
-            .where(Report.project_id.in_(project_ids))
-            .order_by(Report.created_at.desc())
-            .limit(limit)
+    """Search visible reports before paging. X-Total-Count counts all matches."""
+    stmt = select(Report, Project.name).join(Project, Project.id == Report.project_id)
+    stmt = releases.visible(visible_projects(stmt, user), user)
+    if project_id:
+        stmt = stmt.where(Report.project_id == project_id)
+    if kind:
+        stmt = stmt.where(Report.kind == kind)
+    if words := q.split():
+        # Match only the name visible to the reader (serializers._generated_by).
+        author = (
+            User.name
+            if is_restricted(user)
+            else func.coalesce(func.nullif(User.name, ""), User.email)
         )
-    )
-    if not reports:
+        stmt = stmt.join(User, User.id == Report.generated_by)
+        text = func.concat_ws(
+            " ",
+            Report.title,
+            Project.name,
+            Report.filename,
+            author,
+            case(_KIND_NAMES, value=Report.kind),
+        )
+        for word in dict.fromkeys(words):
+            stmt = stmt.where(text.icontains(word, autoescape=True))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    response.headers["X-Total-Count"] = str(total)
+    rows = db.execute(
+        stmt.order_by(Report.created_at.desc(), Report.id.desc()).limit(limit).offset(offset)
+    ).all()
+    if not rows:
         return []
-    names = dict(
-        db.execute(
-            select(Project.id, Project.name).where(Project.id.in_({r.project_id for r in reports}))
-        ).all()
-    )
-    current = {pid: freshness.current_findings(db, pid) for pid in names}
-    # Whether a later version exists is asked of every report of the projects
-    # listed, not only of the page shown.
-    replaced = releases.superseded_ids(
-        db.scalars(
-            releases.visible(select(Report), user).where(Report.project_id.in_(names.keys()))
-        )
-    )
+    reports = [r for r, _ in rows]
+    current = freshness.for_projects(db, {r.project_id for r in reports})
+    replaced = releases.superseded_ids(db, reports, user)
     separate = report_identity.requires_separate_releaser(db)
     out = []
-    for r in reports:
+    for r, name in rows:
         row = report_out(
             r,
             freshness.up_to_date(r, current.get(r.project_id, {})),
@@ -147,7 +183,7 @@ def list_all_reports(
             superseded=r.id in replaced,
             separate_releaser=separate,
         )
-        row.project_name = names.get(r.project_id, "")
+        row.project_name = name
         out.append(row)
     return out
 
@@ -155,16 +191,16 @@ def list_all_reports(
 @router.get("/projects/{project_id}/reports", response_model=list[ReportOut])
 def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ReportOut]:
     get_project_or_404(db, user, project_id)
-    every = list(
+    stmt = select(Report).where(Report.project_id == project_id)
+    reports = list(
         db.scalars(
-            select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
+            releases.visible(stmt, user).order_by(Report.created_at.desc(), Report.id.desc())
         )
     )
-    reports = [r for r in every if releases.is_visible(r, user)]
     current = freshness.current_findings(db, project_id) if reports else {}
     # Among what the reader is shown: a draft they cannot see replaces nothing
     # for them.
-    replaced = releases.superseded_ids(reports)
+    replaced = releases.superseded_ids(db, reports, user)
     separate = report_identity.requires_separate_releaser(db)
     return [
         report_out(
@@ -390,7 +426,7 @@ def _one(db: DbSession, report: Report, user: User) -> ReportOut:
         report,
         freshness.up_to_date(report, current),
         viewer=user,
-        superseded=releases.is_superseded(db, report) if releases.sees_drafts(user) else False,
+        superseded=report.id in releases.superseded_ids(db, [report], user),
         separate_releaser=report_identity.requires_separate_releaser(db),
     )
 

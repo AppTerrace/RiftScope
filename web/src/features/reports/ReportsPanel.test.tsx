@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,9 +8,10 @@ import { TooltipProvider } from "@/components/ui";
 import { toastStore } from "@/lib/toast";
 import type { MappingDrift, Report } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
-import { renderApp, stubApi } from "@/test/harness";
+import { apiError, renderApp, stubApi } from "@/test/harness";
 import { DRAFT, RELEASED } from "@/test/reports";
 import { ReportsPanel } from "./ReportsPanel";
+import { ReportContent } from "./ReportContent";
 
 const REPORT = {
   id: "r1",
@@ -450,6 +451,7 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const TEXT = {
+    revision: "r1",
     section: "conclusion",
     lang: "en",
     text: "Retest after the fix.",
@@ -475,9 +477,11 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
       if (path === "/projects/p1/testers/candidates") return [{ id: "u1", name: "Tomi Tester", role: "Tester" }];
       if (method === "PUT" || method === "POST") {
         sent.push({ path, body });
-        return method === "PUT"
-          ? { ...TEXT, section: "executive_summary" }
-          : { id: "pt1", user_id: "u1", name: "Tomi Tester", account_role: "Tester", role_in_test: "", qualifications: "" };
+        if (method === "PUT") {
+          const text = (body as { text: string }).text;
+          return text ? { ...TEXT, section: path.split("/").at(-2), lang: path.split("/").at(-1), text, revision: "r2" } : null;
+        }
+        return { id: "pt1", user_id: "u1", name: "Tomi Tester", account_role: "Tester", role_in_test: "", qualifications: "" };
       }
       return undefined;
     });
@@ -501,6 +505,59 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
     await screen.findByRole("link", { name: /Download riftscope-acme/ });
     expect(screen.queryByRole("group", { name: "Report content" })).not.toBeInTheDocument();
     expect(calls).not.toContain("GET /projects/p1/report-texts");
+  });
+
+  it("waits for saved text and offers a retry instead of treating a failed read as empty", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    let attempt = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/testers")) return Response.json([]);
+      return attempt++ === 0 ? pending : Response.json([TEXT]);
+    });
+    renderApp(<ReportContent projectId="p1" />);
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading report text");
+    expect(screen.queryByRole("button", { name: /Conclusion/ })).not.toBeInTheDocument();
+    finish(apiError(503, "Unavailable"));
+    const error = await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: /Conclusion/ })).not.toBeInTheDocument();
+    await userEvent.click(within(error).getByRole("button", { name: "Retry" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Edit Conclusion" }));
+    expect(await screen.findByRole("textbox", { name: "Conclusion · English" })).toHaveValue(TEXT.text);
+  });
+
+  it("keeps both drafts on conflict and retries only after comparing the latest text", async () => {
+    const writes: unknown[] = [];
+    const latest = { ...TEXT, revision: "r2", text: "Changed by another writer" };
+    stubApi((method, path, body) => {
+      if (path.endsWith("/testers")) return [];
+      if (method === "GET") return [writes.length === 0 ? TEXT : latest];
+      writes.push(body);
+      return writes.length === 1
+        ? apiError(409, "Changed")
+        : { ...TEXT, text: "My work", revision: "r3" };
+    });
+    renderApp(<ReportContent projectId="p1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit Conclusion" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Conclusion" }));
+    const choose = (name: string) => userEvent.click(dialog.getByRole("radio", { name }));
+    const box = () => dialog.getByRole("textbox");
+    const save = dialog.getByRole("button", { name: "Save" });
+    await choose("Indonesian");
+    fireEvent.change(box(), { target: { value: "Draf saya" } });
+    await choose("English");
+    fireEvent.change(box(), { target: { value: "My work" } });
+    await userEvent.click(save);
+    expect(await dialog.findByRole("alert")).toHaveTextContent(latest.text);
+    expect(box()).toHaveValue("My work");
+    expect(save).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Remove" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("button", { name: "Keep my draft" }));
+    expect(writes).toEqual([{ text: "My work", revision: "r1", from_proposal_id: null }]);
+    await userEvent.click(save);
+    await waitFor(() => expect(writes[1]).toMatchObject({ text: "My work", revision: "r2" }));
+    await choose("Indonesian");
+    expect(box()).toHaveValue("Draf saya");
   });
 
   it("takes the AI draft as a start and saves nothing until the person does", async () => {
@@ -528,7 +585,7 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
   it("writes each language on its own, and removes a text", async () => {
     const { sent } = serve();
     renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
-    await userEvent.click(await screen.findByRole("button", { name: "Write Conclusion" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Edit Conclusion" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Conclusion" }));
     expect(dialog.getByRole("textbox", { name: "Conclusion · English" })).toHaveValue("Retest after the fix.");
     expect(dialog.getByText(/^Saved by Lia Lead/)).toBeInTheDocument();
@@ -549,7 +606,10 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
     await userEvent.click(dialog.getByRole("radio", { name: "English" }));
     await userEvent.click(dialog.getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toEqual({ path: "/projects/p1/report-texts/conclusion/en", body: { text: "", from_proposal_id: null } });
+    expect(sent[1]).toEqual({
+      path: "/projects/p1/report-texts/conclusion/en",
+      body: { text: "", revision: "r1", from_proposal_id: null },
+    });
   });
 
   it("lists a tester from the accounts that test", async () => {

@@ -65,7 +65,7 @@ _REFRESH = text(
     "RETURNING f.id"
 )
 _STATES = text(
-    f"SELECT f.id, {STATE_SQL} FROM findings f WHERE f.project_id = :project"  # noqa: S608
+    f"SELECT f.id, {STATE_SQL} FROM findings f WHERE f.project_id = ANY(:projects)"  # noqa: S608
 )
 
 
@@ -115,8 +115,13 @@ def states(db: Session, project_id: uuid.UUID) -> dict[uuid.UUID, str]:
     stored now. What a report goes by, so that it never rests on a column
     that went stale — and reads only: building a report's data changes no
     finding and holds no lock on one."""
+    return states_for_projects(db, {project_id})
+
+
+def states_for_projects(db: Session, projects: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Read the evidence behind a page of reports in one pass."""
     db.flush()
-    return {row[0]: row[1] for row in db.execute(_STATES, {"project": project_id})}
+    return {row[0]: row[1] for row in db.execute(_STATES, {"projects": list(projects)})}
 
 
 def sign(db: Session, finding: Finding, actor: User, *, now: datetime | None = None) -> None:

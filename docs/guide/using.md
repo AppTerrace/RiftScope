@@ -539,6 +539,18 @@ installation, with their part in the test and their qualifications — and the
 technical report prints them, a statement of what was covered for each
 target, and a timeline of activity taken from the audit log.
 
+Wait for the saved text to load before editing. If another author saves
+first, the editor keeps your draft alongside the latest text so you can
+reconcile the two. Each section and language has its own revision. API
+clients must include the saved `revision` when changing or clearing text.
+On HTTP 409, reload the section and compare both versions before retrying.
+
+**Finding a report.** The Reports page searches all reports you can see.
+Filter by project or report kind, or search for words in the title,
+project, filename, author or kind. The total counts all matches across
+pages. A newer draft that you cannot see leaves the most recent released
+version marked as current.
+
 **Draft and release.** A generated report is a **draft**: its pages are
 marked Draft, and client viewers (and anybody pinned to a client's
 organization who cannot generate reports) neither see nor download it.
