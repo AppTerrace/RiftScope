@@ -265,7 +265,7 @@ describe("ProjectsPage · New project", () => {
         pic: "Jane Client",
       }),
     );
-    expect(await screen.findByLabelText("Address")).toHaveTextContent(/^\/projects\/new$/);
+    await vi.waitFor(() => expect(screen.getByLabelText("Address")).toHaveTextContent(/^\/projects\/new$/));
   });
 
   it("opens from /projects?new=1, and the address forgets it once closed", async () => {
